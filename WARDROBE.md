@@ -1,6 +1,6 @@
-# All Set 幻化间 · 2.1.0
+# All Set 幻化间 Beta
 
-启动游戏后输入 `/prep mog`（也支持 `/prep wardrobe`、`/prep cos`），或点击 All Set 顶部的“幻化间”。
+在 `/prep settings` 中开启「幻化间 Beta」，然后输入 `/prep mog` 或点击顶部的「幻化间 Beta」。试穿模型还需开启「3D 人物预览」。
 
 ## 使用
 

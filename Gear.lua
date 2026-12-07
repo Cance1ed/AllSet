@@ -885,7 +885,6 @@ end
 -------------------------------------------------------------------------------
 -- Equipment Scoring, Armor Normalization, Speed, % Upgrade & Paired-Slot Solver
 -------------------------------------------------------------------------------
-G.lists = {}
 G.equipped = {}
 G.chosen = {}
 G.slotGain = {}
@@ -1041,8 +1040,8 @@ local SECONDARY_USEFUL_KEYS = {
 -- Compute contextual score of an item in a specific slot (1..17)
 -- Uses DungeonsForeverGear armor normalization, weapon speed, off-stat guard, and 28-spec weights.
 function G.ScoreItemForSlot(item, specOrProfile, slotIndex, breakdown, armorRef)
-    if not item or type(item.stats) ~= "table" then return 0 end
-    if G.IsStatlessArmor(item.stats) then return 0 end
+    local stats = item and item.stats
+    if type(stats) ~= "table" or G.IsStatlessArmor(stats) then return 0 end
 
     local spec = specOrProfile or G.GetActiveGearSpec()
     local weights = spec.weights
@@ -1051,7 +1050,7 @@ function G.ScoreItemForSlot(item, specOrProfile, slotIndex, breakdown, armorRef)
 
     -- Off-stat guard (blocks e.g. +Int/+Spi plate for Warriors, +Fire cloth for Frost Mages, +Str for Healers)
     local usefulCnt, wrongCnt = 0, 0
-    for stat, val in pairs(item.stats) do
+    for stat, val in pairs(stats) do
         if type(val) == "number" and val > 0 then
             local w = weights[stat] or 0
             if stat == "DAMAGE_PER_SECOND" then
@@ -1084,12 +1083,12 @@ function G.ScoreItemForSlot(item, specOrProfile, slotIndex, breakdown, armorRef)
     local total = 0
     local appliedDps = 0
     local effArmorRef = armorRef
-    if not effArmorRef and (item.stats.ARMOR or 0) > 0 then
+    if not effArmorRef and (stats.ARMOR or 0) > 0 then
         local lv = G.GetTargetLevel and G.GetTargetLevel() or (UnitLevel("player") or 60)
-        effArmorRef = math.max(item.stats.ARMOR, 4 * math.max(1, math.min(60, lv)))
+        effArmorRef = math.max(stats.ARMOR, 4 * math.max(1, math.min(60, lv)))
     end
 
-    for stat, val in pairs(item.stats) do
+    for stat, val in pairs(stats) do
         if type(val) == "number" and val ~= 0 then
             local w = weights[stat] or 0
             local pts = 0
@@ -1274,16 +1273,17 @@ function G.IsItemEligibleForSlot(item, slotIndex, targetLevel, playerClass, prim
         end
         return true
     elseif classID == 4 then
+        local loc = item.loc
         -- Cloaks share subClassID=1 (Cloth) in WoW API, usable by all classes
-        if item.loc == "CLOAK" or slotIndex == 4 then
+        if loc == "CLOAK" or slotIndex == 4 then
             return true
         end
         -- Held in Off-hand caster items: only relevant for caster / healer specs
-        if item.loc == "HOLDABLE" then
+        if loc == "HOLDABLE" then
             return mode == "caster" or mode == "healer"
         end
         -- Shields
-        if subClassID == 6 or item.loc == "SHIELD" then
+        if subClassID == 6 or loc == "SHIELD" then
             if not rule.shield then return false end
             if mode == "melee_2h" or mode == "melee_dw" or mode == "ranged" or mode == "feral" then
                 return false
@@ -1291,7 +1291,7 @@ function G.IsItemEligibleForSlot(item, slotIndex, targetLevel, playerClass, prim
             return true
         end
         -- Relics (Libram=7, Idol=8, Totem=9)
-        if subClassID == 7 or subClassID == 8 or subClassID == 9 or item.loc == "RELIC" then
+        if subClassID == 7 or subClassID == 8 or subClassID == 9 or loc == "RELIC" then
             return rule.relic == subClassID
         end
         -- Standard Armor Slots (Cloth=1, Leather=2, Mail=3, Plate=4)
@@ -1325,7 +1325,7 @@ function G.ReadEquippedGear(specOrProfile, slotArmorRefs)
             local rawStats = C_Item.GetItemStats(link)
             local stats = G.NormalizeStats(rawStats)
             if (not stats or G.IsStatlessArmor(stats)) and G.ScanTooltipStatsFallback then
-                local tipStats = G.ScanTooltipStatsFallback(link)
+                local tipStats = G.ScanTooltipStatsFallback(link, true)
                 if tipStats then
                     stats = stats or {}
                     for k, v in pairs(tipStats) do
@@ -1456,6 +1456,69 @@ local function SolveBestPair(leftCandidates, rightCandidates, eqLeft, eqRight, l
     return bestA, bestB, bestScore - baseScore, bestCost
 end
 
+-- SavedVariables stores these columns as array entries instead of allocating
+-- a large string-keyed hash for every auction variant. Column positions are
+-- part of the save format; append new columns rather than reordering them.
+G.catalogVersion = 3
+local gearColumns = {}
+for i, field in ipairs({
+    "id", "link", "name", "key", "price", "qty", "loc", "reqLevel", "stats", "baseName",
+    "icon", "quality", "classID", "subClassID", "ilvl", "twoHand", "offWeapon", "second", "group", "classes",
+}) do gearColumns[field] = i end
+local gearRow = {
+    __index = function(row, field)
+        local i = gearColumns[field]
+        if i then return rawget(row, i) end
+    end,
+    __newindex = function(row, field, value)
+        rawset(row, gearColumns[field] or field, value)
+    end,
+}
+
+function G.NewAuctionGearItem(item, key, price, qty, second)
+    return setmetatable({item.id, item.link, item.name, key, price, qty, item.loc, item.reqLevel,
+        item.stats, item.baseName, item.icon, item.quality, item.classID, item.subClassID, item.ilvl,
+        item.twoHand, item.offWeapon, second, item.group, item.classes}, gearRow)
+end
+
+local function CompactGearItem(item)
+    if type(item) ~= "table" or getmetatable(item) == gearRow then return item end
+    if type(rawget(item, 1)) == "number" and rawget(item, "id") == nil then
+        -- Lua does not persist metatables between sessions.
+        return setmetatable(item, gearRow)
+    end
+    if type(item.id) ~= "number" then return item end
+    local row = G.NewAuctionGearItem(item, item.key, item.price, item.qty, item.second)
+    for field, value in pairs(item) do
+        if not gearColumns[field] then
+            if type(field) == "number" then return item end
+            row[field] = value
+        end
+    end
+    return row
+end
+
+function G.RestoreAuctionCatalog()
+    local account, fallback = AllSetGlobalDB, AllSetDB._catalogFallback
+    if type(fallback) == "table" then
+        if type(fallback.items) == "table" and next(fallback.items)
+            and (not next(account.items) or (fallback.scanned or 0) > (account.scanned or 0)) then
+            for _, field in ipairs({"items", "scanned", "gearVerifiedAt", "fullGearScannedAt", "rawCount", "missing"}) do
+                account[field] = fallback[field]
+            end
+        end
+        for field, stamp in pairs({consumables = "consumablesScannedAt", browsePrices = "browseScannedAt"}) do
+            if fallback[field] and (not account[field] or (fallback[stamp] or 0) > (account[stamp] or 0)) then
+                account[field], account[stamp] = fallback[field], fallback[stamp]
+            end
+        end
+        account.lastReplicateAt = math.max(account.lastReplicateAt or 0, fallback.lastReplicateAt or 0)
+    end
+    for key, item in pairs(account.items) do account.items[key] = CompactGearItem(item) end
+    account.version = G.catalogVersion
+    AllSetDB._catalogFallback = nil
+end
+
 function G.GetCatalogDB()
     if AllSetGlobalDB and AllSetGlobalDB.items and next(AllSetGlobalDB.items) then
         return AllSetGlobalDB
@@ -1463,12 +1526,12 @@ function G.GetCatalogDB()
     if AllSetDB and AllSetDB._catalogFallback and AllSetDB._catalogFallback.items then
         return AllSetDB._catalogFallback
     end
-    AllSetGlobalDB = AllSetGlobalDB or { version = 2, items = {} }
+    AllSetGlobalDB = AllSetGlobalDB or { version = G.catalogVersion, items = {} }
     return AllSetGlobalDB
 end
 
 -- Build per-slot candidate wrapper rows, compute slot-normalized scores & % upgrades, and solve optimal outfit
-function G.Rank()
+function G.Rank(keepCandidates)
     if not AllSetDB then return end
     local db = AllSetDB
     local gdb = G.GetCatalogDB()
@@ -1495,7 +1558,8 @@ function G.Rank()
 
     for _, item in pairs(gdb.items or {}) do
         local slots = G.locations[item.loc]
-        if slots and item.price and item.price > 0 and (maxCopper <= 0 or item.price <= maxCopper)
+        local price = item.price
+        if slots and price and price > 0 and (maxCopper <= 0 or price <= maxCopper)
            and (not blueEpicOnly or (item.quality or 0) >= 3)
         then
             for _, slotIndex in ipairs(slots) do
@@ -1617,11 +1681,15 @@ function G.Rank()
 
     G.lists = rawSlotLists
     G.RefreshGearPlan()
+    if not keepCandidates and not (AllSetWindow and AllSetWindow:IsShown()) then
+        G.lists = nil
+    end
 end
 
 -- Rebuild just the outfit after a manual pick. The scan, eligibility checks and candidate
 -- scores stay valid until equipment, filters, spec or auction data change.
 function G.RefreshGearPlan()
+    if not G.lists then return G.Rank() end
     local db, rawSlotLists = AllSetDB, G.lists
     local spec, targetLevel = G.GetActiveGearSpec(), G.GetTargetLevel()
     local equipped, slotArmorRef = G.equipped, G.slotArmorRef
@@ -1753,6 +1821,7 @@ function G.GetFilteredCandidates(slotIndex, searchText)
         end
         return out
     end
+    if not G.lists then G.Rank(true) end
     for _, cand in ipairs((G.lists or {})[slotIndex] or {}) do
         local pair = G.gearPairChanges and G.gearPairChanges[slotIndex]
         local jointPick = pair and pair.upgraded and cand.item == G.chosen[slotIndex]

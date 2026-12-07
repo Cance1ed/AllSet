@@ -197,6 +197,15 @@ end
 
 local function UpdateStageButtons()
     if not ui.sheatheBtn or not ui.turnBtn or not ui.resetOrNpcBtn then return end
+    if not ui.model then
+        ui.poseBadge:SetText("3D 预览已关闭")
+        ui.sheatheBtn:SetEnabled(false)
+        ui.turnBtn:SetEnabled(false)
+        ui.resetOrNpcBtn:SetEnabled(false)
+        return
+    end
+    ui.turnBtn:SetEnabled(true)
+    ui.resetOrNpcBtn:SetEnabled(true)
     local sheathed = ui.sheathed and true or false
     ui.sheatheBtn.label:SetText(sheathed and "收刀：看背挂" or "拔刀：看手持")
     ui.sheatheBtn:SetKind(sheathed and "up" or "subtle")
@@ -229,7 +238,7 @@ local function UpdateStageButtons()
 end
 
 local function ApplySheatheState()
-    if ui.model and ui.model.SetSheathed and ui.page and ui.page:IsShown() then
+    if ui.model and ui.model.SetSheathed and ui.page and ui.page:IsVisible() then
         W.Call(ui.model.SetSheathed, ui.model, ui.sheathed and true or false, false)
     end
     UpdateStageButtons()
@@ -247,21 +256,23 @@ local function ModelControls(model)
     model:EnableMouse(true)
     model:EnableMouseWheel(true)
     model.angle, model.distance = 0, 1.08
-    model:SetScript("OnMouseDown", function(self, button)
-        if button == "LeftButton" then self.dragX = GetCursorPosition() end
-    end)
-    model:SetScript("OnMouseUp", function(self)
-        self.dragX = nil
-        UpdateStageButtons()
-    end)
-    model:SetScript("OnHide", function(self) self.dragX = nil end)
-    model:SetScript("OnUpdate", function(self)
-        if not self.dragX then return end
+    local function Rotate(self)
         local x = GetCursorPosition()
         self.angle = self.angle + (x - self.dragX) * 0.012
         self.dragX = x
         self:SetFacing(self.angle)
+    end
+    model:SetScript("OnMouseDown", function(self, button)
+        if button == "LeftButton" then
+            self.dragX = GetCursorPosition()
+            self:SetScript("OnUpdate", Rotate)
+        end
     end)
+    model:SetScript("OnMouseUp", function(self)
+        self:SetScript("OnUpdate", nil)
+        UpdateStageButtons()
+    end)
+    model:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil) end)
     model:SetScript("OnMouseWheel", function(self, delta)
         self.distance = math.max(0.48, math.min(2.2, self.distance - delta * 0.1))
         self:SetCamDistanceScale(self.distance)
@@ -276,7 +287,7 @@ local function ResetModelCamera()
             m:SetCamDistanceScale(1.08)
         end
     end
-    if not ui.npcOriginal and ui.page and ui.page:IsShown() and Preview then
+    if not ui.npcOriginal and ui.page and ui.page:IsVisible() and Preview then
         Preview(true)
     end
     UpdateStageButtons()
@@ -472,7 +483,7 @@ local function CheckDualPreview(draftSlots, failedNames)
     local token, sig = dualCheckToken, DraftSignature(draftSlots)
     local rejected = {}
     local function current()
-        return token == dualCheckToken and ui.page:IsShown() and not ui.npcOriginal
+        return token == dualCheckToken and ui.page:IsVisible() and not ui.npcOriginal
             and not ui.applying and ui.appliedDraftSig == sig and DraftSignature(W.Draft().slots) == sig
     end
     local function repair()
@@ -505,7 +516,7 @@ end
 
 -- Restore a changed model while guarding against nested model-load events.
 local function HealModelSafe(draftSlots, showRanged, alsoSafeWeapons)
-    if not ui.model or not ui.page or not ui.page:IsShown() or ui.npcOriginal or ui.applying then return end
+    if not ui.model or not ui.page or not ui.page:IsVisible() or ui.npcOriginal or ui.applying then return end
     ui.applying = true
     local failedNames = {}
     ApplyArmorSlots(draftSlots, true, failedNames)
@@ -557,7 +568,7 @@ local function HealModelSafe(draftSlots, showRanged, alsoSafeWeapons)
 end
 
 Preview = function(force)
-    if not ui.model or not ui.page or not ui.page:IsShown() or ui.applying then return end
+    if not ui.model or not ui.page or not ui.page:IsVisible() or ui.applying then return end
     local draftSlots = W.Draft().slots
     local showRanged = ShouldShowRanged(draftSlots)
     local sig = DraftSignature(draftSlots)
@@ -843,7 +854,7 @@ Preview = function(force)
     sheatheToken = sheatheToken + 1
     local tok = sheatheToken
     C_Timer.After(0.08, function()
-        if tok == sheatheToken and ui.page and ui.page:IsShown() and not ui.npcOriginal then
+        if tok == sheatheToken and ui.page and ui.page:IsVisible() and not ui.npcOriginal then
             ApplySheatheState()
         end
     end)
@@ -855,7 +866,7 @@ Preview = function(force)
         local wSig = sig
         local wKeys = usedTryOnKeys
         C_Timer.After(0.18, function()
-            if wTok ~= armorWatchToken or not ui.page or not ui.page:IsShown() or ui.npcOriginal then return end
+            if wTok ~= armorWatchToken or not ui.page or not ui.page:IsVisible() or ui.npcOriginal then return end
             local curDraft = W.Draft().slots
             if DraftSignature(curDraft) ~= wSig then return end
             local curShowRanged = ShouldShowRanged(curDraft)
@@ -881,7 +892,7 @@ Preview = function(force)
         local rSig = sig
         local rSlots = pendingRetrySlots
         C_Timer.After(0.45, function()
-            if rTok == enchantRetryToken and ui.page and ui.page:IsShown() and not ui.npcOriginal then
+            if rTok == enchantRetryToken and ui.page and ui.page:IsVisible() and not ui.npcOriginal then
                 if DraftSignature(W.Draft().slots) == rSig then
                     for _, sl in ipairs(rSlots) do
                         if ui.renderedSlots then ui.renderedSlots[sl] = nil end
@@ -897,6 +908,7 @@ Preview = function(force)
 end
 
 local function ShowPlayer()
+    if not ui.model then return end
     local wasNpc = ui.npcOriginal
     ui.npcModel:Hide()
     ui.model:Show()
@@ -924,7 +936,7 @@ local function ApplyNPCDisplay(request, display)
 end
 
 local function ReadNPCModel()
-    if not ui.npcRequest then return end
+    if not ui.npcModel or not ui.npcRequest or not ui.page:IsVisible() then return end
     local request = ui.npcRequest
     local display = W.Call(ui.npcModel.GetDisplayInfo, ui.npcModel)
     if not display or display == 0 then return end
@@ -933,6 +945,14 @@ local function ReadNPCModel()
 end
 
 local function PreviewNPC(npc)
+    if not ui.npcModel then
+        if npc.cachedDisplay then
+            ApplyNPCDisplay({id = npc.id, name = npc.name}, npc.cachedDisplay)
+        else
+            Message("读取此 NPC 的模型需要在设置中开启 3D 人物预览", "warn")
+        end
+        return
+    end
     ui.npcRequest = nil
     ui.npcModel:ClearModel()
     ui.model:Hide()
@@ -961,6 +981,10 @@ local function PreviewNPC(npc)
 end
 
 local function TargetNPC()
+    if not ui.npcModel then
+        Message("读取目标 NPC 的模型需要在设置中开启 3D 人物预览", "warn")
+        return
+    end
     if not UnitExists("target") or UnitIsPlayer("target") then
         Message("请先选中一个 NPC", "warn")
         return
@@ -1645,7 +1669,7 @@ local function LayoutToolbarsAndRows()
 end
 
 Draw = function()
-    if not ui.page or not ui.page:IsShown() then return end
+    if not ui.page or not ui.page:IsVisible() then return end
     if state.dirty then BuildRows() end
 
     local p = Palette()
@@ -1887,7 +1911,7 @@ Draw = function()
 end
 
 function M.Refresh()
-    if not ui.page or not ui.page:IsShown() then return end
+    if not ui.page or not ui.page:IsVisible() then return end
     if ui.revision ~= W.revision then
         ui.revision = W.revision
         if not (ui.keepBrowseRows and state.mode == "browse") then
@@ -1901,7 +1925,7 @@ end
 -- Lightweight in-place refresh when GET_ITEM_INFO_RECEIVED resolves uncached item names/icons:
 -- updates ONLY the 7 visible rows & left slot labels WITHOUT re-sorting or jumping the list!
 function M.RefreshVisibleRows()
-    if not ui.page or not ui.page:IsShown() or not ui.rows then return end
+    if not ui.page or not ui.page:IsVisible() or not ui.rows then return end
     local h = Hex()
     for _, b in ipairs(ui.rows) do
         local row = b.data
@@ -1941,6 +1965,53 @@ function M.RefreshVisibleRows()
             b.label:SetText(slotNames[slot] .. "  " .. prefix .. ColoredName(W.Name("item", s.itemID), s.quality))
         end
     end
+end
+
+local function EnsureStageModels(stage, stageBg)
+    if ui.playerPreview then
+        ui.model, ui.npcModel = ui.playerPreview, ui.npcPreview
+        ui.model:Show()
+        return
+    end
+    ui.model = CreateFrame("DressUpModel", nil, stage)
+    UI.RegisterSurface(ui.model, "model", { bgTex = stageBg, baseColor = { 0.02, 0.04, 0.08, 0.45 } })
+    ui.model:SetPoint("TOPLEFT", 8, -60)
+    ui.model:SetPoint("BOTTOMRIGHT", -8, 68)
+    ModelControls(ui.model)
+    -- Controlled OnModelLoaded:
+    -- 1. Initial SetUnit("player") load -> full Preview(true) once.
+    -- 2. Unexpected async model reset (e.g. triggered by a quirky weapon TryOn) ->
+    --    restore the visible equipment once per draft signature.
+    ui.model:SetScript("OnModelLoaded", function()
+        if not ui.model or not ui.page or not ui.page:IsVisible() or ui.npcOriginal or ui.applying then return end
+        if ui.awaitingBaseModel then
+            ui.awaitingBaseModel = false
+            ui.renderedSlots = {}
+            Preview(true)
+            return
+        end
+        local curSig = ui.appliedDraftSig
+        if curSig and ui.healedSig ~= curSig then
+            ui.healedSig = curSig
+            local curDraft = W.Draft().slots
+            local curShowRanged = ShouldShowRanged(curDraft)
+            local intact = IsModelArmorIntact(curDraft)
+            if not intact and ui.lastTryOnKeys and #ui.lastTryOnKeys > 0 then
+                for _, fk in ipairs(ui.lastTryOnKeys) do failedTryOnCache[fk] = true end
+                ui.tryOnDowngraded = true
+                HealModelSafe(curDraft, curShowRanged, true)
+            else
+                HealModelSafe(curDraft, curShowRanged, false)
+            end
+        end
+    end)
+
+    ui.npcModel = CreateFrame("PlayerModel", nil, stage)
+    ui.npcModel:SetAllPoints(ui.model)
+    ModelControls(ui.npcModel)
+    ui.npcModel:Hide()
+    ui.npcModel:SetScript("OnModelLoaded", ReadNPCModel)
+    ui.playerPreview, ui.npcPreview = ui.model, ui.npcModel
 end
 
 function M.Build(page)
@@ -2061,45 +2132,6 @@ function M.Build(page)
     local stageBg = stage:CreateTexture(nil, "BACKGROUND")
     stageBg:SetPoint("TOPLEFT", 8, -60)
     stageBg:SetPoint("BOTTOMRIGHT", -8, 68)
-
-    ui.model = CreateFrame("DressUpModel", nil, stage)
-    UI.RegisterSurface(ui.model, "model", { bgTex = stageBg, baseColor = { 0.02, 0.04, 0.08, 0.45 } })
-    ui.model:SetPoint("TOPLEFT", 8, -60)
-    ui.model:SetPoint("BOTTOMRIGHT", -8, 68)
-    ModelControls(ui.model)
-    -- Controlled OnModelLoaded:
-    -- 1. Initial SetUnit("player") load -> full Preview(true) once.
-    -- 2. Unexpected async model reset (e.g. triggered by a quirky weapon TryOn) ->
-    --    restore the visible equipment once per draft signature.
-    ui.model:SetScript("OnModelLoaded", function()
-        if not ui.page or not ui.page:IsShown() or ui.npcOriginal or ui.applying then return end
-        if ui.awaitingBaseModel then
-            ui.awaitingBaseModel = false
-            ui.renderedSlots = {}
-            Preview(true)
-            return
-        end
-        local curSig = ui.appliedDraftSig
-        if curSig and ui.healedSig ~= curSig then
-            ui.healedSig = curSig
-            local curDraft = W.Draft().slots
-            local curShowRanged = ShouldShowRanged(curDraft)
-            local intact = IsModelArmorIntact(curDraft)
-            if not intact and ui.lastTryOnKeys and #ui.lastTryOnKeys > 0 then
-                for _, fk in ipairs(ui.lastTryOnKeys) do failedTryOnCache[fk] = true end
-                ui.tryOnDowngraded = true
-                HealModelSafe(curDraft, curShowRanged, true)
-            else
-                HealModelSafe(curDraft, curShowRanged, false)
-            end
-        end
-    end)
-
-    ui.npcModel = CreateFrame("PlayerModel", nil, stage)
-    ui.npcModel:SetAllPoints(ui.model)
-    ModelControls(ui.npcModel)
-    ui.npcModel:Hide()
-    ui.npcModel:SetScript("OnModelLoaded", ReadNPCModel)
 
     ui.previewHint = UI.MakeLabel(stage, 10, 0.65, 0.76, 0.88, 0.94)
     ui.previewHint:SetPoint("BOTTOMLEFT", 8, 36)
@@ -2518,6 +2550,7 @@ function M.Build(page)
     ui.dataHint:SetWordWrap(false)
 
     local function OnStageShown()
+        if not AllSetDB.wardrobeBeta then return end
         local now = GetTime and GetTime() or 0
         if ui.lastShownAt == now and now > 0 then return end
         ui.lastShownAt = now
@@ -2528,6 +2561,12 @@ function M.Build(page)
             W.DB()
             if not next(W.Draft().slots) then W.CaptureSelf() end
         end
+        if not AllSetDB.showPlayerModels then
+            ui.previewHint:SetText("在设置中开启 3D 人物预览即可试穿")
+            M.Refresh()
+            return
+        end
+        if not ui.model then EnsureStageModels(stage, stageBg) end
         -- WoW's DressUpModel resets preview overrides back to the player's real equipped gear
         -- whenever the parent window is hidden and shown again; always force a clean re-apply!
         reopenToken = reopenToken + 1
@@ -2545,7 +2584,7 @@ function M.Build(page)
             ui.model:SetCamDistanceScale(ui.model.distance)
             M.Refresh()
             C_Timer.After(0.22, function()
-                if openTok == reopenToken and ui.awaitingBaseModel and ui.page and ui.page:IsShown() and not ui.npcOriginal then
+                if openTok == reopenToken and ui.awaitingBaseModel and ui.page and ui.page:IsVisible() and not ui.npcOriginal then
                     ui.awaitingBaseModel = false
                     Preview(true)
                 end
@@ -2558,7 +2597,7 @@ function M.Build(page)
                 -- DressUpModel's C++ OnShow can reset weapon slots 1 frame after parent window Show;
                 -- re-assert the draft once at 0.10s without ever calling Undress().
                 C_Timer.After(0.10, function()
-                    if openTok == reopenToken and ui.page and ui.page:IsShown() and not ui.npcOriginal then
+                    if openTok == reopenToken and ui.page and ui.page:IsVisible() and not ui.npcOriginal then
                         Preview(true)
                     end
                 end)
@@ -2575,6 +2614,16 @@ function M.Build(page)
         enchantRetryToken = enchantRetryToken + 1
         armorWatchToken = armorWatchToken + 1
         reopenToken = reopenToken + 1
+        dualCheckToken = dualCheckToken + 1
+    end
+
+    function M.ReleasePreview()
+        OnStageHidden()
+        local player, npc = ui.model, ui.npcModel
+        ui.model, ui.npcModel, ui.npcRequest, ui.npcOriginal = nil, nil, nil, false
+        ui.baseModelLoaded = false
+        if player then player:Hide(); player:ClearModel() end
+        if npc then npc:Hide(); npc:ClearModel() end
     end
 
     M.OnWindowShow = OnStageShown

@@ -2,7 +2,12 @@
 local G = {}
 local function loadAddon(name) assert(loadfile(name .. ".lua"))("AllSet", G) end
 local noop = function() end
-function CreateFrame() return {RegisterEvent = noop, SetScript = noop} end
+local scanEvent
+function CreateFrame()
+    return {RegisterEvent = noop, SetScript = function(_, script, fn)
+        if script == "OnEvent" then scanEvent = fn end
+    end}
+end
 SlashCmdList = {}
 function UnitClass() return "潜行者", "ROGUE" end
 function UnitLevel() return 60 end
@@ -17,6 +22,75 @@ for _, file in ipairs({"Gear", "Data_Prep", "Prep", "SupplyPlan", "Scan", "Windo
 AllSetDB = { onlyUpgrades = false, autoProfile = false, gearSpecKey = "ROGUE:combat" }
 G.EnsureDefaults()
 assert(AllSetDB.onlyUpgrades)
+assert(AllSetDB.showPlayerModels == false and AllSetDB.wardrobeBeta == false)
+do
+    local account, character = AllSetGlobalDB, AllSetDB
+    local gear = {id=123, name="Sword of Power", key="123:Power", link="item:123:1", qty=2,
+        price=400, second=500, stats={STR=5}, twoHand=false, classes={WARRIOR=true}, extra="kept"}
+    local variant = {id=123, name="Sword of Agility", key="123:Agility", link="item:123:2", stats={AGI=5}}
+    AllSetGlobalDB = {items={}, uiTheme="glass", browseScannedAt=30, browsePrices={[123]={price=200}}}
+    AllSetDB = {cart={chosen=true}, _catalogFallback={scanned=20, items={a=gear, b=variant},
+        consumables={[456]={price=40}}, consumablesScannedAt=20, browsePrices={}, browseScannedAt=10}}
+    G.RestoreAuctionCatalog()
+    local items, saved = AllSetGlobalDB.items, {}
+    assert(AllSetDB.cart.chosen and not AllSetDB._catalogFallback and AllSetGlobalDB.uiTheme=="glass")
+    assert(AllSetGlobalDB.consumables[456].price==40 and AllSetGlobalDB.browsePrices[123].price==200)
+    for field, value in pairs(gear) do assert(items.a[field]==value, field) end
+    for field, value in pairs(variant) do assert(items.b[field]==value, field) end
+    items.a.price, items.a.qty, items.a.second = 300, 1, nil
+    for k, v in pairs(items.a) do saved[k]=v end -- SavedVariables serializes raw fields only.
+    assert(saved[1]==123 and not rawget(saved,"price"))
+    items.a = saved
+    AllSetDB._catalogFallback = {scanned=10, items={old=variant}, consumablesScannedAt=40, consumables={newer=true}}
+    G.RestoreAuctionCatalog()
+    assert(items.a==saved and saved.id==123 and saved.price==300 and saved.qty==1 and saved.second==nil)
+    assert(saved.extra=="kept" and saved.classes.WARRIOR and saved.twoHand==false and saved.stats.STR==5)
+    assert(not items.old and not AllSetDB._catalogFallback and AllSetGlobalDB.consumables.newer)
+    AllSetGlobalDB, AllSetDB = account, character
+    print("PASS: compact auction variants, newest snapshots, cart preservation and SavedVariables round trip")
+end
+do
+    local rank, supplies, prep, init = G.Rank, G.RankSupplies, G.RefreshPrepData, G.InitUI
+    local gearRuns, supplyRuns = 0, 0
+    G.Rank = function() gearRuns=gearRuns+1 end
+    G.RankSupplies = function() supplyRuns=supplyRuns+1 end
+    G.RefreshPrepData, G.InitUI = noop, noop
+    scanEvent(nil,"PLAYER_LOGIN")
+    assert(gearRuns==0 and supplyRuns==0)
+    assert(G.FlushPendingPrep(true) and not G.FlushPendingPrep(true))
+    assert(gearRuns==0 and supplyRuns==1)
+    assert(G.FlushPendingPrep() and not G.FlushPendingPrep() and gearRuns==1)
+    G.Rank, G.RankSupplies, G.RefreshPrepData, G.InitUI = rank, supplies, prep, init
+    print("PASS: login defers ranking; tooltip leaves gear pending for first open")
+end
+do
+    local oldRank, oldPrep, oldUI = G.RankSupplies, G.RefreshPrepData, G.RefreshUI
+    local ranks, preps, draws, timers = 0, 0, 0, {}
+    G.RankSupplies = function() ranks = ranks + 1 end
+    G.RefreshPrepData = function() preps = preps + 1 end
+    G.RefreshUI = function() draws = draws + 1 end
+    local visible, combat = false, true
+    AllSetWindow = {IsShown = function() return visible end}
+    InCombatLockdown = function() return combat end
+    C_Timer = {After = function(_, fn) timers[#timers + 1] = fn end}
+    for i = 1, 100 do scanEvent(nil, "BAG_UPDATE_DELAYED") end
+    assert(ranks == 0 and preps == 0 and draws == 0 and #timers == 0)
+    visible, combat = true, false
+    assert(G.FlushPendingPrep() and not G.FlushPendingPrep())
+    assert(ranks == 1 and preps == 1)
+    combat = true
+    for i = 1, 100 do scanEvent(nil, "BAG_UPDATE_DELAYED") end
+    assert(#timers == 0)
+    combat = false
+    scanEvent(nil, "PLAYER_REGEN_ENABLED")
+    for i = 1, 100 do scanEvent(nil, "BAG_UPDATE_DELAYED") end
+    assert(#timers == 1)
+    timers[1]()
+    assert(ranks == 2 and preps == 2 and draws == 1)
+    G.RankSupplies, G.RefreshPrepData, G.RefreshUI = oldRank, oldPrep, oldUI
+    AllSetWindow, C_Timer = nil, nil
+    print("PASS: hidden and combat bag events defer work; demand and combat exit each rebuild once")
+end
 AllSetDB.onlyUpgrades = false
 G.EnsureDefaults()
 assert(not AllSetDB.onlyUpgrades, "subsequent login must preserve the switch")
@@ -154,9 +228,10 @@ eqBelt.isEquipped, eqHead.isEquipped = true, true
 G.ReadEquippedGear = function() return {[8]=eqBelt, [1]=eqHead} end
 AllSetGlobalDB.items = {belt=belt, alt=alt, ring=ring, sword=sword, axe=axe}
 G.Rank()
+assert(not G.lists)
 local rows = G.GetFilteredCandidates(0, "腰")
-assert(#rows == 1 and rows[1].item == belt)
-assert(#G.GetFilteredCandidates(8, "") == 2)
+assert(#rows == 1 and rows[1].item == belt and not G.lists)
+assert(#G.GetFilteredCandidates(8, "") == 2 and G.lists)
 assert(G.chosen[11] == ring and G.chosen[12] == ring and G.slotCost[12] == 200)
 db.onlyUpgrades = false
 assert(G.GetFilteredCandidates(0, "head")[1].retained)
@@ -439,6 +514,15 @@ function methods:SetScale(value) self.scale = value end
 function methods:GetScale() return self.scale or 1 end
 local panel = upvalue(G.ToggleWindow, "EnsureWindow")()
 do
+    G.GetFilteredCandidates(8, "")
+    assert(G.lists)
+    local chosen, cart = G.chosen, db.cart
+    panel.scripts.OnHide(panel)
+    assert(not G.lists and G.chosen == chosen and db.cart == cart)
+    assert(#G.GetFilteredCandidates(8, "") > 0 and G.lists)
+    print("PASS: closing releases candidate lists; reopening a slot rebuilds from the retained snapshot")
+end
+do
     local plan,scan=G.GetUnifiedPlan,G.GetScanButtonState
     local render=upvalue(G.SelectTab,"RefreshHeaderAndFooter")
     local cart={rows={},buyable={},totalCost=0,enchantCount=0,raidCount=0,gearCount=0}
@@ -587,4 +671,38 @@ do
         checkLayout()
     end
     print("PASS: modern skin, native and fallback borders, three-way hot switching and window geometry")
+end
+
+do
+    loadAddon("Tab_Settings")
+    local enabled, builds = false, 0
+    G.Wardrobe = {ApplyEnabled = function() enabled = AllSetDB.wardrobeBeta end}
+    G.Tabs.wardrobe = {Build = function() builds = builds + 1 end}
+    G.RefreshUI = noop
+    G.GetScanButtonState = function() return false, "扫描拍卖行" end
+    G.SelectTab("wardrobe", true)
+    assert(G.GetActiveTab() == "settings" and builds == 0)
+    local switches = upvalue(G.Tabs.settings.Refresh, "switches")
+    local function toggle(key)
+        local sw = switches[key]
+        sw.scripts.OnClick(sw)
+    end
+    local host = G.UI.MakePlayerModel(Frame("Frame"))
+    G.UI.RefreshPlayerModel(host)
+    assert(not host.preview)
+    toggle("showPlayerModels")
+    assert(host.preview and host.preview:IsShown() and not enabled)
+    local model = host.preview
+    toggle("showPlayerModels")
+    assert(not model:IsShown() and host.hint:IsShown())
+    toggle("wardrobeBeta")
+    G.EnsureDefaults()
+    assert(enabled and db.wardrobeBeta and not db.showPlayerModels)
+    G.SelectTab("wardrobe", true)
+    assert(G.GetActiveTab() == "wardrobe" and builds == 1)
+    G.SelectTab("settings", true)
+    toggle("wardrobeBeta")
+    G.SelectTab("wardrobe", true)
+    assert(not enabled and G.GetActiveTab() == "settings" and builds == 1)
+    print("PASS: settings independently gate lazy 3D models and the Beta tab on an existing character")
 end

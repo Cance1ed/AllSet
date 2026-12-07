@@ -1817,10 +1817,48 @@ local function BuildEquipSig()
     return table.concat(parts, ":")
 end
 
-function UI.RefreshPlayerModel(model, force)
-    if not model or not model:IsVisible() then return end
+local previewHosts = {}
+local function RotatePlayerModel(self)
+    local cx = GetCursorPosition()
+    self._facing = self._facing + (cx - self._dragX) * 0.015
+    self._dragX = cx
+    self:SetFacing(self._facing)
+end
+
+function UI.RefreshPlayerModel(host)
+    if not host then return end
+    local model = host.preview
+    if not AllSetDB.showPlayerModels then
+        if model and model:IsShown() then
+            model:Hide()
+            model:ClearModel()
+            model._equipSig = nil
+        end
+        host.hint:Show()
+        return
+    end
+    if not host:IsVisible() then return end
+    host.hint:Hide()
+    if not model then
+        model = CreateFrame("PlayerModel", nil, host)
+        host.preview = model
+        model:SetPoint("TOPLEFT", 2, -2)
+        model:SetPoint("BOTTOMRIGHT", -2, 2)
+        model:EnableMouse(true)
+        model._facing = 0.12
+        model:SetScript("OnMouseDown", function(self, btn)
+            if btn == "LeftButton" then
+                self._dragX = GetCursorPosition()
+                self:SetScript("OnUpdate", RotatePlayerModel)
+            end
+        end)
+        local function Stop(self) self:SetScript("OnUpdate", nil) end
+        model:SetScript("OnMouseUp", Stop)
+        model:SetScript("OnHide", Stop)
+    end
+    model:Show()
     local sig = BuildEquipSig()
-    if not force and sig == model._equipSig then return end
+    if sig == model._equipSig then return end
     model._equipSig = sig
     pcall(function()
         model:ClearModel()
@@ -1830,6 +1868,10 @@ function UI.RefreshPlayerModel(model, force)
         if model.SetPosition then model:SetPosition(0, 0, -0.06) end
         model:SetFacing(model._facing or 0.12)
     end)
+end
+
+function UI.ApplyPlayerModelSetting()
+    for _, host in ipairs(previewHosts) do UI.RefreshPlayerModel(host) end
 end
 
 function UI.MakePlayerModel(stage)
@@ -1842,28 +1884,12 @@ function UI.MakePlayerModel(stage)
     UI.AddBorder(modelHost, UI.P.line[1], UI.P.line[2], UI.P.line[3], 0.20)
     UI.AddTopWash(modelHost, 54, 0.10)
 
-    local model = CreateFrame("PlayerModel", nil, modelHost)
-    model:SetPoint("TOPLEFT", 2, -2)
-    model:SetPoint("BOTTOMRIGHT", -2, 2)
-    model:EnableMouse(true)
-    model._facing = 0.12
-    model:SetScript("OnMouseDown", function(self, btn)
-        if btn == "LeftButton" then
-            self._dragging = true
-            self._dragX = GetCursorPosition()
-        end
-    end)
-    model:SetScript("OnMouseUp", function(self) self._dragging = false end)
-    model:SetScript("OnUpdate", function(self)
-        if not self._dragging then return end
-        local cx = GetCursorPosition()
-        local dx = (cx - (self._dragX or cx)) * 0.015
-        self._dragX = cx
-        self._facing = (self._facing or 0.12) + dx
-        pcall(self.SetFacing, self, self._facing)
-    end)
-    model:SetScript("OnShow", function() C_Timer.After(0, function() UI.RefreshPlayerModel(model, true) end) end)
-    return model
+    modelHost.hint = UI.MakeLabel(modelHost, 11, 0.62, 0.69, 0.76)
+    modelHost.hint:SetPoint("CENTER")
+    modelHost.hint:SetText("3D 预览已关闭")
+    previewHosts[#previewHosts + 1] = modelHost
+    modelHost:SetScript("OnShow", UI.RefreshPlayerModel)
+    return modelHost
 end
 
 -- Inventory IDs in the order of the Forever character sheet.

@@ -6,6 +6,36 @@ local DATA = G.WardrobeData or { sources = {}, models = {} }
 local sourceCache, byVisual, byDisplay, byItem, bySlot = {}, {}, {}, {}, {}
 local indexed, dbLoaded = false, false
 
+-- Plain numeric rows keep the disabled studio from retaining thousands of
+-- compiled table constructors. Only the enabled studio expands these strings.
+function G.BuildWardrobeData()
+    local packed = G.PackedWardrobeData
+    local data = {build = packed.build, sources = {}, models = {}, similar = {}}
+    for line in packed.sources:gmatch("[^\n]+") do
+        local fields = line:gmatch("%S+")
+        local id, row = tonumber(fields()), {}
+        for value in fields do row[#row + 1] = tonumber(value) end
+        data.sources[id] = row
+    end
+    for line in packed.models:gmatch("[^\n]+") do
+        local fields = line:gmatch("%S+")
+        local id, slots = tonumber(fields()), {}
+        for slot in fields do slots[tonumber(slot)] = tonumber(fields()) end
+        data.models[id] = slots
+    end
+    for line in packed.similar:gmatch("[^\n]+") do
+        local fields = line:gmatch("%S+")
+        local id, slot = tonumber(fields()), tonumber(fields())
+        local slots = data.similar[id] or {}
+        local matches = {}
+        for display in fields do
+            matches[#matches + 1] = {tonumber(display), tonumber(fields()), tonumber(fields())}
+        end
+        slots[slot], data.similar[id] = matches, slots
+    end
+    return data
+end
+
 local function Call(fn, ...)
     if type(fn) ~= "function" then return nil end
     local ok, a, b, c = pcall(fn, ...)
@@ -1552,7 +1582,7 @@ function W.RefreshPins()
     if pins then pins:RemoveAllWorldMapIcons(pinOwner) end
     for _, f in ipairs(pinFrames) do f:Hide() end
     W.pinCount = 0
-    if not W.DB().showPins then return end
+    if not (AllSetDB and AllSetDB.wardrobeBeta) or not W.DB().showPins then return end
     if not pins then return end
 
     local rows, at, used, bySpot = W.Tracked(), 1, 0, {}
@@ -1716,6 +1746,7 @@ end
 
 local pending, lastInspectGUID, lastRequestAt = nil, nil, -100
 function W.RequestInspect(unit)
+    if not (AllSetDB and AllSetDB.wardrobeBeta) then return false end
     if InCombatLockdown and InCombatLockdown() then Notify("请脱离战斗后收藏玩家穿搭", "warn"); return false end
     if unit and UnitIsUnit and UnitIsUnit(unit, "player") then
         local ok, err = W.CaptureSelf()
@@ -1779,10 +1810,10 @@ local function AttachInspect()
     inspectButton = CreateFrame("Button", nil, InspectFrame, "UIPanelButtonTemplate")
     inspectButton:SetSize(126, 22)
     inspectButton:SetPoint("TOPRIGHT", InspectFrame, "TOPRIGHT", -30, -36)
-    inspectButton:SetText("收藏幻化 · All Set")
+    inspectButton:SetText("收藏幻化 · Beta")
     inspectButton:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("All Set · 一键收藏玩家幻化")
+        GameTooltip:SetText("All Set · 幻化间 Beta")
         GameTooltip:AddLine("保存对方当前展示的整套幻化外观（含隐藏部位、双肩与武器幻象），可立即试穿并订阅获取追踪。", 0.85, 0.90, 0.96, true)
         GameTooltip:Show()
     end)
@@ -1795,32 +1826,51 @@ end
 
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("PLAYER_LOGIN")
-frame:RegisterEvent("ADDON_LOADED")
-frame:RegisterEvent("INSPECT_READY")
-frame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-for _, event in ipairs({
+local wardrobeEvents = {
+    "ADDON_LOADED", "INSPECT_READY", "GET_ITEM_INFO_RECEIVED",
     "TRANSMOG_COLLECTION_UPDATED",
     "TRANSMOG_COLLECTION_SOURCE_ADDED",
     "TRANSMOG_COLLECTION_SOURCE_REMOVED",
-}) do
-    pcall(frame.RegisterEvent, frame, event)
-end
+}
 
 local itemRefreshPending
 local collectionRefreshPending
-frame:SetScript("OnEvent", function(_, event, arg)
-    if event == "PLAYER_LOGIN" then
-        W.DB()
+local enabled, hooksInstalled, generation = false, false, 0
+function W.ApplyEnabled()
+    local requested = AllSetDB and AllSetDB.wardrobeBeta == true
+    if enabled == requested then return end
+    enabled = requested
+    generation = generation + 1
+    itemRefreshPending, collectionRefreshPending = nil, nil
+    if not enabled then
+        frame:UnregisterAllEvents()
+        pending, lastInspectGUID = nil, nil
+        if inspectButton then inspectButton:Hide() end
+        W.RefreshPins()
+        sourceCache, byVisual, byDisplay, byItem, bySlot = {}, {}, {}, {}, {}
+        nativeCategories, nativeBySource, nativeVisuals = {}, {}, {}
+        marketCacheRef, marketCacheScanned, marketCacheBrowse, marketCacheByID = nil, nil, nil, {}
+        indexed, G.WardrobeData, DATA = false, nil, {sources={}, models={}}
+        return
+    end
+    DATA = G.WardrobeData or G.BuildWardrobeData()
+    G.WardrobeData = DATA
+    W.revision = W.revision + 1
+    W.DB()
+    for _, event in ipairs(wardrobeEvents) do pcall(frame.RegisterEvent, frame, event) end
+    if not hooksInstalled then
+        hooksInstalled = true
         if hooksecurefunc and NotifyInspect then
-            hooksecurefunc("NotifyInspect", function(unit) lastInspectGUID = UnitGUID(unit) end)
+            hooksecurefunc("NotifyInspect", function(unit) if enabled then lastInspectGUID = UnitGUID(unit) end end)
         end
         if Menu and Menu.ModifyMenu then
             for _, tag in ipairs({ "MENU_UNIT_PLAYER", "MENU_UNIT_PARTY", "MENU_UNIT_RAID_PLAYER", "MENU_UNIT_FRIEND", "MENU_UNIT_FOCUS", "MENU_UNIT_SELF" }) do
                 Menu.ModifyMenu(tag, function(_, root, context)
+                    if not enabled then return end
                     local unit = context and context.unit
                     if unit and UnitIsPlayer(unit) and ((UnitIsUnit and UnitIsUnit(unit, "player")) or CanInspect(unit)) then
                         local guid = UnitGUID(unit)
-                        root:CreateButton("收藏幻化 · All Set", function()
+                        root:CreateButton("收藏幻化 · Beta", function()
                             if UnitGUID(unit) == guid then
                                 W.RequestInspect(unit)
                             else
@@ -1831,8 +1881,16 @@ frame:SetScript("OnEvent", function(_, event, arg)
                 end)
             end
         end
-        AttachInspect()
-        if W.DB().showPins then W.LoadDatabase(); W.RefreshPins() end
+    end
+    AttachInspect()
+    if inspectButton then inspectButton:Show() end
+    if W.DB().showPins then W.LoadDatabase(); W.RefreshPins() end
+end
+
+frame:SetScript("OnEvent", function(_, event, arg)
+    if event == "PLAYER_LOGIN" then
+        W.ApplyEnabled()
+    elseif not enabled then return
     elseif event == "INSPECT_READY" then
         W.OnInspectReady(arg)
     elseif event == "ADDON_LOADED" then
@@ -1847,7 +1905,9 @@ frame:SetScript("OnEvent", function(_, event, arg)
         end
         if itemRefreshPending or not G.GetActiveTab or G.GetActiveTab() ~= "wardrobe" then return end
         itemRefreshPending = true
+        local scheduled = generation
         C_Timer.After(0.35, function()
+            if scheduled ~= generation then return end
             itemRefreshPending = nil
             if G.Tabs and G.Tabs.wardrobe and G.Tabs.wardrobe.RefreshVisibleRows then
                 G.Tabs.wardrobe.RefreshVisibleRows()
@@ -1857,7 +1917,9 @@ frame:SetScript("OnEvent", function(_, event, arg)
         -- Debounce collection updates (do NOT react to noisy per-item query events or thrash sourceCache)
         if collectionRefreshPending then return end
         collectionRefreshPending = true
+        local scheduled = generation
         C_Timer.After(0.45, function()
+            if scheduled ~= generation then return end
             collectionRefreshPending = nil
             sourceCache, nativeCategories, nativeBySource, nativeVisuals = {}, {}, {}, {}
             W.RefreshPins()

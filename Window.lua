@@ -45,7 +45,8 @@ local TAB_DEFS = {
     { key = "supply",  label = "打本补给" },
     { key = "gear",    label = "拍卖配装" },
     { key = "cart",    label = "购物清单" },
-    { key = "wardrobe", label = "幻化间" },
+    { key = "wardrobe", label = "幻化间 Beta" },
+    { key = "settings", label = "设置" },
 }
 
 local CLASS_ORDER = {
@@ -1360,6 +1361,12 @@ local function RefreshTabStyles(instant)
     for _, def in ipairs(TAB_DEFS) do
         local b = tabButtons[def.key]
         if b then
+            if def.key == "wardrobe" then b:SetShown(AllSetDB.wardrobeBeta == true) end
+            if def.key == "settings" then
+                b._tabX = AllSetDB.wardrobeBeta and 500 or 400
+                b:ClearAllPoints()
+                b:SetPoint("BOTTOMLEFT", b._tabX, 0)
+            end
             local badge = ""
             if def.key == "enchant" then
                 if miss > 0 then
@@ -1468,8 +1475,10 @@ local function RefreshHeaderAndFooter()
 
     -- Context quick button
     local qBtn = win.quickBtn
-    qBtn:SetShown(activeTab ~= "cart")
-    win.cartJumpBtn:SetShown(activeTab ~= "cart")
+    win.summaryText:SetShown(activeTab ~= "settings")
+    qBtn:SetShown(activeTab ~= "cart" and activeTab ~= "settings")
+    win.cartJumpBtn:SetShown(activeTab ~= "cart" and activeTab ~= "settings")
+    win.buyBtn:SetShown(activeTab ~= "settings")
     win.summaryText:SetPoint("RIGHT", activeTab == "cart" and win.buyBtn or qBtn, "LEFT", -10, 0)
     if activeTab == "enchant" then
         qBtn.label:SetText("全选缺失附魔")
@@ -1523,16 +1532,21 @@ local function OnQuickButtonClick()
 end
 
 function G.SelectTab(key, instant)
+    if key == "wardrobe" and not AllSetDB.wardrobeBeta then key = "settings" end
     if not key or not tabPages[key] then return end
     UI.HideDropdown()
     G.HideAllTooltips()
     activeTab = key
+    local mod, page = G.Tabs[key], tabPages[key]
+    if mod and mod.Build and not page._allSetBuilt then
+        mod.Build(page)
+        page._allSetBuilt = true
+    end
     for k, page in pairs(tabPages) do
         page:SetShown(k == key)
     end
     RefreshTabStyles(instant)
     RefreshHeaderAndFooter()
-    local mod = G.Tabs[key]
     if mod and mod.Refresh then mod.Refresh() end
 end
 
@@ -1622,20 +1636,20 @@ local function EnsureWindow()
 
     local tocVer = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("AllSet", "Version"))
         or (GetAddOnMetadata and GetAddOnMetadata("AllSet", "Version"))
-        or "2.3.1"
+        or "2.3.2"
     local verPill = UI.MakePill(header, tocVer, 16)
     verPill:SetPoint("LEFT", title, "RIGHT", 7, 0)
 
     -- Borderless Navigation Strip + Gliding Indicator
     local navHost = CreateFrame("Frame", nil, header)
     navHost:SetPoint("BOTTOMLEFT", header, "BOTTOMLEFT", 216, 0)
-    navHost:SetSize(504, 42)
+    navHost:SetSize(558, 42)
     tabIndicator = UI.CreateTabIndicator(navHost, 2)
 
     local tx = 0
     for _, def in ipairs(TAB_DEFS) do
         local tb = CreateFrame("Button", nil, navHost)
-        local bw = 98
+        local bw = def.key == "settings" and 56 or 98
         tb:SetSize(bw, 40)
         tb:SetPoint("BOTTOMLEFT", tx, 0)
         tb._tabX = tx
@@ -1804,8 +1818,6 @@ local function EnsureWindow()
         page:SetAllPoints()
         page:Hide()
         tabPages[def.key] = page
-        local mod = G.Tabs[def.key]
-        if mod and mod.Build then mod.Build(page) end
     end
 
     -- Default tab: Endgame players (Lv >= 55) land on 附魔体检; leveling players land on 拍卖配装
@@ -1815,14 +1827,14 @@ local function EnsureWindow()
     win:SetScript("OnShow", function()
         UI.SyncThemeFromDB()
         PlaceWindow(true)
-        if G.Rank then G.Rank() end
-        if G.RefreshPrepData then G.RefreshPrepData() end
+        if G.FlushPendingPrep() then cachedPlan = nil end
         G.SelectTab(activeTab or defaultTab, true)
         local activeMod = activeTab and G.Tabs[activeTab]
         if activeMod and activeMod.OnWindowShow then activeMod.OnWindowShow() end
         G.RefreshUI()
     end)
     win:SetScript("OnHide", function()
+        G.lists, cachedPlan = nil, nil
         FinishWindowScale(win.scaleGrip)
         UI.HideDropdown()
         G.HideAllTooltips()
@@ -1879,7 +1891,6 @@ function G.RefreshUI()
     cachedPlan = nil
     if G.UpdateSideButton then G.UpdateSideButton() end
     if not win or not win:IsShown() then return end
-    if not G.lists and G.Rank then G.Rank() end
     if G.RefreshPrepData and not G.prepEnchantSlots then G.RefreshPrepData() end
 
     G.GetUnifiedPlan(true)
@@ -1894,6 +1905,7 @@ end
 G.draw = G.RefreshUI
 
 function G.ToggleWindow(targetTab)
+    if targetTab == "wardrobe" and not AllSetDB.wardrobeBeta then targetTab = "settings" end
     local f = EnsureWindow()
     if targetTab and tabPages[targetTab] then
         if f:IsShown() and activeTab == targetTab then
@@ -1981,6 +1993,7 @@ end
 local function OnAuctionHouseShow()
     local ah = OpenAuctionHouse()
     if not ah then return end
+    if G.FlushPendingPrep() then cachedPlan = nil end
     EnsureSideButton()
     sideBtn._host = nil
     sideBtn:Show()
@@ -2032,6 +2045,7 @@ local function AttachToCharacterSheet()
 end
 
 local function PopulateMinimapTooltip(tt)
+    if not InCombatLockdown() and G.FlushPendingPrep(true) then cachedPlan = nil end
     tt:AddLine("All Set", 1, 1, 1)
     local spec = G.GetActivePrepSpec and G.GetActivePrepSpec()
     if spec then
@@ -2227,6 +2241,8 @@ SlashCmdList.ALLSET = function(msg)
         G.ToggleWindow("gear")
     elseif cmd == "mog" or cmd == "wardrobe" or cmd == "cos" or cmd == "幻化" then
         G.ToggleWindow("wardrobe")
+    elseif cmd == "settings" or cmd == "设置" then
+        G.ToggleWindow("settings")
     elseif cmd == "cart" or cmd == "list" or cmd == "buy" then
         G.ToggleWindow("cart")
     elseif cmd == "skin glass" or cmd == "glass" then

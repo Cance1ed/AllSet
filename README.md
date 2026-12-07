@@ -2,7 +2,7 @@
 
 All Set 是《魔兽世界》无限服（Forever）的备战插件，提供附魔体检、打本补给、拍卖配装、购物清单和幻化间。
 
-安装 Auctionator 后，在游戏内输入 `/prep` 打开主窗口，或输入 `/prep mog` 进入幻化间。
+安装 Auctionator 后，在游戏内输入 `/prep` 打开主窗口。`/prep settings` 可分别开启 3D 人物预览和幻化间 Beta。两个选项按角色保存，默认关闭。启用幻化间 Beta 后，可用 `/prep mog` 打开。
 
 ## 版本与发布
 

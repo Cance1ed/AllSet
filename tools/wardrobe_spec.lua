@@ -32,6 +32,8 @@ local function NewFrame(kind,name,parent)
     function methods:SetScript(event,fn) self.scripts[event]=fn end
     function methods:HookScript(event,fn) self.scripts[event]=fn end
     function methods:IsShown() return self.shown end
+    function methods:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
+    function methods:UnregisterAllEvents() self.events={} end
     function methods:Show() self.shown=true end
     function methods:Hide() self.shown=false end
     function methods:SetShown(v) self.shown=v end
@@ -113,6 +115,12 @@ function ui.ShowDropdown(_,entries)TEST_MENU=entries; for _,e in ipairs(entries)
 local function eq(a,b,msg)assert(a==b,(msg or "mismatch")..": "..tostring(a).." vs "..tostring(b))end
 function RunWardrobeSpecs()
     local W=TEST_G.Wardrobe
+    AllSetDB = {}
+    local listener = frames[#frames]
+    listener.scripts.OnEvent(listener, "PLAYER_LOGIN")
+    assert(not menuHooks.MENU_UNIT_PLAYER and not W.RequestInspect("target"))
+    AllSetDB.wardrobeBeta = true
+    W.ApplyEnabled()
     W.DB()
     eq(#W.Alternatives({sourceID=101},1),2,"same display across distinct visual IDs, slot isolated")
     assert(W.IsCollected({sourceID=101},1),"same-model collected alt must satisfy")
@@ -214,6 +222,11 @@ function RunWardrobeUISpecs()
     local M=TEST_G.Tabs.wardrobe
     local page=NewFrame("Frame")
     M.Build(page)
+    AllSetDB.showPlayerModels = false
+    page.scripts.OnShow(page)
+    for _, f in ipairs(frames) do assert(f.kind ~= "PlayerModel" and f.kind ~= "DressUpModel") end
+    page.scripts.OnHide(page)
+    AllSetDB.showPlayerModels = true
     page.scripts.OnShow(page)
     M.Refresh()
     do
@@ -277,6 +290,19 @@ function RunWardrobeUISpecs()
     assert(TEST_MENU and TEST_MENU[1].onClick,"real UIKit callback convention")
     TEST_MENU[1].onClick()
     print("PASS: all four panels, NPC matching, preview and dropdown callbacks wired")
+    local saved, draft = AllSetWardrobeDB.sets, AllSetDB.wardrobeDraft
+    page:Hide()
+    M.ReleasePreview()
+    AllSetDB.wardrobeBeta = false
+    local W = TEST_G.Wardrobe
+    W.ApplyEnabled()
+    assert(TEST_G.WardrobeData == nil and not W.RequestInspect("target"))
+    menuHooks.MENU_UNIT_PLAYER(nil, {CreateButton=function() error("disabled wardrobe menu") end}, {unit="target"})
+    assert(AllSetWardrobeDB.sets == saved and AllSetDB.wardrobeDraft == draft)
+    AllSetDB.wardrobeBeta = true
+    W.ApplyEnabled()
+    assert(TEST_G.WardrobeData and AllSetWardrobeDB.sets == saved and AllSetDB.wardrobeDraft == draft)
+    print("PASS: disabling Beta stops inspection and releases data; enabling restores access to existing saves")
 end
 function RunWardrobeDataSpecs()
     local W=TEST_G.Wardrobe

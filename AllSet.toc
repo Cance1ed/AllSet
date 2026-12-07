@@ -1,10 +1,10 @@
 ## Interface: 16001
 ## Title: All Set
-## Notes: 附魔 · 补给 · 配装 · 幻化，一站备齐。/prep 打开备战助手，/prep mog 打开幻化间，支持自由试穿、NPC cos、玩家穿搭收藏及多套订阅获取追踪。
-## Version: 2.3.1
+## Notes: 附魔 · 补给 · 配装。/prep 打开备战助手，/prep settings 设置 3D 人物预览和幻化间 Beta。
+## Version: 2.3.2
 ## X-Curse-Project-ID: 1855608
 ## Dependencies: Auctionator
-## OptionalDeps: EllesmereUI, Syndicator, ForeverDB, ForeverDB_Locales, HandyNotes
+## OptionalDeps: EllesmereUI, Syndicator, HandyNotes
 ## SavedVariables: AllSetGlobalDB, AllSetWardrobeDB
 ## SavedVariablesPerCharacter: AllSetDB
 Gear.lua
@@ -14,6 +14,7 @@ SupplyPlan.lua
 Scan.lua
 UIKit.lua
 Window.lua
+Tab_Settings.lua
 Tab_Enchants.lua
 Tab_Supplies.lua
 Tab_Gear.lua

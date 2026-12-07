@@ -116,11 +116,8 @@ end
 local CLASS_LINE_PREFIXES = { "职业：", "职业:", "Classes:" }
 
 -- Parse tooltip lines via C_TooltipInfo for exact scaled Required Level & Class Restrictions
-local tipMetaCache = {}
 function G.InspectTooltipMeta(link)
     if not link then return nil, nil end
-    local cached = tipMetaCache[link]
-    if cached then return cached.reqLevel, cached.classes end
     if not (C_TooltipInfo and C_TooltipInfo.GetHyperlink) then return nil, nil end
 
     BuildClassLookup()
@@ -153,7 +150,6 @@ function G.InspectTooltipMeta(link)
         end
     end
 
-    tipMetaCache[link] = { reqLevel = reqLv, classes = classes }
     return reqLv, classes
 end
 
@@ -272,7 +268,7 @@ end
 
 -- Fallback tooltip stat scanner for rare Equip-only items (e.g. trinkets like 神圣宝珠) where GetItemStats is empty
 local tipStatsFallbackCache = {}
-function G.ScanTooltipStatsFallback(link)
+function G.ScanTooltipStatsFallback(link, equipped)
     if type(link) ~= "string" or link == "" then return nil end
     local cached = tipStatsFallbackCache[link]
     if cached ~= nil then return cached or nil end
@@ -344,7 +340,7 @@ function G.ScanTooltipStatsFallback(link)
     end
 
     local res = next(out) and out or false
-    tipStatsFallbackCache[link] = res
+    if equipped then tipStatsFallbackCache[link] = res end
     return res or nil
 end
 
@@ -414,36 +410,14 @@ end
 -- Merge resolved entries into canonical deduplicated items (collapsing drop-modifier duplicates!)
 local function MergeIntoCatalog(catalog, entry)
     local canonKey = ("%d:%s:%d"):format(entry.id or 0, entry.name or "", entry.reqLevel or 0)
-    local existing = catalog[canonKey]
-    if not existing then
-        local item = {
-            key = canonKey,
-            id = entry.id,
-            link = entry.link,
-            name = entry.name,
-            baseName = entry.baseName,
-            loc = entry.loc,
-            icon = entry.icon,
-            quality = entry.quality,
-            ilvl = entry.ilvl,
-            reqLevel = entry.reqLevel,
-            classID = entry.classID,
-            subClassID = entry.subClassID,
-            stats = entry.stats,
-            classes = entry.classes,
-            twoHand = entry.twoHand,
-            offWeapon = entry.offWeapon,
-            group = entry.group,
-            qty = 0,
-        }
-        MergeOfferPrices(item, entry.price, entry.second, entry.qty)
+    local item = catalog[canonKey]
+    if not item then
+        item = G.NewAuctionGearItem(entry, canonKey, nil, 0)
         catalog[canonKey] = item
-    else
-        if entry.price and (not existing.price or entry.price < existing.price) then
-            existing.link = entry.link
-        end
-        MergeOfferPrices(existing, entry.price, entry.second, entry.qty)
+    elseif entry.price and (not item.price or entry.price < item.price) then
+        item.link = entry.link
     end
+    MergeOfferPrices(item, entry.price, entry.second, entry.qty)
 end
 
 -- Shared time-budgeted enrichment & snapshot persistence (safe even if AH closes mid-enrichment)
@@ -509,7 +483,7 @@ local function EnrichRawOffers(token, rawOffers, consumables, scannedAt, totalRo
         local prevTheme = AllSetGlobalDB and AllSetGlobalDB.uiTheme
         local prevBrowse = AllSetGlobalDB and AllSetGlobalDB.browsePrices
         local snapshot = {
-            version = 2,
+            version = G.catalogVersion,
             items = catalog,
             consumables = consumables,
             browsePrices = (browsePrices and next(browsePrices)) and browsePrices or prevBrowse,
@@ -524,9 +498,6 @@ local function EnrichRawOffers(token, rawOffers, consumables, scannedAt, totalRo
             uiTheme = prevTheme,
         }
         AllSetGlobalDB = snapshot
-        if AllSetDB then
-            AllSetDB._catalogFallback = snapshot
-        end
 
         replicatePhase = nil
         incScanActive = false
@@ -701,14 +672,13 @@ local function MigrateLegacyItemsIfNeeded()
         end
 
         local snapshot = {
-            version = 2,
+            version = G.catalogVersion,
             items = catalog,
             scanned = migratedScanned,
             missing = migratedMissing,
             rawCount = #legacyList,
         }
         AllSetGlobalDB = snapshot
-        cdb._catalogFallback = snapshot
         cdb.items = nil
 
         if G.Rank then G.Rank() end
@@ -822,7 +792,7 @@ local function ImportIncrementalScan(rawScan)
 
     local gdb = AllSetGlobalDB
     if type(gdb) ~= "table" then
-        gdb = { version = 2, items = {} }
+        gdb = { version = G.catalogVersion, items = {} }
         AllSetGlobalDB = gdb
     end
     gdb.items = gdb.items or {}
@@ -925,9 +895,6 @@ local function ImportIncrementalScan(rawScan)
         gdb.gearVerifiedAt = now
     end
     gdb.scanned = math.max(gdb.scanned or 0, now)
-    if AllSetDB then
-        AllSetDB._catalogFallback = gdb
-    end
 
     if replicatePhase ~= "reading" and replicatePhase ~= "enriching" then
         G.scanInProgress = false
@@ -1297,7 +1264,7 @@ function G.StartScan(preferMode)
 end
 
 function G.EnsureDefaults()
-    AllSetGlobalDB = AllSetGlobalDB or { version = 2, items = {} }
+    AllSetGlobalDB = AllSetGlobalDB or { version = G.catalogVersion, items = {} }
     AllSetGlobalDB.items = AllSetGlobalDB.items or {}
 
     AllSetDB = AllSetDB or {}
@@ -1337,6 +1304,8 @@ function G.EnsureDefaults()
     if db.sortBy == nil then db.sortBy = "delta" end
     if db.sortAsc == nil then db.sortAsc = false end
     if db.dockToAH == nil then db.dockToAH = true end
+    if db.showPlayerModels == nil then db.showPlayerModels = false end
+    if db.wardrobeBeta == nil then db.wardrobeBeta = false end
 
     db.cart = db.cart or {}
     -- Never auto-populate cart from legacy v1 searchNames; shopping list must start empty and be strictly user-selected.
@@ -1353,30 +1322,45 @@ function G.EnsureDefaults()
     end
 end
 
-local rerankPending = false
-local function ScheduleRerank(syncSpec)
-    if rerankPending then return end
-    rerankPending = true
-    C_Timer.After(0.15, function()
-        rerankPending = false
-        if not AllSetDB then return end
-        if syncSpec then
-            if G.InvalidateSpecCache then G.InvalidateSpecCache() end
-            if AllSetDB.autoProfile then
-                if G.DetectBestGearSpecKey then
-                    AllSetDB.gearSpecKey = G.DetectBestGearSpecKey()
-                end
-                AllSetDB.profileKey = G.DetectBestProfileKey()
+local prepDirty, gearDirty, specDirty, refreshScheduled
+function G.FlushPendingPrep(skipGear)
+    local rank = gearDirty and not skipGear
+    if not AllSetDB or (not prepDirty and not rank) then return end
+    local syncSpec = specDirty
+    prepDirty, specDirty = false, false
+    if rank then gearDirty = false end
+    if syncSpec then
+        if G.InvalidateSpecCache then G.InvalidateSpecCache() end
+        if AllSetDB.autoProfile then
+            if G.DetectBestGearSpecKey then
+                AllSetDB.gearSpecKey = G.DetectBestGearSpecKey()
             end
+            AllSetDB.profileKey = G.DetectBestProfileKey()
         end
+    end
+    if rank then
         if G.PruneEquippedCartGear then G.PruneEquippedCartGear() end
         if G.Rank then G.Rank() end
-        if G.RefreshPrepData then G.RefreshPrepData() end
-        if G.RefreshUI then G.RefreshUI() end
+    elseif G.RankSupplies then
+        G.RankSupplies()
+    end
+    if G.RefreshPrepData then G.RefreshPrepData() end
+    return true
+end
+
+local function SchedulePrepRefresh(rank, syncSpec)
+    prepDirty = true
+    gearDirty, specDirty = gearDirty or rank, specDirty or syncSpec
+    if refreshScheduled or not (AllSetWindow and AllSetWindow:IsShown()) or InCombatLockdown() then return end
+    refreshScheduled = true
+    C_Timer.After(0.15, function()
+        refreshScheduled = false
+        if AllSetWindow:IsShown() and not InCombatLockdown() and G.FlushPendingPrep() then G.RefreshUI() end
     end)
 end
 
 eventFrame:RegisterEvent("PLAYER_LOGIN")
+eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 eventFrame:RegisterEvent("PLAYER_LEVEL_UP")
 eventFrame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
@@ -1395,23 +1379,14 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
     if event == "PLAYER_LOGIN" then
         EnsureReplicateHook()
         G.EnsureDefaults()
-        if AllSetGlobalDB and AllSetGlobalDB.items and next(AllSetGlobalDB.items) then
-            if AllSetDB and AllSetDB._catalogFallback then
-                if (AllSetGlobalDB.scanned or 0) >= (AllSetDB._catalogFallback.scanned or 0) then
-                    AllSetDB._catalogFallback = nil
-                else
-                    AllSetGlobalDB = AllSetDB._catalogFallback
-                end
-            end
-        end
+        G.RestoreAuctionCatalog()
         if AllSetGlobalDB and tonumber(AllSetGlobalDB.lastReplicateAt) then
             lastReplicateTime = math.max(lastReplicateTime, tonumber(AllSetGlobalDB.lastReplicateAt))
         end
         if G.EnsurePrepDB then G.EnsurePrepDB() end
         if G.PruneEquippedCartGear then G.PruneEquippedCartGear() end
         MigrateLegacyItemsIfNeeded()
-        if G.Rank then G.Rank() end
-        if G.RefreshPrepData then G.RefreshPrepData() end
+        prepDirty, gearDirty = true, true
         if G.InitUI then G.InitUI() end
 
         local fullEvents = Auctionator and Auctionator.FullScan and Auctionator.FullScan.Events
@@ -1540,26 +1515,29 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
             return
         end
         CaptureNativeReplicateScan()
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        if prepDirty then SchedulePrepRefresh() end
     elseif event == "PLAYER_LEVEL_UP" then
         if AllSetDB and AllSetDB.followLevel then
             AllSetDB.previewLevel = tonumber(arg1) or UnitLevel("player")
         end
-        ScheduleRerank(true)
+        SchedulePrepRefresh(true, true)
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then
-        ScheduleRerank(false)
+        tipStatsFallbackCache = {}
+        SchedulePrepRefresh(true)
     elseif event == "BAG_UPDATE_DELAYED" then
         if not G.scanInProgress then
-            if G.RankSupplies then G.RankSupplies() end
-            if G.RefreshPrepData then G.RefreshPrepData() end
-            if G.RefreshUI then G.RefreshUI() end
+            SchedulePrepRefresh()
         end
     elseif event == "GET_ITEM_INFO_RECEIVED" then
         if not G.scanInProgress and arg1 and ((G.supplyByID and G.supplyByID[arg1]) or (G.prepTrackedItemIDs and G.prepTrackedItemIDs[arg1])) then
-            ScheduleRerank(false)
+            SchedulePrepRefresh()
         end
     else
         if not G.scanInProgress then
-            ScheduleRerank(true)
+            if event ~= "PLAYER_SPECIALIZATION_CHANGED" or not arg1 or arg1 == "player" then
+                SchedulePrepRefresh(true, true)
+            end
         end
     end
 end)
