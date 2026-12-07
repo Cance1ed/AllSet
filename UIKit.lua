@@ -6,7 +6,7 @@ local _, G = ...
 -- Features:
 --   * 3 Hot-Swappable Themes (Zero /reload):
 --       1. "glass"         : Deep Slate-Obsidian Translucent Glass + Sky-Blue Glow
---       2. "blizz_modern"  : Blizzard Modern Rock + Metallic Gold + Crimson CTAs
+--       2. "blizz_modern"  : Warm stone, dark metal and brass highlights
 --       3. "blizz_classic" : Blizzard Classic Marble + Ornate Gold Border
 --   * Crisp 1px pixel-perfect borders, top vertical wash & fading glow rules
 --   * GPU-accelerated left-to-right light sweep ("Sheen") on CTAs
@@ -51,34 +51,34 @@ local PALETTES = {
         btnText      = 0.92,
     },
     blizz_modern = {
-        frame        = { 0.078, 0.084, 0.098, 0.96 },
-        chrome       = { 0.110, 0.116, 0.132, 0.92 },
-        panel        = { 0.052, 0.058, 0.070, 0.88 },
-        field        = { 0.038, 0.042, 0.052, 0.95 },
-        accent       = { 0.95, 0.78, 0.34 },
-        titleColor   = { 1.00, 0.84, 0.24, 1.00 },
-        eyebrowColor = { 0.86, 0.75, 0.46, 0.94 },
-        wash         = { 0.95, 0.78, 0.34, 0.10 },
-        line         = { 0.64, 0.58, 0.44, 0.36 },
-        lineDim      = { 0.48, 0.44, 0.34, 0.24 },
-        zebra        = { 0.14, 0.15, 0.17, 0.26 },
-        zebraAlt     = { 0.035, 0.038, 0.046, 0.34 },
-        rowHover     = { 0.95, 0.78, 0.34, 0.12 },
-        cardLine     = { 0.60, 0.54, 0.42, 0.34 },
-        pop          = { 0.082, 0.088, 0.104, 0.97 },
-        popLine      = { 0.90, 0.75, 0.38, 0.76 },
-        input        = { 0.034, 0.038, 0.048, 0.95 },
-        inputLine    = 0.36,
-        btn          = { 0.145, 0.158, 0.184 },
-        btnBot       = { 0.088, 0.096, 0.114 },
-        btnHover     = { 0.215, 0.230, 0.262 },
-        btnHoverBot  = { 0.132, 0.142, 0.165 },
-        primaryTop   = { 0.60, 0.11, 0.11 },
-        primaryBot   = { 0.34, 0.04, 0.04 },
-        primaryHTop  = { 0.76, 0.16, 0.16 },
-        primaryHBot  = { 0.46, 0.07, 0.07 },
-        primaryRim   = { 0.86, 0.70, 0.34 },
-        primaryText  = { 1.00, 0.88, 0.40 },
+        frame        = { 0.16, 0.105, 0.067, 1.00 },
+        chrome       = { 0.082, 0.073, 0.065, 1.00 },
+        panel        = { 0.115, 0.080, 0.054, 0.98 },
+        field        = { 0.050, 0.041, 0.034, 0.98 },
+        accent       = { 0.96, 0.76, 0.29 },
+        titleColor   = { 1.00, 0.97, 0.89, 1.00 },
+        eyebrowColor = { 0.81, 0.71, 0.53, 0.96 },
+        wash         = { 0.83, 0.64, 0.38, 0.06 },
+        line         = { 0.54, 0.47, 0.36, 0.64 },
+        lineDim      = { 0.40, 0.33, 0.24, 0.38 },
+        zebra        = { 0.24, 0.18, 0.12, 0.34 },
+        zebraAlt     = { 0.046, 0.036, 0.029, 0.42 },
+        rowHover     = { 0.92, 0.71, 0.34, 0.18 },
+        cardLine     = { 0.43, 0.35, 0.25, 0.74 },
+        pop          = { 0.105, 0.085, 0.066, 1.00 },
+        popLine      = { 0.72, 0.60, 0.41, 0.86 },
+        input        = { 0.048, 0.042, 0.036, 0.98 },
+        inputLine    = 0.62,
+        btn          = { 0.19, 0.177, 0.154 },
+        btnBot       = { 0.092, 0.084, 0.073 },
+        btnHover     = { 0.29, 0.25, 0.19 },
+        btnHoverBot  = { 0.145, 0.12, 0.088 },
+        primaryTop   = { 0.30, 0.235, 0.14 },
+        primaryBot   = { 0.15, 0.107, 0.060 },
+        primaryHTop  = { 0.39, 0.31, 0.18 },
+        primaryHBot  = { 0.21, 0.145, 0.076 },
+        primaryRim   = { 0.84, 0.67, 0.34 },
+        primaryText  = { 1.00, 0.89, 0.55 },
         btnA         = 0.95,
         btnHA        = 1.00,
         btnLine      = 0.42,
@@ -255,13 +255,17 @@ function UI.QualityHex(quality)
     return UI.ToHex(r, g, b)
 end
 
-function UI.Money(value)
+function UI.Money(value, exact)
     value = math.floor(tonumber(value) or 0)
     if value <= 0 then return "|cff8190a4—|r" end
     local g = math.floor(value / 10000)
     local s = math.floor((value % 10000) / 100)
     local c = value % 100
-    if g >= 100 then
+    if exact and g > 0 then
+        return ("|cffffcc42%dg|r"):format(g)
+            .. (s > 0 and (" |cffc8d2de%ds|r"):format(s) or "")
+            .. (c > 0 and (" |cffd48a5c%dc|r"):format(c) or "")
+    elseif g >= 100 then
         return ("|cffffcc42%dg|r"):format(g)
     elseif g > 0 then
         return s > 0 and ("|cffffcc42%dg|r |cffc8d2de%ds|r"):format(g, s) or ("|cffffcc42%dg|r"):format(g)
@@ -277,7 +281,27 @@ function UI.MoneyIcons(value)
     if GetCoinTextureString then
         return GetCoinTextureString(value)
     end
-    return UI.Money(value)
+    return UI.Money(value, true)
+end
+
+function UI.ShoppingAmount(rows, total, compact)
+    local count, live, missing = 0, 0, 0
+    for _, row in pairs(rows or {}) do
+        if row.checked ~= false and (row.needQty or 1) > 0 and not (row.bop or (row.def and row.def.bop)) then
+            count = count + 1
+            if not row.hasPrice then
+                missing = missing + 1
+            elseif row.livePrice then
+                live = live + 1
+            end
+        end
+    end
+    if count > 0 and missing == count then return "价格待查" end
+    local label = compact and "约" or "预估"
+    if missing > 0 then label = "已知"
+    elseif live > 0 and live == count then label = "查价"
+    elseif live > 0 then label = "含估价" end
+    return label .. " " .. UI.MoneyIcons(total)
 end
 
 function UI.ColoredItemName(item)
@@ -377,10 +401,6 @@ local themedSwitches = setmetatable({}, { __mode = "k" })
 local themedTabIndicators = setmetatable({}, { __mode = "k" })
 local themedTitles = setmetatable({}, { __mode = "k" })
 
-local function AtlasExists(atlasName)
-    return C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlasName) ~= nil
-end
-
 local function SetBorderShown(frame, shown)
     local bdr = frame and frame._agpBorder
     if not bdr then return end
@@ -418,36 +438,18 @@ end
 local function EnsureBlizzChrome(frame, role)
     if frame._blizzChrome then return frame._blizzChrome end
     local c = {}
-    if role == "window" or role == "compact" then
-        local tile = frame:CreateTexture(nil, "BACKGROUND", nil, -6)
-        tile:SetPoint("TOPLEFT", 2, -2)
-        tile:SetPoint("BOTTOMRIGHT", -2, 2)
-        tile:Hide()
-        c.tile = tile
+    local tile = frame:CreateTexture(nil, "BACKGROUND", nil, -6)
+    tile:SetPoint("TOPLEFT", 2, -2)
+    tile:SetPoint("BOTTOMRIGHT", -2, 2)
+    tile:Hide()
+    c.tile = tile
 
+    if role == "window" or role == "compact" then
         local veil = UI.Crisp(frame:CreateTexture(nil, "BACKGROUND", nil, -5))
         veil:SetPoint("TOPLEFT", 2, -2)
         veil:SetPoint("BOTTOMRIGHT", -2, 2)
         veil:Hide()
         c.veil = veil
-
-        if role == "window" and AtlasExists("_UI-Frame-TopTileStreaks") then
-            local st = frame:CreateTexture(nil, "BACKGROUND", nil, -3)
-            st:SetHorizTile(true)
-            pcall(st.SetAtlas, st, "_UI-Frame-TopTileStreaks", true)
-            st:SetPoint("TOPLEFT", 3, -3)
-            st:SetPoint("TOPRIGHT", -3, -3)
-            st:SetHeight(56)
-            st:SetAlpha(0.50)
-            st:Hide()
-            c.streaks = st
-        end
-    elseif role == "card" then
-        local tile = frame:CreateTexture(nil, "BACKGROUND", nil, -6)
-        tile:SetPoint("TOPLEFT", 2, -2)
-        tile:SetPoint("BOTTOMRIGHT", -2, 2)
-        tile:Hide()
-        c.tile = tile
     end
 
     if BackdropTemplateMixin then
@@ -458,19 +460,51 @@ local function EnsureBlizzChrome(frame, role)
         c.edge = edge
     end
 
-    if role == "card" and NineSliceUtil and NineSliceUtil.GetLayout and NineSliceUtil.GetLayout("InsetFrameTemplate") then
-        local inset = CreateFrame("Frame", nil, frame)
-        inset:SetAllPoints()
-        inset:EnableMouse(false)
-        inset:SetFrameLevel(frame:GetFrameLevel() or 1)
-        if pcall(NineSliceUtil.ApplyLayoutByName, inset, "InsetFrameTemplate") then
-            inset:Hide()
-            c.inset = inset
-        end
-    end
-
     frame._blizzChrome = c
     return c
+end
+
+local function PaintModernPanel(frame, role)
+    local c = EnsureBlizzChrome(frame, role)
+    -- Keep the solid backing behind the grain and all content above it.
+    frame.bg:SetDrawLayer("BACKGROUND", -8)
+    c.tile:SetTexture("Interface\\FrameGeneral\\UI-Background-Rock", "REPEAT", "REPEAT")
+    c.tile:SetHorizTile(true)
+    c.tile:SetVertTile(true)
+    c.tile:SetVertexColor(0.78, 0.55, 0.35, role == "window" and 0.62 or 0.32)
+    c.tile:Show()
+    if c.veil then c.veil:Hide() end
+    if c.edge then c.edge:Hide() end
+
+    if c.modernBorder == nil then
+        c.modernBorder = false
+        local layout = role == "window" and "SimplePanelTemplate" or "InsetFrameTemplate"
+        if NineSliceUtil and NineSliceUtil.GetLayout and NineSliceUtil.ApplyLayoutByName
+            and NineSliceUtil.GetLayout(layout) then
+            local rim = CreateFrame("Frame", nil, frame)
+            rim:SetAllPoints()
+            rim:EnableMouse(false)
+            rim:SetFrameLevel(frame:GetFrameLevel() + (role == "window" and 3 or 0))
+            rim:Hide()
+            if pcall(NineSliceUtil.ApplyLayoutByName, rim, layout) then
+                if rim.Center then rim.Center:Hide() end
+                c.modernBorder = rim
+            end
+        end
+    end
+    if c.modernBorder then c.modernBorder:Show() end
+    SetBorderShown(frame, not c.modernBorder)
+    if not c.modernBorder then
+        -- Clients without the native frame art still get a lit lip and a dark return.
+        local border = frame._agpBorder
+        if border then
+            border[1]:SetColorTexture(0.49, 0.42, 0.32, 0.92)
+            border[2]:SetColorTexture(0.035, 0.028, 0.023, 1)
+            border[3]:SetColorTexture(0.35, 0.30, 0.23, 0.92)
+            border[4]:SetColorTexture(0.08, 0.061, 0.048, 1)
+        end
+    end
+    c.modernActive = true
 end
 
 local function ApplySurfaceTheme(frame, info)
@@ -478,6 +512,12 @@ local function ApplySurfaceTheme(frame, info)
     local theme = UI.GetTheme()
     local role = info.role
     local ar, ag, ab = UI.Accent()
+    local chrome = frame._blizzChrome
+    if chrome and chrome.modernActive and theme ~= "blizz_modern" then
+        if chrome.modernBorder then chrome.modernBorder:Hide() end
+        frame.bg:SetDrawLayer("BACKGROUND", role == "window" and -4 or 0)
+        chrome.modernActive = false
+    end
 
     if role == "window" or role == "compact" then
         local bgCol = (info.usePop and UI.P.pop) or UI.P.frame
@@ -488,39 +528,12 @@ local function ApplySurfaceTheme(frame, info)
             if frame._blizzChrome then
                 if frame._blizzChrome.tile then frame._blizzChrome.tile:Hide() end
                 if frame._blizzChrome.veil then frame._blizzChrome.veil:Hide() end
-                if frame._blizzChrome.streaks then frame._blizzChrome.streaks:Hide() end
                 if frame._blizzChrome.edge then frame._blizzChrome.edge:Hide() end
             end
             SetBorderShown(frame, true)
             UI.SetBorderColor(frame, ar, ag, ab, info.borderAlpha or 0.66)
         elseif theme == "blizz_modern" then
-            local c = EnsureBlizzChrome(frame, role)
-            if c.tile then
-                c.tile:SetTexture("Interface\\FrameGeneral\\UI-Background-Rock", "REPEAT", "REPEAT")
-                c.tile:SetHorizTile(true)
-                c.tile:SetVertTile(true)
-                c.tile:SetVertexColor(0.86, 0.88, 0.92, 0.94)
-                c.tile:Show()
-            end
-            if c.veil then
-                c.veil:SetColorTexture(0.04, 0.045, 0.058, role == "window" and 0.44 or 0.50)
-                c.veil:Show()
-            end
-            if c.streaks then c.streaks:Show() end
-            if c.edge then
-                local pad = (role == "window") and 4 or 3
-                c.edge:ClearAllPoints()
-                c.edge:SetPoint("TOPLEFT", -pad, pad)
-                c.edge:SetPoint("BOTTOMRIGHT", pad, -pad)
-                if c.edge._lastKind ~= "modern_" .. role then
-                    c.edge:SetBackdrop({ edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = (role == "window") and 18 or 14 })
-                    c.edge._lastKind = "modern_" .. role
-                end
-                c.edge:SetBackdropBorderColor(0.88, 0.80, 0.62, 0.98)
-                c.edge:Show()
-            end
-            SetBorderShown(frame, true)
-            UI.SetBorderColor(frame, ar, ag, ab, 0.34)
+            PaintModernPanel(frame, role)
         else
             local c = EnsureBlizzChrome(frame, role)
             if c.tile then
@@ -534,7 +547,6 @@ local function ApplySurfaceTheme(frame, info)
                 c.veil:SetColorTexture(0.06, 0.042, 0.024, role == "window" and 0.62 or 0.66)
                 c.veil:Show()
             end
-            if c.streaks then c.streaks:Hide() end
             if c.edge then
                 c.edge:ClearAllPoints()
                 if role == "window" then
@@ -566,39 +578,14 @@ local function ApplySurfaceTheme(frame, info)
             if frame._blizzChrome then
                 if frame._blizzChrome.tile then frame._blizzChrome.tile:Hide() end
                 if frame._blizzChrome.edge then frame._blizzChrome.edge:Hide() end
-                if frame._blizzChrome.inset then frame._blizzChrome.inset:Hide() end
             end
             SetBorderShown(frame, true)
             UI.SetBorderColor(frame, UI.P.cardLine[1], UI.P.cardLine[2], UI.P.cardLine[3], UI.P.cardLine[4])
         elseif theme == "blizz_modern" then
-            local c = EnsureBlizzChrome(frame, role)
-            if c.tile then
-                c.tile:SetTexture("Interface\\FrameGeneral\\UI-Background-Marble", "REPEAT", "REPEAT")
-                c.tile:SetHorizTile(true)
-                c.tile:SetVertTile(true)
-                c.tile:SetVertexColor(0.32, 0.34, 0.38, 0.35)
-                c.tile:Show()
-            end
-            if c.inset then
-                c.inset:Show()
-                if c.edge then c.edge:Hide() end
-                SetBorderShown(frame, false)
-            elseif c.edge then
-                c.edge:ClearAllPoints()
-                c.edge:SetPoint("TOPLEFT", -2, 2)
-                c.edge:SetPoint("BOTTOMRIGHT", 2, -2)
-                if c.edge._lastKind ~= "modern_card" then
-                    c.edge:SetBackdrop({ edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 11 })
-                    c.edge._lastKind = "modern_card"
-                end
-                c.edge:SetBackdropBorderColor(0.68, 0.62, 0.50, 0.78)
-                c.edge:Show()
-                SetBorderShown(frame, false)
-            end
+            PaintModernPanel(frame, role)
         else
             local c = EnsureBlizzChrome(frame, role)
             if c.tile then c.tile:Hide() end
-            if c.inset then c.inset:Hide() end
             if c.edge then
                 c.edge:ClearAllPoints()
                 c.edge:SetPoint("TOPLEFT", -2, 2)
@@ -614,6 +601,18 @@ local function ApplySurfaceTheme(frame, info)
                 SetBorderShown(frame, true)
                 UI.SetBorderColor(frame, UI.P.cardLine[1], UI.P.cardLine[2], UI.P.cardLine[3], UI.P.cardLine[4])
             end
+        end
+    elseif role == "titleBar" then
+        info.bgTex:SetShown(theme == "blizz_modern")
+        if theme == "blizz_modern" then
+            ApplyGradient(info.bgTex, "VERTICAL", 0.045, 0.040, 0.035, 1, 0.145, 0.132, 0.115, 1)
+        end
+    elseif role == "model" then
+        if theme == "blizz_modern" then
+            ApplyGradient(info.bgTex, "VERTICAL", 0.075, 0.050, 0.033, 0.98, 0.26, 0.18, 0.12, 0.80)
+        else
+            info.bgTex:SetVertexColor(1, 1, 1, 1)
+            info.bgTex:SetColorTexture(unpack(info.baseColor))
         end
     elseif role == "bar" then
         if info.bgTex then
@@ -964,16 +963,22 @@ function UI.MakeButton(parent, w, h, text, kind)
         local P = UI.P
         self.bg:SetVertexColor(1, 1, 1, 1)
         if not self:IsEnabled() then
-            self.bg:SetColorTexture(0.06, 0.08, 0.10, 0.55)
-            UI.SetBorderColor(self, 0.30, 0.38, 0.48, 0.16)
-            self.label:SetTextColor(0.55, 0.62, 0.70, 0.45)
+            if P == PALETTES.blizz_modern then
+                self.bg:SetColorTexture(0.085, 0.077, 0.066, 0.90)
+                UI.SetBorderColor(self, 0.30, 0.27, 0.22, 0.55)
+                self.label:SetTextColor(0.65, 0.61, 0.54, 0.66)
+            else
+                self.bg:SetColorTexture(0.06, 0.08, 0.10, 0.55)
+                UI.SetBorderColor(self, 0.30, 0.38, 0.48, 0.16)
+                self.label:SetTextColor(0.55, 0.62, 0.70, 0.45)
+            end
             self:UpdatePressOffset()
             return
         end
 
         if UI.IsBlizzardTheme() then
             local r, g, b = UI.Accent()
-            if self._isClose or self._kind == "primary" then
+            if self._kind == "primary" or (self._isClose and P == PALETTES.blizz_classic) then
                 local top = over and P.primaryHTop or P.primaryTop
                 local bot = over and P.primaryHBot or P.primaryBot
                 ApplyGradient(self.bg, "VERTICAL", bot[1], bot[2], bot[3], 0.98, top[1], top[2], top[3], 0.98)
@@ -1153,7 +1158,8 @@ function UI.MakeScanButton(parent, width, height, text, iconTex, kind)
         local dis = not self:IsEnabled()
         local r, g, bl
         if dis then
-            r, g, bl = 0.45, 0.52, 0.62
+            if UI.P == PALETTES.blizz_modern then r, g, bl = 0.52, 0.47, 0.38
+            else r, g, bl = 0.45, 0.52, 0.62 end
         elseif self._kind == "danger" then
             r, g, bl = UI.COLORS.bad[1], UI.COLORS.bad[2], UI.COLORS.bad[3]
         elseif self._kind == "gold" then
@@ -1292,6 +1298,34 @@ end
 -------------------------------------------------------------------------------
 -- Smooth Gliding Tab Indicator Bar
 -------------------------------------------------------------------------------
+function UI.PaintModernTab(btn, selected)
+    if UI.P ~= PALETTES.blizz_modern then
+        if btn.metalFace then btn.metalFace:Hide(); btn.metalRim:Hide() end
+        return false
+    end
+    if not btn.metalFace then
+        -- Inset the paint to leave the existing tab indicator visible below it.
+        btn.metalRim = UI.Crisp(btn:CreateTexture(nil, "BACKGROUND"))
+        btn.metalRim:SetPoint("TOPLEFT", 0, -2)
+        btn.metalRim:SetPoint("BOTTOMRIGHT", 0, 3)
+        btn.metalFace = UI.Crisp(btn:CreateTexture(nil, "BACKGROUND", nil, 1))
+        btn.metalFace:SetPoint("TOPLEFT", btn.metalRim, "TOPLEFT", 1, -1)
+        btn.metalFace:SetPoint("BOTTOMRIGHT", btn.metalRim, "BOTTOMRIGHT", -1, 1)
+    end
+    local lit = selected or btn._over
+    local top = lit and UI.P.btnHover or UI.P.btn
+    local bot = lit and UI.P.btnHoverBot or UI.P.btnBot
+    ApplyGradient(btn.metalFace, "VERTICAL", bot[1], bot[2], bot[3], 1, top[1], top[2], top[3], 1)
+    local rim = selected and UI.P.primaryRim or UI.P.line
+    btn.metalRim:SetColorTexture(rim[1], rim[2], rim[3], lit and 0.88 or 0.48)
+    btn.metalRim:Show()
+    btn.metalFace:Show()
+    if selected then btn.label:SetTextColor(1, 0.89, 0.57, 1)
+    elseif btn._over then btn.label:SetTextColor(1, 0.97, 0.89, 1)
+    else btn.label:SetTextColor(0.83, 0.79, 0.71, 1) end
+    return true
+end
+
 function UI.CreateTabIndicator(parent, height)
     local bar = UI.Crisp(parent:CreateTexture(nil, "OVERLAY"))
     bar:SetHeight(height or 2)
@@ -1374,13 +1408,125 @@ function UI.MakeCheck(parent, size, onToggle)
         end
     end
 
-    cb:SetScript("OnClick", function(self)
+    function cb:Toggle()
         local nextVal = not self._checked
         self:SetChecked(nextVal)
         if onToggle then onToggle(self, nextVal) end
-    end)
+    end
+    cb:SetScript("OnClick", cb.Toggle)
     cb:SetChecked(false)
     return cb
+end
+
+-- Rows and their header share the same three right-hand column anchors.
+local function PlanColumns(parent)
+    local action = CreateFrame("Frame", nil, parent)
+    action:SetSize(60, 20)
+    action:SetPoint("RIGHT", -4, 0)
+    local quantity = CreateFrame("Frame", nil, parent)
+    quantity:SetSize(58, 20)
+    quantity:SetPoint("RIGHT", action, "LEFT", -4, 0)
+    local price = CreateFrame("Frame", nil, parent)
+    price:SetSize(82, 20)
+    price:SetPoint("RIGHT", quantity, "LEFT", -6, 0)
+    return {action = action, quantity = quantity, price = price}
+end
+
+function UI.MakePlanHeader(host, priceTitle)
+    local bar = CreateFrame("Frame", nil, host)
+    bar:SetHeight(20)
+    bar:SetPoint("BOTTOMLEFT", host, "TOPLEFT")
+    bar:SetPoint("BOTTOMRIGHT", host, "TOPRIGHT")
+    local bg = bar:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    UI.RegisterSurface(bar, "bar", {bgTex = bg, alpha = 0.86})
+    local cols = PlanColumns(bar)
+    local function heading(parent, text, align, x)
+        local label = UI.MakeLabel(parent, 11, 0.88, 0.86, 0.80, 1)
+        label:SetPoint(align, x or 0, 0)
+        label:SetText(text)
+        return label
+    end
+    heading(bar, "商品", "LEFT", 10)
+    heading(cols.price, priceTitle or "价格", "RIGHT")
+    heading(cols.quantity, "数量", "CENTER")
+    cols.actionLabel = heading(cols.action, "换选", "CENTER")
+    return cols
+end
+
+local editingQuantity
+
+function UI.SetupPlanRow(row, button, subPrice, onQuantity)
+    local cols = PlanColumns(row)
+    row.columns = cols
+    row.check:SetPoint("LEFT", 9, 0)
+    row.icon:SetPoint("LEFT", row.check, "RIGHT", 6, 0)
+    row.icon:EnableMouse(false)
+    button:SetPoint("RIGHT", -8, 0)
+    row.price:SetPoint("RIGHT", cols.price, "RIGHT", 0, 7)
+    subPrice:SetPoint("RIGHT", cols.price, "RIGHT", 0, -8)
+
+    local box = UI.MakeGlassInput(row, "各异")
+    box:SetSize(44, 22)
+    box:SetPoint("CENTER", cols.quantity)
+    box:SetNumeric(true)
+    box:SetJustifyH("CENTER")
+    box:SetTextInsets(2, 2, 0, 0)
+    box._placeholder:ClearAllPoints()
+    box._placeholder:SetPoint("CENTER")
+    local function display(self)
+        self:SetText(self.value and tostring(self.value) or "")
+        self._placeholder:SetShown(self.value == nil)
+    end
+    function box:CancelEdit()
+        if editingQuantity == self then
+            editingQuantity = nil
+            self:ClearFocus()
+        end
+        display(self)
+    end
+    function box:Bind(key, value)
+        if key ~= self.key then self:CancelEdit() end
+        self.key, self.value = key, value
+        self:SetShown(key ~= nil)
+        if editingQuantity ~= self then display(self) end
+    end
+    box:HookScript("OnEditFocusGained", function(self)
+        editingQuantity = self
+        self._placeholder:Hide()
+        self:HighlightText()
+    end)
+    box:HookScript("OnEditFocusLost", function(self)
+        if editingQuantity ~= self then return end
+        editingQuantity = nil
+        local raw = self:GetText()
+        local num = raw and raw:match("^%d+$") and tonumber(raw)
+        local qty = num and math.max(1, math.min(200, num))
+        if qty and qty ~= self.value and self.key then
+            self.value = qty
+            onQuantity(qty)
+            G.RefreshUI()
+        end
+        display(self)
+    end)
+    box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnTabPressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnEscapePressed", box.CancelEdit)
+    box:SetScript("OnHide", box.CancelEdit)
+    box:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("目标数量")
+        GameTooltip:AddLine("输入 1–200，回车确认，Esc 取消。", 0.86, 0.84, 0.78)
+        GameTooltip:Show()
+    end)
+    box:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    local function finishEdit()
+        if editingQuantity then editingQuantity:ClearFocus() end
+    end
+    row:HookScript("OnMouseDown", finishEdit)
+    row.check:HookScript("OnMouseDown", finishEdit)
+    button:HookScript("OnMouseDown", finishEdit)
+    return box
 end
 
 function UI.MakeIconBox(parent, size)
@@ -1466,8 +1612,11 @@ function UI.ShowDropdown(anchor, entries, width, anchorMode)
     dd.entries = entries
     dd.scroll = 0
     local w = width or 236
-    local maxVis = math.min(#entries, 14)
     local rowH = 24
+    local menuScale = anchor:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    dd.box:SetScale(menuScale)
+    local visibleOnScreen = math.max(1, math.floor((UIParent:GetHeight() / menuScale - 12) / rowH))
+    local maxVis = math.min(#entries, 14, visibleOnScreen)
     dd.box:SetSize(w, maxVis * rowH + 12)
 
     local function RenderRows()
@@ -1566,4 +1715,202 @@ function UI.ShowDropdown(anchor, entries, width, anchorMode)
     RenderRows()
     dd.blocker:Show()
     UI.AnimateOpen(dd.box, { duration = 0.12, fromScale = 0.96, origin = "TOP" })
+end
+
+local function ApplyCheckTexture(tex)
+    local ok = pcall(tex.SetAtlas, tex, "common-icon-checkmark")
+    if not ok or not tex:GetAtlas() then
+        tex:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+    end
+end
+
+function UI.MakePlanSlot(parent, spec, size)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(size, size)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b._invSlot = spec.invSlot
+    b._enchKey = spec.enchKey
+    b._short = spec.short
+
+    b.bg = UI.Crisp(b:CreateTexture(nil, "BACKGROUND"))
+    b.bg:SetAllPoints()
+    b.bg:SetColorTexture(0.03, 0.04, 0.06, 0.96)
+
+    b.icon = UI.Crisp(b:CreateTexture(nil, "ARTWORK"))
+    b.icon:SetPoint("TOPLEFT", 2, -2)
+    b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+    -- Selection outer highlight ring (2px)
+    b.selGlow = CreateFrame("Frame", nil, b)
+    b.selGlow:SetPoint("TOPLEFT", -2, 2)
+    b.selGlow:SetPoint("BOTTOMRIGHT", 2, -2)
+    b.selGlow:SetFrameLevel((b:GetFrameLevel() or 1) + 2)
+    b.selGlow:EnableMouse(false)
+    UI.AddBorder(b.selGlow, UI.COLORS.accent[1], UI.COLORS.accent[2], UI.COLORS.accent[3], 1, 2)
+    b.selGlow:Hide()
+
+    b.bdr = UI.AddBorder(b, 0.36, 0.48, 0.64, 0.72, 1)
+
+    -- Hover veil
+    b.hov = UI.Crisp(b:CreateTexture(nil, "HIGHLIGHT"))
+    b.hov:SetAllPoints()
+    b.hov:SetColorTexture(1, 1, 1, 0.12)
+
+    -- Bottom dark micro-label strip (e.g. 头部 / 主手)
+    local lblBg = UI.Crisp(b:CreateTexture(nil, "OVERLAY", nil, 1))
+    lblBg:SetPoint("BOTTOMLEFT", 2, 2)
+    lblBg:SetPoint("BOTTOMRIGHT", -2, 2)
+    lblBg:SetHeight(12)
+    lblBg:SetColorTexture(0.02, 0.03, 0.05, 0.80)
+
+    b.slotLbl = UI.MakeLabel(b, 9, 0.86, 0.91, 0.98, 0.95)
+    b.slotLbl:SetPoint("BOTTOM", 0, 3)
+    b.slotLbl:SetText(spec.short)
+
+    -- Top-right status badge (缺 / 升 / native checkmark texture)
+    local stBadge = CreateFrame("Frame", nil, b)
+    stBadge:SetSize(15, 14)
+    stBadge:SetPoint("TOPRIGHT", -1, -1)
+    stBadge:SetFrameLevel((b:GetFrameLevel() or 1) + 3)
+    stBadge:EnableMouse(false)
+    stBadge.bg = UI.Crisp(stBadge:CreateTexture(nil, "BACKGROUND"))
+    stBadge.bg:SetAllPoints()
+    UI.AddBorder(stBadge, 0, 0, 0, 0.85, 1)
+    stBadge.txt = UI.MakeLabel(stBadge, 9, 1, 1, 1, 1)
+    stBadge.txt:SetPoint("CENTER", 0, 0)
+    stBadge.okTex = stBadge:CreateTexture(nil, "OVERLAY")
+    stBadge.okTex:SetSize(12, 12)
+    stBadge.okTex:SetPoint("CENTER", 0, 0)
+    ApplyCheckTexture(stBadge.okTex)
+    stBadge.okTex:SetVertexColor(0.38, 0.96, 0.62, 1)
+    stBadge.okTex:Hide()
+    stBadge:Hide()
+    b.stBadge = stBadge
+
+    -- Top-left shopping-checked indicator
+    local chkBadge = CreateFrame("Frame", nil, b)
+    chkBadge:SetSize(14, 14)
+    chkBadge:SetPoint("TOPLEFT", 1, -1)
+    chkBadge:SetFrameLevel((b:GetFrameLevel() or 1) + 3)
+    chkBadge:EnableMouse(false)
+    chkBadge.bg = UI.Crisp(chkBadge:CreateTexture(nil, "BACKGROUND"))
+    chkBadge.bg:SetAllPoints()
+    chkBadge.bg:SetColorTexture(0.10, 0.56, 0.30, 0.96)
+    UI.AddBorder(chkBadge, 0.42, 0.96, 0.64, 1, 1)
+    chkBadge.mark = chkBadge:CreateTexture(nil, "OVERLAY")
+    chkBadge.mark:SetSize(12, 12)
+    chkBadge.mark:SetPoint("CENTER", 0, 0)
+    ApplyCheckTexture(chkBadge.mark)
+    chkBadge.mark:SetVertexColor(1, 1, 1, 1)
+    chkBadge:Hide()
+    b.chkBadge = chkBadge
+
+    return b
+end
+
+local function BuildEquipSig()
+    local parts = {}
+    for s = 1, 18 do
+        parts[s] = tostring(GetInventoryItemID("player", s) or 0)
+    end
+    return table.concat(parts, ":")
+end
+
+function UI.RefreshPlayerModel(model, force)
+    if not model or not model:IsVisible() then return end
+    local sig = BuildEquipSig()
+    if not force and sig == model._equipSig then return end
+    model._equipSig = sig
+    pcall(function()
+        model:ClearModel()
+        model:SetUnit("player")
+        if model.SetPortraitZoom then model:SetPortraitZoom(0) end
+        if model.SetCamDistanceScale then model:SetCamDistanceScale(1.08) end
+        if model.SetPosition then model:SetPosition(0, 0, -0.06) end
+        model:SetFacing(model._facing or 0.12)
+    end)
+end
+
+function UI.MakePlayerModel(stage)
+    local modelHost = CreateFrame("Frame", nil, stage)
+    modelHost:SetPoint("TOPLEFT", 60, -10)
+    modelHost:SetPoint("BOTTOMRIGHT", -60, 74)
+    local mBg = UI.Crisp(modelHost:CreateTexture(nil, "BACKGROUND"))
+    mBg:SetAllPoints()
+    UI.RegisterSurface(modelHost, "model", { bgTex = mBg, baseColor = { 0.02, 0.03, 0.05, 0.48 } })
+    UI.AddBorder(modelHost, UI.P.line[1], UI.P.line[2], UI.P.line[3], 0.20)
+    UI.AddTopWash(modelHost, 54, 0.10)
+
+    local model = CreateFrame("PlayerModel", nil, modelHost)
+    model:SetPoint("TOPLEFT", 2, -2)
+    model:SetPoint("BOTTOMRIGHT", -2, 2)
+    model:EnableMouse(true)
+    model._facing = 0.12
+    model:SetScript("OnMouseDown", function(self, btn)
+        if btn == "LeftButton" then
+            self._dragging = true
+            self._dragX = GetCursorPosition()
+        end
+    end)
+    model:SetScript("OnMouseUp", function(self) self._dragging = false end)
+    model:SetScript("OnUpdate", function(self)
+        if not self._dragging then return end
+        local cx = GetCursorPosition()
+        local dx = (cx - (self._dragX or cx)) * 0.015
+        self._dragX = cx
+        self._facing = (self._facing or 0.12) + dx
+        pcall(self.SetFacing, self, self._facing)
+    end)
+    model:SetScript("OnShow", function() C_Timer.After(0, function() UI.RefreshPlayerModel(model, true) end) end)
+    return model
+end
+
+-- Inventory IDs in the order of the Forever character sheet.
+local paperDollColumns = {
+    {1, 2, 3, 15, 5, 4, 19, 9},
+    {10, 6, 7, 8, 11, 12, 13, 14},
+    {16, 17, 18},
+}
+
+function UI.BuildPaperDollSlots(stage, createSlot)
+    local gear, enchant, buttons = {}, {}, {}
+    for i, inv in ipairs(G.inventorySlots) do gear[inv] = i end
+    for _, spec in ipairs(G.ENCHANT_SLOTS) do enchant[spec.invSlot] = spec.key end
+    for col, ids in ipairs(paperDollColumns) do
+        for idx, inv in ipairs(ids) do
+            local s = gear[inv]
+            local short = s and G.shortSlots[s] or (inv == 4 and "衬衣" or "战袍")
+            local b = createSlot(stage, {invSlot = inv, short = short, enchKey = enchant[inv], gearIndex = s}, 40)
+            b._col, b._idx = col, idx
+            buttons[#buttons + 1] = b
+        end
+    end
+    return buttons
+end
+
+function UI.LayoutPaperDollSlots(stage, slots)
+    local count = #paperDollColumns[1]
+    local colH = math.max(1, (stage:GetHeight() or 384) - 68)
+    local gap = 4
+    local slotSz = math.max(1, math.min(44, math.floor((colH - 12 - gap * (count - 1)) / count)))
+    local topPad = math.max(4, math.floor((colH - slotSz * count - gap * (count - 1)) / 2))
+
+    for _, b in ipairs(slots) do
+        b:ClearAllPoints()
+        if b._col == 1 then
+            b:SetSize(slotSz, slotSz)
+            b:SetPoint("TOPLEFT", stage, "TOPLEFT", 10, -(topPad + (b._idx - 1) * (slotSz + gap)))
+        elseif b._col == 2 then
+            b:SetSize(slotSz, slotSz)
+            b:SetPoint("TOPRIGHT", stage, "TOPRIGHT", -10, -(topPad + (b._idx - 1) * (slotSz + gap)))
+        else
+            local wSz = math.min(44, slotSz + 2)
+            local wGap = 16
+            local totalW = wSz * 3 + wGap * 2
+            local startX = math.floor(((stage:GetWidth() or 290) - totalW) * 0.5)
+            b:SetSize(wSz, wSz)
+            b:SetPoint("BOTTOMLEFT", stage, "BOTTOMLEFT", startX + (b._idx - 1) * (wSz + wGap), 22)
+        end
+    end
 end

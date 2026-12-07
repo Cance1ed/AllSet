@@ -127,8 +127,12 @@ local function SheatheBadge(s)
     return ("|c%s[收起隐藏]|r "):format(h.dim)
 end
 
-local function SourceState(s)
+local function SourceState(s, collected)
     local h = Hex()
+    if collected or s.appearanceOwned then
+        if s.appearanceUsable == false then return ("|c%s已收藏 · 角色受限|r"):format(h.warn) end
+        return ("|c%s已解锁|r"):format(h.up)
+    end
     if s.unavailable then return ("|c%s未实装记录 · 仅预览|r"):format(h.dim) end
     if s.collected then
         return s.usable == false
@@ -425,7 +429,81 @@ local function ModelSlotIllusionID(slot)
     return nil
 end
 
--- Pure SetItemTransmogInfo + UndressSlot healer (NEVER calls Undress() or TryOn() -> 100% loop-proof).
+local function HasDualPreview(slots, ranged)
+    return not ranged and HasVisibleSlot(slots, 16) and HasVisibleSlot(slots, 17)
+        and ui.model.GetItemTransmogInfo ~= nil
+end
+
+-- An empty readback is common while the mesh is loading and on some clients
+-- even after it is visible. Only compare identifiable appearances.
+local function HandMatches(slot, piece)
+    local got = W.Call(ui.model.GetItemTransmogInfo, ui.model, slot)
+    if not got or not got.appearanceID or got.appearanceID == 0 then return nil end
+    if got.appearanceID == piece.sourceID then return true end
+    local alt = W.Source(got.appearanceID)
+    local want = W.Source(piece.sourceID) or piece
+    if not alt then return nil end
+    if alt.displayID and want.displayID and alt.displayID > 0 and want.displayID > 0 then
+        return alt.displayID == want.displayID
+    end
+    if alt.visualID and want.visualID and alt.visualID > 0 and want.visualID > 0 then
+        return alt.visualID == want.visualID
+    end
+end
+
+local function RepairHand(slot, piece)
+    local hand = slot == 16 and "MAINHANDSLOT" or "SECONDARYHANDSLOT"
+    local glow = (piece.illusionID or 0) > 0 and piece.illusionID or piece.enchantEffectID
+    local reasons = Enum and Enum.ItemTryOnReason
+    local function rejected(result)
+        return reasons and result ~= nil and result ~= reasons.Success and result ~= reasons.DataPending
+    end
+    local result = W.Call(ui.model.TryOn, ui.model, piece.sourceID, hand, glow)
+    if piece.itemID and not HandMatches(slot, piece) then
+        local fallback = W.Call(ui.model.TryOn, ui.model, "item:" .. piece.itemID, hand, glow)
+        return rejected(result) and rejected(fallback)
+    end
+    return rejected(result)
+end
+
+local dualCheckToken = 0
+local function CheckDualPreview(draftSlots, failedNames)
+    dualCheckToken = dualCheckToken + 1
+    local token, sig = dualCheckToken, DraftSignature(draftSlots)
+    local rejected = {}
+    local function current()
+        return token == dualCheckToken and ui.page:IsShown() and not ui.npcOriginal
+            and not ui.applying and ui.appliedDraftSig == sig and DraftSignature(W.Draft().slots) == sig
+    end
+    local function repair()
+        for slot = 16, 17 do
+            if not HandMatches(slot, draftSlots[slot]) then
+                rejected[slot] = RepairHand(slot, draftSlots[slot])
+            end
+        end
+        if not IsModelArmorIntact(draftSlots) then ApplyArmorSlots(draftSlots, true) end
+    end
+    repair()
+    C_Timer.After(0.16, function()
+        if not current() then return end
+        ui.applying = true
+        repair()
+        ui.applying = false
+        C_Timer.After(0.45, function()
+            if not current() then return end
+            local names = { unpack(failedNames) }
+            for slot = 16, 17 do
+                local match = HandMatches(slot, draftSlots[slot])
+                if match == false or (match == nil and rejected[slot]) then
+                    names[#names + 1] = slotNames[slot]
+                end
+            end
+            UpdatePreviewHint(draftSlots, false, names)
+        end)
+    end)
+end
+
+-- Restore a changed model while guarding against nested model-load events.
 local function HealModelSafe(draftSlots, showRanged, alsoSafeWeapons)
     if not ui.model or not ui.page or not ui.page:IsShown() or ui.npcOriginal or ui.applying then return end
     ui.applying = true
@@ -453,25 +531,27 @@ local function HealModelSafe(draftSlots, showRanged, alsoSafeWeapons)
                     illusionID = desiredIll,
                     secondaryAppearanceID = p.secondarySourceID or 0,
                 }
-                local res = W.Call(ui.model.SetItemTransmogInfo, ui.model, info, sl, sl ~= 16)
+                local ignoreChildren = sl ~= 16 or HasVisibleSlot(draftSlots, 17)
+                local res = W.Call(ui.model.SetItemTransmogInfo, ui.model, info, sl, ignoreChildren)
                 local ok = (res ~= nil) and (not okReason or res == okReason)
                 if not ok and desiredIll > 0 then
                     info.illusionID = hideIll
-                    res = W.Call(ui.model.SetItemTransmogInfo, ui.model, info, sl, sl ~= 16)
+                    res = W.Call(ui.model.SetItemTransmogInfo, ui.model, info, sl, ignoreChildren)
                     ok = (res ~= nil) and (not okReason or res == okReason)
                 end
                 ui.renderedSlots[sl] = SlotSig(p, true)
-                if not ok then
+                if not ok and not HasDualPreview(draftSlots, showRanged) then
                     failedNames[#failedNames + 1] = slotNames[sl] or ("槽位" .. tostring(sl))
                 end
             end
         end
     end
+    if HasDualPreview(draftSlots, showRanged) then CheckDualPreview(draftSlots, failedNames) end
     ui.applying = false
     ui.model:SetFacing(ui.model.angle or 0)
     ui.model:SetCamDistanceScale(ui.model.distance or 1.08)
     ApplySheatheState()
-    if alsoSafeWeapons then
+    if alsoSafeWeapons or #failedNames > 0 then
         UpdatePreviewHint(draftSlots, showRanged, failedNames)
     end
 end
@@ -551,6 +631,12 @@ Preview = function(force)
     --   Tier 3: Full 14-field item link + 3rd arg TryOn("item:ID:ENCH:0:0:0:0:0:0:60:0:0:0:0", handName, desiredEnch)
     local hideIll = W.GetHideIllusionID and W.GetHideIllusionID() or 0
     local activeWeapons = showRanged and { 18 } or { 16, 17 }
+    local redrawPair = not showRanged and HasVisibleSlot(draftSlots, 16) and HasVisibleSlot(draftSlots, 17)
+        and (forceAll or ui.renderedSlots[16] ~= SlotSig(draftSlots[16]) or ui.renderedSlots[17] ~= SlotSig(draftSlots[17]))
+    if redrawPair then
+        ClearSlotOnModel(17)
+        ClearSlotOnModel(16)
+    end
     for _, slot in ipairs(activeWeapons) do
         local p = draftSlots[slot]
         if not p or p.hidden or not p.sourceID or p.sourceID <= 0 then
@@ -560,10 +646,10 @@ Preview = function(force)
             end
         else
             local want = SlotSig(p, false)
-            if forceAll or ui.renderedSlots[slot] ~= want then
+            if redrawPair or forceAll or ui.renderedSlots[slot] ~= want then
                 -- Always clear this weapon slot first so the player's own equipped enchant (e.g. Fiery)
                 -- or previous preview glow never lingers underneath!
-                ClearSlotOnModel(slot)
+                if not redrawPair then ClearSlotOnModel(slot) end
                 local handName = (slot == 16) and "MAINHANDSLOT" or ((slot == 17) and "SECONDARYHANDSLOT" or "RANGEDSLOT")
                 local desiredEnch = 0
                 if not showRanged then
@@ -583,7 +669,8 @@ Preview = function(force)
                     illusionID = desiredEnch > 0 and desiredEnch or hideIll,
                     secondaryAppearanceID = p.secondarySourceID or 0,
                 }
-                local res1 = W.Call(ui.model.SetItemTransmogInfo, ui.model, info, slot, slot ~= 16)
+                local ignoreChildren = slot ~= 16 or HasVisibleSlot(draftSlots, 17)
+                local res1 = W.Call(ui.model.SetItemTransmogInfo, ui.model, info, slot, ignoreChildren)
                 if res1 ~= nil and (not okReason or res1 == okReason) then
                     weaponOk = true
                     if desiredEnch > 0 then
@@ -596,13 +683,13 @@ Preview = function(force)
                         local gotIll = ModelSlotIllusionID(slot)
                         if gotIll and gotIll > 0 and hideIll > 0 and gotIll ~= hideIll then
                             info.illusionID = hideIll
-                            W.Call(ui.model.SetItemTransmogInfo, ui.model, info, slot, slot ~= 16)
+                            W.Call(ui.model.SetItemTransmogInfo, ui.model, info, slot, ignoreChildren)
                         end
                     end
                 elseif desiredEnch > 0 then
                     -- If SetItemTransmogInfo rejected desiredEnch as illusionID, dress the base weapon appearance first
                     info.illusionID = hideIll
-                    local resBase = W.Call(ui.model.SetItemTransmogInfo, ui.model, info, slot, slot ~= 16)
+                    local resBase = W.Call(ui.model.SetItemTransmogInfo, ui.model, info, slot, ignoreChildren)
                     if resBase ~= nil and (not okReason or resBase == okReason) then
                         weaponOk = true
                     end
@@ -610,7 +697,7 @@ Preview = function(force)
 
                 -- If the chosen sourceID (e.g. an iLvl45 event dummy sharing Thunderfury's model) was rejected by
                 -- SetItemTransmogInfo, automatically try same-model alternative sourceIDs (e.g. classic 19019)!
-                if not weaponOk then
+                if not weaponOk and not HasDualPreview(draftSlots, showRanged) then
                     for _, alt in ipairs(W.Alternatives(p, slot)) do
                         if alt and alt.sourceID and alt.sourceID > 0 and alt.sourceID ~= p.sourceID then
                             local altInfo = {
@@ -618,10 +705,10 @@ Preview = function(force)
                                 illusionID = desiredEnch > 0 and desiredEnch or hideIll,
                                 secondaryAppearanceID = p.secondarySourceID or 0,
                             }
-                            local altRes = W.Call(ui.model.SetItemTransmogInfo, ui.model, altInfo, slot, slot ~= 16)
+                            local altRes = W.Call(ui.model.SetItemTransmogInfo, ui.model, altInfo, slot, ignoreChildren)
                             if (altRes == nil or (okReason and altRes ~= okReason)) and desiredEnch > 0 then
                                 altInfo.illusionID = hideIll
-                                altRes = W.Call(ui.model.SetItemTransmogInfo, ui.model, altInfo, slot, slot ~= 16)
+                                altRes = W.Call(ui.model.SetItemTransmogInfo, ui.model, altInfo, slot, ignoreChildren)
                             end
                             if altRes ~= nil and (not okReason or altRes == okReason) then
                                 weaponOk = true
@@ -651,7 +738,7 @@ Preview = function(force)
                                 failedTryOnCache[srcKey] = true
                                 ui.tryOnDowngraded = true
                                 ApplyArmorSlots(draftSlots, true, nil)
-                                W.Call(ui.model.SetItemTransmogInfo, ui.model, { appearanceID = p.sourceID, illusionID = hideIll, secondaryAppearanceID = p.secondarySourceID or 0 }, slot, slot ~= 16)
+                                W.Call(ui.model.SetItemTransmogInfo, ui.model, { appearanceID = p.sourceID, illusionID = hideIll, secondaryAppearanceID = p.secondarySourceID or 0 }, slot, ignoreChildren)
                             end
                         else
                             failedTryOnCache[srcKey] = true
@@ -679,7 +766,7 @@ Preview = function(force)
                                         failedTryOnCache[failKey] = true
                                         ui.tryOnDowngraded = true
                                         ApplyArmorSlots(draftSlots, true, nil)
-                                        W.Call(ui.model.SetItemTransmogInfo, ui.model, { appearanceID = p.sourceID, illusionID = hideIll, secondaryAppearanceID = p.secondarySourceID or 0 }, slot, slot ~= 16)
+                                        W.Call(ui.model.SetItemTransmogInfo, ui.model, { appearanceID = p.sourceID, illusionID = hideIll, secondaryAppearanceID = p.secondarySourceID or 0 }, slot, ignoreChildren)
                                     end
                                 elseif pendingReason and res3 == pendingReason then
                                     needEnchantRetry = true
@@ -741,6 +828,8 @@ Preview = function(force)
             end
         end
     end
+
+    if HasDualPreview(draftSlots, showRanged) then CheckDualPreview(draftSlots, failedNames) end
 
     if #usedTryOnKeys > 0 then
         ui.lastTryOnKeys = usedTryOnKeys
@@ -1137,7 +1226,7 @@ local function BuildRows()
             rowObj = {
                 title = r.name,
                 displayTitle = displayTitle,
-                sub = shTag .. subTag .. SourceState(s) .. sameTag .. ahTag,
+                sub = shTag .. subTag .. SourceState(s, r.collected) .. sameTag .. ahTag,
                 source = s,
                 slot = state.slot,
                 count = r.count,
@@ -1972,16 +2061,16 @@ function M.Build(page)
     local stageBg = stage:CreateTexture(nil, "BACKGROUND")
     stageBg:SetPoint("TOPLEFT", 8, -60)
     stageBg:SetPoint("BOTTOMRIGHT", -8, 68)
-    stageBg:SetColorTexture(0.02, 0.04, 0.08, 0.45)
 
     ui.model = CreateFrame("DressUpModel", nil, stage)
+    UI.RegisterSurface(ui.model, "model", { bgTex = stageBg, baseColor = { 0.02, 0.04, 0.08, 0.45 } })
     ui.model:SetPoint("TOPLEFT", 8, -60)
     ui.model:SetPoint("BOTTOMRIGHT", -8, 68)
     ModelControls(ui.model)
     -- Controlled OnModelLoaded:
     -- 1. Initial SetUnit("player") load -> full Preview(true) once.
     -- 2. Unexpected async model reset (e.g. triggered by a quirky weapon TryOn) ->
-    --    at most ONE loop-proof HealModelSafe() per draft signature (never calls Undress or TryOn!).
+    --    restore the visible equipment once per draft signature.
     ui.model:SetScript("OnModelLoaded", function()
         if not ui.page or not ui.page:IsShown() or ui.npcOriginal or ui.applying then return end
         if ui.awaitingBaseModel then

@@ -486,30 +486,64 @@ function W.Index()
     end
 end
 
+local nativeCategories, nativeBySource, nativeVisuals = {}, {}, {}
+-- Collection categories are independent of both inventory slots and weapon subclasses.
+local categorySlots = {
+    {1,1}, {2,3}, {3,15}, {4,5}, {5,4}, {6,19}, {7,9}, {8,10}, {9,6}, {10,7}, {11,8},
+    {12,18,19}, {13,16,0,13}, {14,16,7,13}, {15,16,4,13}, {16,16,15,13}, {17,16,13,13},
+    {18,17,nil,14}, {19,17,nil,23}, {20,16,1,17}, {21,16,8,17}, {22,16,5,17}, {23,16,10,17},
+    {24,16,6,17}, {25,18,2}, {26,18,3}, {27,18,18},
+}
+local inventorySlots = {[1]=1,[2]=2,[3]=3,[4]=4,[5]=5,[6]=6,[7]=7,[8]=8,[9]=9,[10]=10,
+    [13]=16,[14]=17,[15]=18,[16]=15,[17]=16,[19]=19,[20]=5,[21]=16,[22]=17,[23]=17,[25]=18,[26]=18,[28]=18}
+
 function W.Source(sid)
     sid = Number(sid)
     if not sid or sid == 0 then return nil end
     if sourceCache[sid] then return sourceCache[sid] end
     local r = DATA.sources[sid]
-    local info = Call(TC and TC.GetSourceInfo, sid)
+    local entry = nativeBySource[sid]
+    local info = Call(TC and TC.GetSourceInfo, sid) or (entry and entry.source)
     if not r and not info then return nil end
-    local itemID = info and info.itemID or (r and r[1])
+    local itemID = info and info.itemID or (entry and entry.source and entry.source.itemID) or (r and r[1])
     if not itemID or itemID == 0 then return nil end
+    if r and r[1] ~= itemID then r = nil end
     local fdbItem = ForeverDB and ForeverDB.item and ForeverDB.item[itemID]
+    local appearance = Call(TC and TC.GetAppearanceInfoBySource, sid)
+    local icon, subclass
+    if not r and C_Item and C_Item.GetItemInfoInstant then
+        local _, _, _, _, texture, _, sub = C_Item.GetItemInfoInstant(itemID)
+        icon, subclass = texture, sub
+    end
+    local category = entry and entry.category
+    local inv = (r and r[5]) or (info and Number(info.inventorySlot)) or (category and category[4])
+    local visual = (entry and entry.appearance.visualID) or (appearance and appearance.appearanceID)
+        or (info and info.visualID) or (r and r[2])
+    local listed = nativeVisuals[visual]
+    local owned = appearance and appearance.appearanceIsCollected
+    local usable = appearance and appearance.appearanceIsUsable
+    if listed then
+        if listed.isCollected ~= nil then owned = listed.isCollected end
+        if listed.isUsable ~= nil then usable = listed.isUsable end
+        if listed.canDisplayOnPlayer == false then usable = false end
+    end
+    if appearance and (appearance.isAnySourceValidForPlayer == false or appearance.canDisplayOnPlayer == false) then usable = false end
     local quality = (C_Item and C_Item.GetItemQualityByID and Call(C_Item.GetItemQualityByID, itemID))
         or (fdbItem and tonumber(fdbItem[2])) or 1
     local s = {
         sourceID = sid,
         itemID = itemID,
-        visualID = info and info.visualID or (r and r[2]),
+        visualID = visual,
         displayID = r and r[3],
-        slot = info and info.inventorySlot or (r and r[4]),
-        invType = r and r[5],
-        subclass = r and r[6],
+        slot = (r and r[4]) or inventorySlots[inv] or (category and category[2]),
+        invType = inv,
+        subclass = (category and category[3]) or (r and r[6]) or subclass,
         modifier = r and r[7],
         sheathe = r and r[8] or 0,
         quality = quality,
-        collected = info and info.isCollected == true or false,
+        collected = (appearance and appearance.sourceIsCollected) or (info and info.isCollected == true) or false,
+        appearanceOwned = owned,
+        appearanceUsable = usable,
         usable = info and info.isValidSourceForPlayer,
         canCollect = info and info.playerCanCollect,
         canDisplay = info and info.canDisplayOnPlayer,
@@ -518,9 +552,7 @@ function W.Source(sid)
     }
     s.unavailable = ForeverDB and ForeverDB.nyi and ForeverDB.nyi["i" .. s.itemID] == 1 or false
     s.icon = Call(TC and TC.GetSourceIcon, sid)
-    if not s.icon and C_Item and C_Item.GetItemInfoInstant then
-        s.icon = select(5, C_Item.GetItemInfoInstant(s.itemID))
-    end
+    s.icon = s.icon or icon
     if not s.icon and fdbItem and fdbItem[8] then s.icon = fdbItem[8] end
     s.icon = s.icon or 134400
     sourceCache[sid] = s
@@ -530,7 +562,15 @@ end
 local function Fits(s, slot)
     if not s then return false end
     if s.slot == slot then return true end
-    return slot == 17 and s.invType == 13
+    return (slot == 16 or slot == 17) and s.invType == 13
+end
+
+local function CollectedOnCharacter(s)
+    if s.appearanceOwned ~= nil then
+        if s.appearanceUsable ~= nil then return s.appearanceOwned and s.appearanceUsable end
+        return s.appearanceOwned and s.usable ~= false and s.canDisplay ~= false
+    end
+    return s.collected and s.usable ~= false and s.canDisplay ~= false
 end
 
 function W.Alternatives(piece, slot)
@@ -570,7 +610,7 @@ function W.IsCollected(piece, slot)
     if piece.hidden or piece.sourceID == 0 then return true end
     for _, s in ipairs(W.Alternatives(piece, slot)) do
         -- Owned by the account is insufficient if this character cannot use it.
-        if s.collected and s.usable ~= false and s.canDisplay ~= false then return true end
+        if CollectedOnCharacter(s) then return true end
     end
     return false
 end
@@ -909,22 +949,72 @@ local function StartsNonASCII(name)
     return (name:byte(1) or 0) >= 128
 end
 
--- Catalog grouping uses ItemDisplayInfoID (plus melee SheatheKind so back-sheathed variants stay distinct).
+-- The wardrobe may know sources that were added after our offline catalog was built.
+local function NativeSources(category)
+    local id = category[1]
+    if nativeCategories[id] then return nativeCategories[id] end
+    local appearances = Call(TC.GetCategoryAppearances, id)
+    local ids, complete = {}, true
+    for _, app in ipairs(appearances or {}) do
+        if app.visualID then
+            nativeVisuals[app.visualID] = app
+            for _, sid in ipairs(byVisual[app.visualID] or {}) do sourceCache[sid] = nil end
+        end
+        if app.isCollected and not app.isHideVisual and app.visualID then
+            local sources = Call(TC.GetAppearanceSources, app.visualID, id)
+            if not sources or #sources == 0 then sources = Call(TC.GetAllAppearanceSources, app.visualID) end
+            if not sources or #sources == 0 then sources = byVisual[app.visualID] end
+            if not sources or #sources == 0 then complete = false end
+            for _, value in ipairs(sources or {}) do
+                local source = type(value) == "table" and value or nil
+                local sid = Number(source and source.sourceID or value)
+                if sid and sid > 0 then
+                    nativeBySource[sid] = {source=source, category=category, appearance=app}
+                    sourceCache[sid] = nil
+                    ids[#ids + 1] = sid
+                end
+            end
+        end
+    end
+    if appearances and #appearances > 0 and complete then nativeCategories[id] = ids end
+    return ids
+end
+
+local function BrowseSources(slot, subclass)
+    local packaged = bySlot[slot] or {}
+    if not TC or not TC.GetCategoryAppearances then return packaged end
+    local ids, seen = {}, {}
+    for _, sid in ipairs(packaged) do ids[#ids + 1], seen[sid] = sid, true end
+    for _, category in ipairs(categorySlots) do
+        local fitsSlot = category[2] == slot or (slot == 17 and category[4] == 13)
+        local fitsType = not subclass or subclass == "all" or subclass:sub(1,2) == "a:"
+            or subclass == "w:" .. tostring(category[3]) or subclass == "inv:" .. tostring(category[4])
+        if fitsSlot and fitsType then
+            for _, sid in ipairs(NativeSources(category)) do
+                if not seen[sid] then ids[#ids + 1], seen[sid] = sid, true end
+            end
+        end
+    end
+    return ids
+end
+
 function W.Browse(slot, query, filter, subclassFilter, usableOnly, sheatheFilter)
     W.Index()
     query = (query or ""):lower()
     local byID = GetMarketByID()
-    local slotList = bySlot[slot] or {}
+    local slotList = BrowseSources(slot, subclassFilter)
     local isWeaponSlot = (slot == 16 or slot == 17)
     local groups, rows = {}, {}
     for i = 1, #slotList do
         local sid = slotList[i]
         local r = DATA.sources[sid]
-        if r then
-            local name = W.Name("item", r[1])
-            if query == "" or name:lower():find(query, 1, true) or tostring(r[1]) == query or tostring(sid) == query then
+        local live = (nativeBySource[sid] or not r) and W.Source(sid)
+        local itemID = (live and live.itemID) or (r and r[1])
+        if itemID then
+            local name = W.Name("item", itemID)
+            if query == "" or name:lower():find(query, 1, true) or tostring(itemID) == query or tostring(sid) == query then
                 local s = W.Source(sid)
-                if s and not s.hidden and MatchesSubclass(s, subclassFilter) then
+                if Fits(s, slot) and not s.hidden and MatchesSubclass(s, subclassFilter) then
                     local sk = isWeaponSlot and W.SheatheKind(s) or nil
                     local sheatheOK = true
                     if isWeaponSlot and sheatheFilter and sheatheFilter ~= "all" then
@@ -934,9 +1024,17 @@ function W.Browse(slot, query, filter, subclassFilter, usableOnly, sheatheFilter
                             sheatheOK = (sk == sheatheFilter)
                         end
                     end
-                    if sheatheOK and (not usableOnly or (s.usable ~= false and s.canDisplay ~= false)) then
-                        local key = sk and (tostring(r[3]) .. ":" .. tostring(slot) .. ":" .. sk)
-                            or (tostring(r[3]) .. ":" .. tostring(slot))
+                    local owned = s.appearanceOwned
+                    if owned == nil then owned = s.collected end
+                    local canUse = s.usable ~= false and s.canDisplay ~= false
+                    if owned and s.appearanceUsable ~= nil then canUse = s.appearanceUsable end
+                    if sheatheOK and (not usableOnly or canUse) then
+                        local key
+                        if (filter == "collected" or not s.displayID) and s.visualID then
+                            key = "visual:" .. s.visualID
+                        else
+                            key = tostring(s.displayID or sid) .. ":" .. (sk or "")
+                        end
                         local g = groups[key]
                         local offer = byID[s.itemID]
                         local isDev = IsDevOrTestItem(s, name)
@@ -956,7 +1054,7 @@ function W.Browse(slot, query, filter, subclassFilter, usableOnly, sheatheFilter
                                 local sc = 0
                                 if not dev then sc = sc + 100000 end
                                 if zh then sc = sc + 50000 end
-                                if src.collected and src.usable ~= false and src.canDisplay ~= false then sc = sc + 20000 end
+                                if CollectedOnCharacter(src) then sc = sc + 20000 end
                                 if src.usable ~= false and src.canDisplay ~= false and not src.unavailable then sc = sc + 10000 end
                                 if src.canDisplay ~= false and not src.unavailable then sc = sc + 2000 end
                                 sc = sc + (src.quality or 1) * 100
@@ -969,9 +1067,7 @@ function W.Browse(slot, query, filter, subclassFilter, usableOnly, sheatheFilter
                             end
                         end
                         g.count = g.count + 1
-                        if s.collected and s.usable ~= false and s.canDisplay ~= false then
-                            g.collected = true
-                        end
+                        if owned then g.collected = true end
                         if offer and s.usable ~= false and s.canCollect ~= false and not s.unavailable then
                             if not g.ahOffer or offer.price < g.ahOffer.price then
                                 g.ahOffer = offer
@@ -991,7 +1087,8 @@ function W.Browse(slot, query, filter, subclassFilter, usableOnly, sheatheFilter
             elseif filter == "fav" then
                 if W.IsFavorite(row.source, slot) then filtered[#filtered + 1] = row end
             else
-                local collected = row.collected or W.IsCollected(W.Piece(row.source), slot)
+                local collected = row.collected or (row.source.appearanceOwned == nil and W.IsCollected(W.Piece(row.source), slot))
+                row.collected = collected
                 if (filter == "collected" and collected) or (filter == "missing" and not collected) then
                     filtered[#filtered + 1] = row
                 end
@@ -1762,7 +1859,7 @@ frame:SetScript("OnEvent", function(_, event, arg)
         collectionRefreshPending = true
         C_Timer.After(0.45, function()
             collectionRefreshPending = nil
-            sourceCache = {}
+            sourceCache, nativeCategories, nativeBySource, nativeVisuals = {}, {}, {}, {}
             W.RefreshPins()
             W.Changed()
         end)

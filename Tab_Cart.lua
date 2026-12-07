@@ -70,12 +70,13 @@ local function BuildSelectedSourceItems()
     -- 1. Checked Enchants
     for _, slotRow in ipairs(G.prepEnchantSlots or {}) do
         if slotRow.checked and slotRow.selected then
+            local qty = G.GetPlanSlotQty(slotRow.key, slotRow.selected.spell)
             out[#out + 1] = {
                 kind = "enchant",
                 key = slotRow.key,
                 tag = "[附魔]",
                 tagHex = UI.AccentHex(0.24),
-                label = slotRow.slotShort .. " · " .. slotRow.selected.name,
+                label = slotRow.slotShort .. " · " .. slotRow.selected.name .. (qty > 1 and (" ×" .. qty) or ""),
                 onRemove = function()
                     G.SetEnchantChecked(slotRow.key, false)
                     G.RefreshUI()
@@ -126,7 +127,8 @@ local function BuildSelectedSourceItems()
             kind = isMog and "wardrobe" or (isSup and "supply" or "gear"),
             tag = isMog and "[幻化]" or (isSup and "[强化]" or "[装备]"),
             tagHex = isMog and "ff69d9ff" or (isSup and UI.HEX.mid or "ffc68aff"),
-            label = c.name,
+            label = (c.meta.name or c.name) .. ((c.meta.qty or 1) > 1 and (" ×" .. c.meta.qty) or "")
+                .. (c.meta.kind == "gear" and c.meta.slot and (" · " .. (G.shortSlots[c.meta.slot] or "")) or ""),
             onRemove = function()
                 if AllSetDB and AllSetDB.cart then
                     AllSetDB.cart[cKey] = nil
@@ -313,21 +315,6 @@ function M.Build(page)
     ui.mainSub = UI.MakeLabel(head, 11, 0.68, 0.76, 0.86, 0.88)
     ui.mainSub:SetPoint("TOPLEFT", ui.mainTitle, "BOTTOMLEFT", 0, -4)
 
-    ui.saveListBtn = UI.MakeButton(head, 102, 24, "写入 AH 清单", "default")
-    ui.saveListBtn:SetPoint("RIGHT", -12, 0)
-    ui.saveListBtn.label:SetFontObject(UI.Font(11))
-    ui.saveListBtn._tipTitle = "写入 Auctionator 持久化购物清单"
-    ui.saveListBtn._tipBody = "即使当前未在拍卖行，也可将精确采购数量写入「[配装助手] 补货清单」，下次开拍卖行随时购买。"
-    ui.saveListBtn:SetScript("OnClick", function()
-        local plan = G.GetUnifiedPlan(true)
-        local ok, msg = G.SavePrepAuctionatorList(plan)
-        if ok then
-            G.Toast(("已写入 Auctionator 清单「%s」（%d 项）"):format(G.AUCTIONATOR_LIST_NAME, #plan.buyable), "ok")
-        else
-            G.Toast(msg or "写入失败", "err")
-        end
-    end)
-
     local hRule = UI.MakeGlowRule(rightCard, 240, 0.80)
     hRule:SetPoint("TOPLEFT", 1, -51)
     hRule:SetPoint("TOPRIGHT", -1, -51)
@@ -448,13 +435,13 @@ function M.Build(page)
                 return
             end
             if btn == "RightButton" and not d.bop and d.needQty > 0 then
-                G.SearchSingleItem(d, d.kind ~= "gear" and d.needQty or nil)
+                G.SearchSingleItem(d, (d.kind ~= "gear" or d.needQty > 1) and d.needQty or nil)
             end
         end)
         r.buyBtn:SetScript("OnClick", function()
             local d = r._row
             if d and not d.bop and d.needQty > 0 then
-                G.SearchSingleItem(d, (d.kind ~= "gear" and d.kind ~= "wardrobe") and d.needQty or nil)
+                G.SearchSingleItem(d, ((d.kind ~= "gear" and d.kind ~= "wardrobe") or d.needQty > 1) and d.needQty or nil)
             end
         end)
         r:Hide()
@@ -467,8 +454,6 @@ function M.Build(page)
     foot:SetHeight(18)
     ui.footLeft = UI.MakeLabel(foot, 10, 0.56, 0.64, 0.74, 0.85)
     ui.footLeft:SetPoint("LEFT", 0, 0)
-    ui.footRight = UI.MakeLabel(foot, 10, 0.56, 0.64, 0.74, 0.85)
-    ui.footRight:SetPoint("RIGHT", 0, 0)
 end
 
 function M.Refresh()
@@ -479,13 +464,12 @@ function M.Refresh()
     ui.swDeduct:SetChecked(db.prepDeductOwned, false)
     ui.swBank:SetChecked(db.prepIncludeBank, false)
     ui.clearAllBtn:SetEnabled(#plan.rows > 0 or plan.enchantCount > 0 or plan.raidCount > 0 or plan.gearCount > 0)
-    ui.saveListBtn:SetEnabled(#plan.buyable > 0)
 
-    ui.topSummary:SetText(("已勾 |c%s%d|r 附魔 · |c%s%d|r 补给 · |c%s%d|r 装备   →   合并需购 |c%s%d|r 项 · 预估 %s"):format(
+    ui.topSummary:SetText(("已勾 |c%s%d|r 附魔 · |c%s%d|r 补给 · |c%s%d|r 装备   →   合并需购 |c%s%d|r 项 · %s"):format(
         UI.AccentHex(0.24), plan.enchantCount,
         UI.HEX.gold, plan.raidCount,
         UI.HEX.up, plan.gearCount,
-        UI.HEX.gold, #plan.buyable, UI.MoneyIcons(plan.totalCost)))
+        UI.HEX.gold, #plan.buyable, UI.ShoppingAmount(plan.buyable, plan.totalCost)))
 
     -- Left Card: Selected Sources
     local srcs = BuildSelectedSourceItems()
@@ -528,7 +512,7 @@ function M.Refresh()
     -- Right Card: Merged Shopping Rows
     local rows = plan.rows or {}
     ui.mainSub:SetText(("需从拍卖行买 |c%s%d|r 项（%s） · |c%s库存已齐 %d|r · |c%s拾绑自备 %d|r"):format(
-        UI.HEX.gold, #plan.buyable, UI.Money(plan.totalCost),
+        UI.HEX.gold, #plan.buyable, UI.ShoppingAmount(plan.buyable, plan.totalCost),
         UI.HEX.up, #(plan.satisfied or {}),
         UI.HEX.warn, #(plan.bop or {})))
 
@@ -573,8 +557,8 @@ function M.Refresh()
                 else
                     r.qtyBot:SetText(("总需 ×%d"):format(d.totalQty or d.needQty))
                 end
-                r.price:SetText(d.hasPrice and UI.Money(d.subtotal) or ("|c%s暂无行情|r"):format(UI.HEX.dim))
-                r.unit:SetText((d.hasPrice and d.needQty > 1) and ("单 " .. UI.Money(d.unitPrice)) or "")
+                r.price:SetText(d.hasPrice and UI.Money(d.subtotal, true) or ("|c%s暂无行情|r"):format(UI.HEX.dim))
+                r.unit:SetText((d.hasPrice and d.needQty > 1) and ("单 " .. UI.Money(d.unitPrice, true)) or "")
                 r.buyBtn:SetEnabled(true)
                 r.buyBtn.label:SetText("单买")
             end
@@ -586,5 +570,4 @@ function M.Refresh()
     end
 
     ui.footLeft:SetText(#rows > 0 and ("第 %d-%d / %d 项%s"):format(mainScroll + 1, math.min(#rows, mainScroll + visMain), #rows, maxMainOff > 0 and " · 滚轮翻页" or "") or "0 项")
-    ui.footRight:SetText("点击右下角金色「一键采购」直接将全部需买项推送至 Auctionator 精确数量购买")
 end

@@ -55,6 +55,11 @@ function G.EnsurePrepDB()
     if type(db.prepEnchantChecked) ~= "table" then db.prepEnchantChecked = {} end
     if type(db.prepRaidChecked) ~= "table" then db.prepRaidChecked = {} end
     if type(db.prepRaidQty) ~= "table" then db.prepRaidQty = {} end
+    if type(db.raidPlanQty) ~= "table" then
+        local raidQty = {}
+        for id, qty in pairs(db.prepRaidQty) do raidQty[id] = qty end
+        db.raidPlanQty = { raid = raidQty }
+    end
     if db.supplySubMode == nil then
         local lv = UnitLevel("player") or 1
         db.supplySubMode = (lv >= 55) and "raid" or "level"
@@ -1004,7 +1009,7 @@ function G.RefreshRaidSupplies()
             local tier = coreSet[id] and 1 or (altSet[id] and 2 or (dungSet[id] and 2 or (extraSet[id] and 3 or 4)))
             local cIdx = catIdxByKey[def.cat] or 6
             local meta = G.GetPrepItemMeta(id)
-            local price, ahQty = G.GetSupplyMarketPrice and G.GetSupplyMarketPrice(id) or nil, nil
+            local price, ahQty = G.GetSupplyMarketPrice(id)
             local effOwned, bagCnt, bankCnt = G.GetPrepEffectiveOwned(id)
             local targetQty = tonumber(db.prepRaidQty[id]) or def.defaultQty or 5
             local needQty = math.max(0, targetQty - effOwned)
@@ -1103,6 +1108,7 @@ function G.RefreshRaidSupplies()
                 desc = (meta.desc ~= "" and meta.desc) or def.desc or "",
                 price = price or 0,
                 hasPrice = (price ~= nil and price > 0),
+                livePrice = G.shoppingQuotes[id] ~= nil,
                 bagCount = bagCnt,
                 bankCount = bankCnt,
                 effOwned = effOwned,
@@ -1232,7 +1238,7 @@ end
 local function BuildFallbackPackEntry(id, def, catIdxByKey, isEng, grpRes, grpOpt)
     local db = G.EnsurePrepDB()
     local meta = G.GetPrepItemMeta(id)
-    local price, ahQty = G.GetSupplyMarketPrice and G.GetSupplyMarketPrice(id) or nil, nil
+    local price, ahQty = G.GetSupplyMarketPrice(id)
     local effOwned, bagCnt, bankCnt = G.GetPrepEffectiveOwned(id)
     local targetQty = tonumber(db.prepRaidQty[id]) or def.defaultQty or 5
     local needQty = math.max(0, targetQty - effOwned)
@@ -1294,6 +1300,7 @@ local function BuildFallbackPackEntry(id, def, catIdxByKey, isEng, grpRes, grpOp
         desc = (meta.desc ~= "" and meta.desc) or def.desc or "",
         price = price or 0,
         hasPrice = (price ~= nil and price > 0),
+        livePrice = G.shoppingQuotes[id] ~= nil,
         bagCount = bagCnt,
         bankCount = bankCnt,
         effOwned = effOwned,
@@ -1510,7 +1517,7 @@ function G.SelectRaidPack(packKey, applyChecks)
     local db = G.EnsurePrepDB()
     if not G.GetRaidPackMeta(packKey) then return 0, 0, 0, nil end
     db.activeRaidPackKey = packKey
-    if applyChecks ~= false then
+    if applyChecks == true then
         return G.ApplyActiveRaidPack()
     end
     G.RefreshRaidSupplies()
@@ -1537,7 +1544,7 @@ function G.AddItemToActiveRaidPack(itemID, alsoCheck)
     end
 
     local removedConflicts = nil
-    if alsoCheck ~= false then
+    if alsoCheck == true then
         removedConflicts = G.SetRaidItemChecked(itemID, true)
     else
         G.RefreshRaidSupplies()
@@ -1647,17 +1654,14 @@ function G.CreateCustomRaidPack(name, fromCurrentChecked)
 end
 
 function G.SetRaidPackGroupChoice(packKey, groupKey, optKey)
-    local db = G.EnsurePrepDB()
     packKey = packKey or G.GetActiveRaidPackKey()
     local group = G.RAID_CHOICE_GROUPS and G.RAID_CHOICE_GROUPS[groupKey]
     if not group then return nil end
 
     -- Clear any conflicting manual add/remove flags on items inside this choice group so switching is clean
     local mod = AllSetGlobalDB.raidPackMods and AllSetGlobalDB.raidPackMods[packKey]
-    local allGroupItems = {}
     for _, opt in ipairs(group.options or {}) do
         for _, iid in ipairs(opt.items or {}) do
-            allGroupItems[iid] = true
             if mod then
                 if mod.added then mod.added[iid] = nil end
                 if mod.removed then mod.removed[iid] = nil end
@@ -1675,31 +1679,7 @@ function G.SetRaidPackGroupChoice(packKey, groupKey, optKey)
         AllSetGlobalDB.raidPackChoices[packKey][groupKey] = optKey
     end
 
-    -- Resolve new winning option & smoothly swap checkboxes for this choice group only
     local newRes = G.ResolveRaidChoiceGroup(groupKey, G.GetRaidPackGroupChoice(packKey, groupKey))
-    if newRes then
-        local hadAnyChecked = false
-        for iid in pairs(allGroupItems) do
-            if db.prepRaidChecked[iid] then
-                hadAnyChecked = true
-                db.prepRaidChecked[iid] = nil
-            end
-        end
-        -- Always check the newly picked option (or preserve checked status — checking directly gives instant feedback)
-        for _, iid in ipairs(newRes.winnerItems or {}) do
-            local def = G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[iid]
-            if def and not def.bop then
-                local conflicts = G.GetConflictingCheckedRaidItems(iid)
-                for _, cid in ipairs(conflicts) do db.prepRaidChecked[cid] = nil end
-                db.prepRaidChecked[iid] = true
-                if not db.prepRaidQty[iid] then
-                    db.prepRaidQty[iid] = def.defaultQty or 5
-                end
-            end
-        end
-        local _ = hadAnyChecked
-    end
-
     G.RefreshRaidSupplies()
     return newRes
 end
@@ -1717,12 +1697,12 @@ function G.ResetOrDeleteActiveRaidPack()
         end
         AllSetGlobalDB.raidPackChoices[packKey] = nil
         db.activeRaidPackKey = G.GetDefaultRaidPackKey()
-        G.ApplyActiveRaidPack()
+        G.RefreshRaidSupplies()
         return true, "已删除自定义套餐「" .. meta.name .. "」，切回默认角色套餐"
     else
         AllSetGlobalDB.raidPackMods[packKey] = nil
         AllSetGlobalDB.raidPackChoices[packKey] = nil
-        G.ApplyActiveRaidPack()
+        G.RefreshRaidSupplies()
         return true, "已恢复【" .. meta.name .. "】默认套餐配置（全部互斥组恢复自动最省）"
     end
 end
@@ -1841,6 +1821,7 @@ function G.BuildUnifiedShoppingList()
     local db = G.EnsurePrepDB()
     local byID = {}         -- itemID -> aggregated row (materials & consumables)
     local gearRows = {}     -- non-commodity BoE equipment upgrades from cart
+    local gearByItem, gearCount = {}, 0
     local enchantSummary = {}
 
     local function AddItemNeed(itemID, qty, kind, sourceLabel, bop)
@@ -1858,6 +1839,7 @@ function G.BuildUnifiedShoppingList()
                 icon = meta.icon,
                 quality = meta.quality,
                 unitPrice = price or 0,
+                livePrice = G.shoppingQuotes[itemID] ~= nil,
                 hasPrice = (price ~= nil and price > 0),
                 totalQty = 0,
                 effOwned = effOwned,
@@ -1888,6 +1870,7 @@ function G.BuildUnifiedShoppingList()
     -- 1. Checked Enchants -> Expand into raw reagents / direct items
     for _, slotRow in ipairs(G.prepEnchantSlots or {}) do
         if slotRow.checked and slotRow.selected then
+            local qty = G.GetPlanSlotQty(slotRow.key, slotRow.selected.spell)
             local e = slotRow.selected.ench
             local dispName = slotRow.selected.name
             enchantSummary[#enchantSummary + 1] = {
@@ -1898,10 +1881,10 @@ function G.BuildUnifiedShoppingList()
                 hint = e.hint,
             }
             if e.kind == "item" and e.itemID then
-                AddItemNeed(e.itemID, 1, "ench_item", slotRow.slotName .. "：" .. dispName, false)
+                AddItemNeed(e.itemID, qty, "ench_item", slotRow.slotName .. "：" .. dispName, false)
             elseif type(e.reagents) == "table" and #e.reagents > 0 then
                 for _, rg in ipairs(e.reagents) do
-                    AddItemNeed(rg.id, rg.count or 1, "reagent", slotRow.slotName .. "：" .. dispName, rg.bop)
+                    AddItemNeed(rg.id, qty * (rg.count or 1), "reagent", slotRow.slotName .. "：" .. dispName, rg.bop)
                 end
             end
         end
@@ -1924,25 +1907,41 @@ function G.BuildUnifiedShoppingList()
             AddItemNeed(meta.id, tonumber(meta.qty) or 1, "supply", "升级强化", false)
         else
             local srcLabel = isWardrobe and "幻化同模型" or ((G.shortSlots and G.shortSlots[meta.slot]) or "装备")
-            gearRows[#gearRows + 1] = {
-                cartKey = name,
-                id = meta.id,
-                name = name,
-                baseName = meta.baseName or name,
-                link = meta.link,
-                icon = meta.icon,
-                quality = meta.quality or 1,
-                slot = meta.slot or 1,
-                unitPrice = tonumber(meta.price) or 0,
-                hasPrice = (tonumber(meta.price) or 0) > 0,
-                totalQty = 1,
-                effOwned = 0,
-                needQty = 1,
-                subtotal = tonumber(meta.price) or 0,
-                kind = isWardrobe and "wardrobe" or "gear",
-                bop = false,
-                sources = { { label = srcLabel, qty = 1 } },
-            }
+            gearCount = gearCount + 1
+            local identity = (isWardrobe and "wardrobe:" or "gear:") .. (meta.itemKey or meta.name or name)
+            local existing = gearByItem[identity]
+            local qty = isWardrobe and 1 or math.max(1, math.floor(tonumber(meta.qty) or 1))
+            local subtotal, hasPrice = G.GearShoppingCost(meta, qty, tonumber(meta.price), tonumber(meta.second))
+            if existing then
+                existing.totalQty = existing.totalQty + qty
+                existing.needQty = existing.totalQty
+                existing.subtotal = existing.subtotal + subtotal
+                existing.unitPrice = math.floor(existing.subtotal / existing.totalQty)
+                existing.sources[#existing.sources + 1] = { label = srcLabel, qty = qty }
+            else
+                local row = {
+                    cartKey = name,
+                    id = meta.id,
+                    name = meta.name or name,
+                    baseName = meta.baseName or meta.name or name,
+                    link = meta.link,
+                    icon = meta.icon,
+                    quality = meta.quality or 1,
+                    slot = meta.slot or 1,
+                    unitPrice = math.floor(subtotal / qty),
+                    hasPrice = hasPrice,
+                    livePrice = G.GetGearShoppingQuote(meta.id, meta.name) ~= nil,
+                    totalQty = qty,
+                    effOwned = 0,
+                    needQty = qty,
+                    subtotal = subtotal,
+                    kind = isWardrobe and "wardrobe" or "gear",
+                    bop = false,
+                    sources = { { label = srcLabel, qty = qty } },
+                }
+                gearByItem[identity] = row
+                gearRows[#gearRows + 1] = row
+            end
         end
     end
 
@@ -1997,7 +1996,7 @@ function G.BuildUnifiedShoppingList()
         totalCost = totalCost,
         enchantCount = #enchantSummary,
         raidCount = (G.prepRaidStats and G.prepRaidStats.checked) or 0,
-        gearCount = #gearRows,
+        gearCount = gearCount,
     }
 end
 
@@ -2008,7 +2007,8 @@ function G.BuildEnchanterMacroText()
     local names = {}
     for _, row in ipairs(G.prepEnchantSlots or {}) do
         if row.checked and row.selected and row.selected.ench and row.selected.ench.kind == "enchant" then
-            names[#names + 1] = "【" .. row.selected.name .. "】"
+            local qty = G.GetPlanSlotQty(row.key, row.selected.spell)
+            names[#names + 1] = "【" .. row.selected.name .. "】" .. (qty > 1 and ("×" .. qty) or "")
         end
     end
     if #names == 0 then
@@ -2041,7 +2041,7 @@ function G.SavePrepAuctionatorList(plan)
             if not seen[key] then
                 seen[key] = true
                 local term = { searchString = str, isExact = exact }
-                if (r.needQty or 0) > 0 and r.kind ~= "gear" then
+                if (r.needQty or 0) > 0 and (r.kind ~= "gear" or r.needQty > 1) then
                     term.quantity = r.needQty
                 end
                 local ok, ss = pcall(api.ConvertToSearchString, "AllSet", term)

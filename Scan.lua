@@ -1329,7 +1329,10 @@ function G.EnsureDefaults()
     if db.primaryArmorOnly == nil then db.primaryArmorOnly = true end
     if db.hideLowLevel == nil then db.hideLowLevel = false end
     if db.blueEpicOnly == nil then db.blueEpicOnly = false end
-    if db.onlyUpgrades == nil then db.onlyUpgrades = false end
+    if not db.gearUpgradeDefaultApplied then
+        db.onlyUpgrades = true
+        db.gearUpgradeDefaultApplied = true
+    end
     if db.maxItemGold == nil then db.maxItemGold = 0 end
     if db.sortBy == nil then db.sortBy = "delta" end
     if db.sortAsc == nil then db.sortAsc = false end
@@ -1504,6 +1507,14 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "AUCTION_HOUSE_SHOW" then
         EnsureReplicateHook()
     elseif event == "AUCTION_HOUSE_CLOSED" then
+        if next(G.shoppingQuotes) then
+            G.shoppingQuotes = {}
+            G.RankSupplies()
+            G.RefreshPrepData()
+            G.RefreshUI()
+        else
+            G.shoppingQuotes = {} -- invalidate any unfinished query from this visit
+        end
         -- Only abort if still waiting for server or reading live C_AuctionHouse replicate slots;
         -- once in "enriching", item links are already captured and can finish safely.
         if replicatePhase == "waiting" or replicatePhase == "reading" then

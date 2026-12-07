@@ -3,8 +3,8 @@ local _, G = ...
 -------------------------------------------------------------------------------
 -- AllSet · Tab 2: 打本补给 (Raid Consumables & Leveling Supplies)
 --   * Top glass strip: [ 团本备战 ] / [ 升级强化 ] mode switch + Presets + Toggles
---   * Left glass card: Glass search input + 6 Raid Categories (or 5 Leveling Cats)
---   * Right glass card: Spacious 48px rows with +/- target qty steppers, live
+--   * Left card: purpose icons, search and optional pack management
+--   * Right glass card: Spacious 48px rows with editable target quantities, live
 --     bag/bank inventory deduction, vivid green checks, and single-buy buttons
 -------------------------------------------------------------------------------
 
@@ -15,9 +15,9 @@ G.Tabs.supply = M
 
 local ROW_H = 48
 local MAX_ROWS = 14
-local NAV_W = 248
+local NAV_W = 292
 
-local selectedRaidCat = -1 -- -1 = combo packs, 0 = spec overview, 1..7 = raid category
+local selectedRaidCat = 0 -- -1 = combo packs, 0 = spec overview, positive = supply purpose
 local selectedLvCat = 0    -- 0 = leveling overview, 1..5 = leveling category
 local scrollOffset = 0
 local creatingPack = false
@@ -33,27 +33,124 @@ local function VisibleRowCount()
     return math.max(1, math.min(MAX_ROWS, math.floor(h / ROW_H)))
 end
 
-local function FilterRaidEntries(query)
-    local src
-    if selectedRaidCat == -1 then
-        src = (G.prepActivePack and G.prepActivePack.entries) or {}
-    elseif selectedRaidCat == 0 then
-        src = G.prepRaidAll or {}
-    else
-        src = (G.prepRaidLists and G.prepRaidLists[selectedRaidCat]) or {}
+local focusSlot
+local raidPlan
+
+local function OpenPurpose(index, slot)
+    if IsRaidMode() then selectedRaidCat, focusSlot = index, slot else selectedLvCat = index end
+    scrollOffset = 0
+    if ui.search then ui.search:ClearFocus(); ui.search:SetText("") end
+    G.RefreshUI()
+end
+
+local function Matches(entry, query)
+    if query == "" then return true end
+    return (entry.item.name or ""):lower():find(query, 1, true)
+        or (entry.desc or ""):lower():find(query, 1, true)
+        or (entry.fitLabel or ""):lower():find(query, 1, true)
+end
+
+local function RowChecked(row)
+    for _, member in ipairs(row.members) do
+        if not member.checked then return false end
     end
+    return true
+end
+
+local function DescribeRow(row)
+    local first = row.members[1]
+    local e = { planRow = row, id = first.id, item = first.item, def = first.def,
+        purpose = row.purpose, isRaidSupply = true, members = row.members,
+        checked = RowChecked(row), needQty = 0, subtotal = 0, hasPrice = true, targetQty = 0, effOwned = 0 }
+    local names, details = {}, {}
+    for _, member in ipairs(row.members) do
+        local target = G.RaidPlanQty(member)
+        local need = math.max(0, target - member.effOwned)
+        names[#names + 1] = member.item.name .. (#row.members > 1 and (" ×" .. target) or "")
+        details[#details + 1] = ("%s目标 %d · 已有 %d · 缺 %d"):format(
+            #row.members > 1 and (member.item.name .. " ") or "", target, member.effOwned, need)
+        if member.checked and member.targetQty ~= target then
+            details[#details] = details[#details] .. (" · 清单 %d"):format(member.targetQty)
+        end
+        e.needQty, e.effOwned = e.needQty + need, e.effOwned + member.effOwned
+        e.targetQty = e.targetQty + target
+        if need > 0 and not member.def.bop and not member.hasPrice then e.hasPrice = false end
+        if not member.def.bop then e.subtotal = e.subtotal + need * member.price end
+    end
+    e.title = table.concat(names, " + ")
+    e.desc = table.concat(details, " / ")
+    return e
+end
+
+local function FilterRaidEntries(query, overview)
     local q = strtrim(query or ""):lower()
-    if q == "" then return src end
     local out = {}
-    for _, e in ipairs(src) do
-        local nm = (e.item and e.item.name or ""):lower()
-        local ds = (e.desc or ""):lower()
-        local ft = (e.fitLabel or ""):lower()
-        if nm:find(q, 1, true) or ds:find(q, 1, true) or ft:find(q, 1, true) then
-            out[#out + 1] = e
+    if selectedRaidCat == -1 and not overview then
+        for _, e in ipairs((G.prepActivePack or {}).entries or {}) do
+            if Matches(e, q) then out[#out + 1] = e end
+        end
+    else
+        local home = overview or selectedRaidCat == 0
+        for _, row in ipairs(home and raidPlan.overview or raidPlan.candidates) do
+            if home or (row.purpose == selectedRaidCat and (not focusSlot or focusSlot == row.slot)) then
+                local match = G.supplyPurposes[row.purpose]:find(q, 1, true)
+                for _, e in ipairs(row.members) do if Matches(e, q) then match = true; break end end
+                if match then out[#out + 1] = DescribeRow(row) end
+            end
         end
     end
     return out
+end
+
+local function CheckEntry(e, checked, pick)
+    if e.planRow then
+        G.CheckRaidPlanRow(raidPlan, e.planRow, checked, pick)
+        G.RefreshRaidSupplies()
+    elseif e.isRaidSupply then G.SetRaidItemChecked(e.id, checked)
+    else
+        if pick then
+            local db, key = AllSetDB, G.GetActiveProfile().key
+            db.levelSupplyPicks = db.levelSupplyPicks or {}
+            db.levelSupplyPicks[key] = db.levelSupplyPicks[key] or {}
+            db.levelSupplyPicks[key][e.catIndex] = e.item.id
+            G.RankSupplies()
+        end
+        G.SetItemInCart(e.item, 20 + e.catIndex, checked, "supply")
+    end
+    G.RefreshUI()
+end
+
+local function BuyEntry(e)
+    if e.planRow and #e.members > 1 then
+        local terms = {}
+        for _, m in ipairs(e.members) do
+            local qty = G.RaidPlanQty(m) - m.effOwned
+            if qty > 0 and not m.def.bop then terms[m.item.name] = { id = m.id, baseName = m.item.name, quantity = qty, exact = true } end
+        end
+        if next(terms) then G.RunAuctionatorSearch(terms) else G.Toast("此组合已备齐", "ok") end
+    elseif not (e.def and e.def.bop) then
+        G.SearchSingleItem(e.item, e.isRaidSupply and math.max(1, e.needQty > 0 and e.needQty or e.targetQty)
+            or G.GetPlanSlotQty(20 + e.catIndex, e.item))
+    end
+end
+
+function M.CheckPlan()
+    local query = ui.search:GetText() or ""
+    local n = 0
+    if IsRaidMode() then
+        for _, e in ipairs(FilterRaidEntries(query, selectedRaidCat ~= -1)) do
+            if e.planRow then G.CheckRaidPlanRow(raidPlan, e.planRow, true)
+            else G.SetRaidItemChecked(e.id, true) end
+            n = n + 1
+        end
+        G.RefreshRaidSupplies()
+    else
+        for _, e in ipairs(G.GetFilteredSupplies(0, query)) do
+            G.SetItemInCart(e.item, 20 + e.catIndex, true, "supply")
+            n = n + 1
+        end
+    end
+    G.Toast(("已勾选 %d 项推荐补给"):format(n), "ok")
 end
 
 local function ShowChoiceGroupDropdown(anchor, cg)
@@ -115,7 +212,7 @@ local function ShowChoiceGroupDropdown(anchor, cg)
             checked = (curOverride == optKey),
             onClick = function()
                 local res = G.SetRaidPackGroupChoice(packKey, cg.key, optKey)
-                G.Toast(("「%s」已切换为：%s（已同步套餐与勾选）"):format(cg.name or "互斥组", (res and res.winnerLabel) or opt.label or ""), "ok")
+                G.Toast(("「%s」已切换为：%s（已更新套餐）"):format(cg.name or "互斥组", (res and res.winnerLabel) or opt.label or ""), "ok")
                 G.RefreshUI()
             end,
         }
@@ -124,17 +221,11 @@ local function ShowChoiceGroupDropdown(anchor, cg)
     UI.ShowDropdown(anchor, entries, 326, "TOPRIGHT")
 end
 
-local function PickAndApplyPack(packKey)
-    local n, saved, gCnt, meta = G.SelectRaidPack(packKey, true)
+local function BrowsePack(packKey)
+    G.SelectRaidPack(packKey, false)
     selectedRaidCat = -1
     creatingPack = false
     scrollOffset = 0
-    local nm = (meta and meta.name) or "组合套餐"
-    if (saved or 0) > 0 then
-        G.Toast(("已切换并勾选【%s】套餐（%d 项 · %d 组比价省 %s）"):format(nm, n or 0, gCnt or 0, UI.Money(saved)), "ok")
-    else
-        G.Toast(("已切换并勾选【%s】套餐（共 %d 项，已联动下方分类）"):format(nm, n or 0), "ok")
-    end
     G.RefreshUI()
 end
 
@@ -153,8 +244,7 @@ function M.Build(page)
     ui.btnModeRaid.label:SetFontObject(UI.Font(11))
     ui.btnModeRaid:SetScript("OnClick", function()
         G.EnsurePrepDB().supplySubMode = "raid"
-        scrollOffset = 0
-        G.RefreshUI()
+        OpenPurpose(0)
     end)
 
     ui.btnModeLevel = UI.MakeButton(bar, 72, 24, "升级强化", "subtle")
@@ -162,45 +252,51 @@ function M.Build(page)
     ui.btnModeLevel.label:SetFontObject(UI.Font(11))
     ui.btnModeLevel:SetScript("OnClick", function()
         G.EnsurePrepDB().supplySubMode = "level"
-        scrollOffset = 0
-        G.RefreshUI()
+        OpenPurpose(0)
+    end)
+
+    ui.resetFilterBtn = UI.MakeButton(bar, 68, 24, "清空筛选", "subtle")
+    ui.resetFilterBtn:SetPoint("RIGHT", -8, 0)
+    ui.resetFilterBtn.label:SetFontObject(UI.Font(11))
+    ui.resetFilterBtn:SetScript("OnClick", function()
+        selectedRaidCat, focusSlot, selectedLvCat, scrollOffset = 0, nil, 0, 0
+        if IsRaidMode() then
+            local db = G.EnsurePrepDB()
+            db.prepIncludeP2, db.prepShowOptional = false, false
+            db.prepDeductOwned, db.prepIncludeBank = true, false
+            G.RefreshPrepData()
+        end
+        if ui.search then ui.search:SetText(""); ui.search:ClearFocus() end
+        G.Toast("已清空补给分类与搜索筛选", "ok")
     end)
 
     -- Raid mode controls
     ui.raidBar = CreateFrame("Frame", nil, bar)
     ui.raidBar:SetPoint("LEFT", ui.btnModeLevel, "RIGHT", 8, 0)
-    ui.raidBar:SetPoint("RIGHT", -8, 0)
+    ui.raidBar:SetPoint("RIGHT", ui.resetFilterBtn, "LEFT", -10, 0)
     ui.raidBar:SetHeight(34)
 
     ui.specBtn = UI.AddChevron(UI.MakeButton(ui.raidBar, 106, 24, "专精", "default"))
     ui.specBtn:SetPoint("LEFT", 0, 0)
     ui.specBtn.label:SetFontObject(UI.Font(11))
     ui.specBtn:SetScript("OnClick", function(self)
-        G.ShowSpecDropdown(self, function() scrollOffset = 0 end)
+        G.ShowSpecDropdown(self, function() OpenPurpose(0) end)
     end)
 
     ui.presetDung = UI.MakeButton(ui.raidBar, 74, 24, "日常五人本", "subtle")
     ui.presetDung:SetPoint("LEFT", ui.specBtn, "RIGHT", 5, 0)
     ui.presetDung.label:SetFontObject(UI.Font(11))
     ui.presetDung:SetScript("OnClick", function()
-        local n, saved, gCnt = G.ApplyRaidPreset("dungeon")
-        if (saved or 0) > 0 then
-            G.Toast(("已套用【日常五人本】预设（勾选 %d 项 · %d 组比价优选，单轮省 %s）"):format(n, gCnt or 0, UI.Money(saved)), "ok")
-        else
-            G.Toast(("已套用【日常五人本】预设（勾选 %d 项）"):format(n), "ok")
-        end
+        AllSetDB.raidScene = "dungeon"
+        OpenPurpose(0)
     end)
 
     ui.presetRaid = UI.MakeButton(ui.raidBar, 82, 24, "★ 团本满配", "primary")
     ui.presetRaid:SetPoint("LEFT", ui.presetDung, "RIGHT", 5, 0)
     ui.presetRaid.label:SetFontObject(UI.Font(11))
     ui.presetRaid:SetScript("OnClick", function()
-        local n, saved, gCnt = G.ApplyRaidPreset("raid")
-        if (saved or 0) > 0 then
-            G.Toast(("已套用【团本满配】预设（勾选 %d 项 · %d 组比价优选，单轮省 %s）"):format(n, gCnt or 0, UI.Money(saved)), "ok")
-        else
-            G.Toast(("已套用【团本满配】预设（勾选 %d 项 · 已按当前物价优选互斥组合）"):format(n), "ok")
-        end
+        AllSetDB.raidScene = "raid"
+        OpenPurpose(0)
     end)
 
     ui.swBank = UI.MakeSwitch(ui.raidBar, function(on)
@@ -259,7 +355,7 @@ function M.Build(page)
     ui.profBtn:SetPoint("LEFT", 0, 0)
     ui.profBtn.label:SetFontObject(UI.Font(11))
     ui.profBtn:SetScript("OnClick", function(self)
-        G.ShowRoleProfileDropdown(self, function() scrollOffset = 0 end)
+        G.ShowRoleProfileDropdown(self, function() OpenPurpose(0) end)
     end)
 
     ui.lvDown = UI.MakeButton(ui.levelBar, 24, 24, "<", "subtle")
@@ -376,9 +472,7 @@ function M.Build(page)
     ovBtn.badge = UI.MakeLabel(ovBtn, 11, 0.72, 0.78, 0.88, 0.90)
     ovBtn.badge:SetPoint("RIGHT", -10, 0)
     ovBtn:SetScript("OnClick", function()
-        if IsRaidMode() then selectedRaidCat = 0 else selectedLvCat = 0 end
-        scrollOffset = 0
-        G.RefreshUI()
+        OpenPurpose(0)
     end)
     ui.ovBtn = ovBtn
 
@@ -388,56 +482,43 @@ function M.Build(page)
     ui.catRule = catRule
 
     ui.catBtns = {}
-    for i = 1, 7 do
-        local cb = CreateFrame("Button", nil, leftCard)
-        cb:SetPoint("TOPLEFT", 1, -118 - (i - 1) * 43)
-        cb:SetPoint("TOPRIGHT", -1, -118 - (i - 1) * 43)
-        cb:SetHeight(41)
-        cb.bg = UI.Crisp(cb:CreateTexture(nil, "BACKGROUND"))
-        cb.bg:SetAllPoints()
-        cb.bar = UI.Crisp(cb:CreateTexture(nil, "ARTWORK"))
-        cb.bar:SetPoint("TOPLEFT", 0, -3)
-        cb.bar:SetPoint("BOTTOMLEFT", 0, 3)
-        cb.bar:SetWidth(2)
-        cb.bar:Hide()
-
-        cb.title = UI.MakeLabel(cb, 12, 0.92, 0.96, 1.0, 0.96)
-        cb.title:SetPoint("TOPLEFT", 12, -6)
-        cb.title:SetJustifyH("LEFT")
-
-        cb.right = UI.MakeLabel(cb, 11, 0.70, 0.78, 0.88, 0.90)
-        cb.right:SetPoint("TOPRIGHT", -10, -7)
-        cb.right:SetJustifyH("RIGHT")
-
-        cb.sub = UI.MakeLabel(cb, 10, 0.58, 0.66, 0.76, 0.85)
-        cb.sub:SetPoint("BOTTOMLEFT", 12, 6)
-        cb.sub:SetPoint("BOTTOMRIGHT", -10, 6)
-        cb.sub:SetJustifyH("LEFT")
-        cb.sub:SetWordWrap(false)
-
-        cb:SetScript("OnClick", function()
-            if IsRaidMode() then
-                selectedRaidCat = (selectedRaidCat == i) and -1 or i
+    for i = 1, #G.supplyPurposes do
+        local cb = UI.MakePlanSlot(leftCard, {short = G.supplyPurposes[i]}, 52)
+        cb.stBadge.bg:SetColorTexture(0.48, 0.32, 0.08, 1)
+        cb.stBadge.txt:SetText("−")
+        cb:SetScript("OnClick", function(_, button)
+            local raid = IsRaidMode()
+            if button == "RightButton" then
+                if raid then
+                    local rows, allChecked = {}, true
+                    for _, row in ipairs(raidPlan.overview) do
+                        if row.purpose == i then
+                            rows[#rows + 1] = row
+                            allChecked = allChecked and RowChecked(row)
+                        end
+                    end
+                    for _, row in ipairs(rows) do G.CheckRaidPlanRow(raidPlan, row, not allChecked) end
+                    G.RefreshRaidSupplies()
+                else
+                    local e = G.supplyChosen[i]
+                    if e then G.SetItemInCart(e.item, 20+i, not G.IsItemInCart(e.item, 20+i), "supply") end
+                end
+                G.RefreshUI()
             else
-                selectedLvCat = (selectedLvCat == i) and 0 or i
+                local current = raid and selectedRaidCat or selectedLvCat
+                OpenPurpose(current == i and 0 or i)
             end
-            scrollOffset = 0
-            G.RefreshUI()
         end)
         cb:SetScript("OnEnter", function(self)
-            local sel = IsRaidMode() and (selectedRaidCat == i) or (selectedLvCat == i)
-            if not sel then
-                local c = UI.P.rowHover
-                self.bg:SetColorTexture(c[1], c[2], c[3], c[4])
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(self.slotLbl:GetText())
+            if self.totalItems and self.totalItems > 0 then
+                GameTooltip:AddLine(("当前方案已勾选 %d / %d 件"):format(self.selectedItems, self.totalItems))
             end
+            GameTooltip:AddLine("左键查看候选 · 右键勾选本栏推荐", 0.75, 0.84, 0.94)
+            GameTooltip:Show()
         end)
-        cb:SetScript("OnLeave", function(self)
-            local sel = IsRaidMode() and (selectedRaidCat == i) or (selectedLvCat == i)
-            if not sel then
-                local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
-                self.bg:SetColorTexture(z[1], z[2], z[3], z[4] * 0.45)
-            end
-        end)
+        cb:SetScript("OnLeave", G.HideAllTooltips)
         ui.catBtns[i] = cb
     end
 
@@ -488,19 +569,16 @@ function M.Build(page)
     ui.headSubBtn = UI.MakeButton(head, 88, 24, "查看清单", "subtle")
     ui.headSubBtn:SetPoint("RIGHT", -12, 0)
     ui.headSubBtn.label:SetFontObject(UI.Font(11))
-    ui.headSubBtn:SetScript("OnClick", function() G.SelectTab("cart", false) end)
-
-    ui.resetFilterBtn = UI.MakeButton(head, 68, 24, "清空筛选", "subtle")
-    ui.resetFilterBtn:SetPoint("RIGHT", ui.headSubBtn, "LEFT", -6, 0)
-    ui.resetFilterBtn.label:SetFontObject(UI.Font(11))
-    ui.resetFilterBtn:SetScript("OnClick", function()
-        selectedRaidCat = -1
-        selectedLvCat = 0
-        scrollOffset = 0
-        if ui.search then ui.search:SetText(""); ui.search:ClearFocus() end
-        G.Toast("已清空补给分类与搜索筛选", "ok")
+    ui.headSubBtn:SetScript("OnClick", function()
+        if (IsRaidMode() and selectedRaidCat ~= 0) or (not IsRaidMode() and selectedLvCat ~= 0) then OpenPurpose(0)
+        else G.SelectTab("cart", false) end
     end)
 
+    for _, label in ipairs({ui.mainSub, ui.mainTitle}) do
+        label:SetPoint("RIGHT", ui.headSubBtn, "LEFT", -8, 0)
+        label:SetJustifyH("LEFT")
+        label:SetWordWrap(false)
+    end
     local hRule = UI.MakeGlowRule(rightCard, 220, 0.78)
     hRule:SetPoint("TOPLEFT", 1, -51)
     hRule:SetPoint("TOPRIGHT", -1, -51)
@@ -533,7 +611,7 @@ function M.Build(page)
         end
         b.label:SetFontObject(UI.Font(11))
         if packKey then
-            b:SetScript("OnClick", function() PickAndApplyPack(packKey) end)
+            b:SetScript("OnClick", function() BrowsePack(packKey) end)
         end
         return b
     end
@@ -553,7 +631,7 @@ function M.Build(page)
                     text = pk.name,
                     sub = pk.short,
                     checked = (active == pkKey),
-                    onClick = function() PickAndApplyPack(pkKey) end,
+                    onClick = function() BrowsePack(pkKey) end,
                 }
             end
         end
@@ -573,7 +651,7 @@ function M.Build(page)
                     text = pk.name,
                     sub = pk.short,
                     checked = (active == pkKey),
-                    onClick = function() PickAndApplyPack(pkKey) end,
+                    onClick = function() BrowsePack(pkKey) end,
                 }
             end
         end
@@ -606,7 +684,7 @@ function M.Build(page)
                     text = cp.name or "自定义套餐",
                     sub = tostring(cnt) .. " 项",
                     checked = (active == ck),
-                    onClick = function() PickAndApplyPack(ck) end,
+                    onClick = function() BrowsePack(ck) end,
                 }
             end
         end
@@ -703,7 +781,7 @@ function M.Build(page)
     ui.newPackInput = newPackInput
 
     local listHost = CreateFrame("Frame", nil, rightCard)
-    listHost:SetPoint("TOPLEFT", 1, -88)
+    listHost:SetPoint("TOPLEFT", 1, -108)
     listHost:SetPoint("BOTTOMRIGHT", -1, 26)
     listHost:EnableMouseWheel(true)
     listHost:SetScript("OnMouseWheel", function(_, delta)
@@ -711,6 +789,7 @@ function M.Build(page)
         M.Refresh()
     end)
     ui.listHost = listHost
+    ui.columns = UI.MakePlanHeader(listHost, "小计")
 
     ui.emptyLabel = UI.MakeLabel(listHost, 13, 0.65, 0.72, 0.82, 0.85)
     ui.emptyLabel:SetPoint("CENTER", 0, 10)
@@ -731,10 +810,8 @@ function M.Build(page)
         r.bar:Hide()
 
         r.icon = UI.MakeIconBox(r, 32)
-        r.icon:SetPoint("LEFT", 12, 0)
 
         r.buyBtn = UI.MakeButton(r, 42, 24, "单买", "subtle")
-        r.buyBtn:SetPoint("RIGHT", -10, 0)
         r.buyBtn.label:SetFontObject(UI.Font(11))
 
         -- Add to / Remove from Active Combo Pack button (Raid Mode only)
@@ -744,20 +821,12 @@ function M.Build(page)
         r.packActBtn:SetScript("OnClick", function()
             local e = r._entry
             if not e or not e.isRaidSupply then return end
-            if selectedRaidCat == -1 then
-                local pName = G.RemoveItemFromActiveRaidPack(e.id, true)
-                G.Toast(("已将「%s」移出【%s】套餐并取消勾选"):format(e.item.name, pName or "组合套餐"), "ok")
-            elseif e.inActivePack then
-                local pName = G.RemoveItemFromActiveRaidPack(e.id, false)
-                G.Toast(("已将「%s」移出【%s】套餐"):format(e.item.name, pName or "组合套餐"), "ok")
+            if selectedRaidCat == -1 or e.inActivePack then
+                local name = G.RemoveItemFromActiveRaidPack(e.id, false)
+                G.Toast(("已将「%s」移出【%s】套餐"):format(e.item.name, name or "组合套餐"), "ok")
             else
-                local pName, removed = G.AddItemToActiveRaidPack(e.id, true)
-                if type(removed) == "table" and #removed > 0 then
-                    G.Toast(("已将「%s」加入【%s】套餐（并自动取消互斥项：%s）"):format(
-                        e.item.name, pName or "组合套餐", table.concat(removed, "、")), "ok")
-                else
-                    G.Toast(("已将「%s」加入【%s】套餐并勾选"):format(e.item.name, pName or "组合套餐"), "ok")
-                end
+                local name = G.AddItemToActiveRaidPack(e.id, false)
+                G.Toast(("已将「%s」加入【%s】套餐"):format(e.item.name, name or "组合套餐"), "ok")
             end
             G.RefreshUI()
         end)
@@ -779,53 +848,25 @@ function M.Build(page)
         r.check = UI.MakeCheck(r, 18, function(_, checked)
             local e = r._entry
             if not e then return end
-            if e.isRaidSupply then
-                local removed = G.SetRaidItemChecked(e.id, checked)
-                if checked and type(removed) == "table" and #removed > 0 then
-                    G.Toast(("「%s」与「%s」属性互斥，已自动取消冲突项"):format(e.item.name, table.concat(removed, "、")), "warn")
-                end
-            elseif e.item then
-                G.SetItemInCart(e.item, 20 + (e.catIndex or 1), checked)
-            end
-            G.RefreshUI()
-        end)
-        r.check:SetPoint("RIGHT", r.packActBtn, "LEFT", -58, 0)
-
-        -- Tactile Quantity Stepper (Raid Mode only)
-        r.qtyPlus = UI.MakeButton(r, 20, 22, "+", "subtle")
-        r.qtyPlus:SetPoint("RIGHT", r.check, "LEFT", -6, 0)
-        r.qtyPlus.label:SetFontObject(UI.Font(12))
-        r.qtyPlus:SetScript("OnClick", function()
-            if r._entry and r._entry.isRaidSupply then
-                G.StepRaidItemQty(r._entry.id, 1)
-                G.RefreshUI()
-            end
-        end)
-
-        r.qtyVal = UI.MakeLabel(r, 12, 0.98, 0.98, 1.0, 0.98)
-        r.qtyVal:SetPoint("RIGHT", r.qtyPlus, "LEFT", -2, 0)
-        r.qtyVal:SetWidth(26)
-        r.qtyVal:SetJustifyH("CENTER")
-
-        r.qtyMinus = UI.MakeButton(r, 20, 22, "-", "subtle")
-        r.qtyMinus:SetPoint("RIGHT", r.qtyVal, "LEFT", -2, 0)
-        r.qtyMinus.label:SetFontObject(UI.Font(12))
-        r.qtyMinus:SetScript("OnClick", function()
-            if r._entry and r._entry.isRaidSupply then
-                G.StepRaidItemQty(r._entry.id, -1)
-                G.RefreshUI()
-            end
+            local detail = (IsRaidMode() and selectedRaidCat > 0) or (not IsRaidMode() and selectedLvCat > 0)
+            CheckEntry(e, checked, checked and detail)
         end)
 
         r.price = UI.MakeLabel(r, 12, 1, 0.84, 0.36, 0.96)
-        r.price:SetPoint("RIGHT", r.qtyMinus, "LEFT", -8, 7)
         r.price:SetWidth(72)
         r.price:SetJustifyH("RIGHT")
 
         r.inv = UI.MakeLabel(r, 10, 0.65, 0.74, 0.86, 0.88)
-        r.inv:SetPoint("RIGHT", r.qtyMinus, "LEFT", -8, -8)
         r.inv:SetWidth(72)
         r.inv:SetJustifyH("RIGHT")
+        r.quantity = UI.SetupPlanRow(r, r.buyBtn, r.inv, function(qty)
+            local e = r._entry
+            if e.planRow then G.SetRaidPlanQty(e.planRow, qty)
+            elseif e.isRaidSupply then
+                AllSetDB.prepRaidQty[e.id] = qty
+                G.RefreshRaidSupplies()
+            else G.SetPlanSlotQty(20 + e.catIndex, e.item, qty) end
+        end)
 
         r.line1 = UI.MakeLabel(r, 12, 0.96, 0.98, 1.0, 0.96)
         r.line1:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 10, -2)
@@ -845,7 +886,22 @@ function M.Build(page)
             local ar, ag, ab = UI.Accent()
             self.bar:SetColorTexture(ar, ag, ab, 0.92)
             self.bar:Show()
-            if self._entry then G.ShowSupplyTooltip(self, self._entry) end
+            local e = self._entry
+            if e and e.planRow then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:SetText(e.title)
+                if e.planRow.group then
+                    GameTooltip:AddLine(e.planRow.label or e.planRow.group.name, 0.52, 0.84, 1)
+                    GameTooltip:AddLine(e.planRow.group.summary, 0.72, 0.78, 0.86, true)
+                end
+                for _, member in ipairs(e.members) do
+                    GameTooltip:AddLine(member.item.name .. " · " .. (member.desc or ""), 0.8, 0.88, 0.98, true)
+                    local qty = ("目标 %d · 已有 %d"):format(G.RaidPlanQty(member), member.effOwned)
+                    if member.checked then qty = qty .. (" · 清单 %d"):format(member.targetQty) end
+                    GameTooltip:AddLine(qty)
+                end
+                GameTooltip:Show()
+            elseif e then G.ShowSupplyTooltip(self, e) end
         end)
         r:SetScript("OnLeave", function(self)
             local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
@@ -860,24 +916,16 @@ function M.Build(page)
                 ChatEdit_InsertLink(e.item.link)
                 return
             end
-            if btn == "RightButton" then
-                G.SearchSingleItem(e.item, e.isRaidSupply and math.max(1, e.needQty > 0 and e.needQty or e.targetQty) or nil)
-            elseif e.isRaidSupply then
-                local nextOn = not e.checked
-                local removed = G.SetRaidItemChecked(e.id, nextOn)
-                if nextOn and type(removed) == "table" and #removed > 0 then
-                    G.Toast(("「%s」与「%s」属性互斥，已自动取消冲突项"):format(e.item.name, table.concat(removed, "、")), "warn")
-                end
-                G.RefreshUI()
-            elseif e.item then
-                G.SetItemInCart(e.item, 20 + (e.catIndex or 1), not G.IsItemInCart(e.item))
-                G.RefreshUI()
-            end
+            local overview = (IsRaidMode() and selectedRaidCat == 0) or (not IsRaidMode() and selectedLvCat == 0)
+            if not overview and btn == "RightButton" then BuyEntry(e)
+            else self.check:Toggle() end
         end)
         r.buyBtn:SetScript("OnClick", function()
             local e = r._entry
-            if not e or not e.item then return end
-            G.SearchSingleItem(e.item, e.isRaidSupply and math.max(1, e.needQty > 0 and e.needQty or e.targetQty) or nil)
+            if not e then return end
+            if (IsRaidMode() and selectedRaidCat == 0) or (not IsRaidMode() and selectedLvCat == 0) then
+                OpenPurpose(e.purpose or e.catIndex, e.planRow and e.planRow.slot)
+            else BuyEntry(e) end
         end)
         r:Hide()
         ui.rows[i] = r
@@ -891,10 +939,46 @@ function M.Build(page)
     ui.footLeft:SetPoint("LEFT", 0, 0)
     ui.footRight = UI.MakeLabel(foot, 10, 0.56, 0.64, 0.74, 0.85)
     ui.footRight:SetPoint("RIGHT", 0, 0)
+    page:HookScript("OnShow", function() OpenPurpose(0) end)
+end
+
+local function DrawPurposes(raid)
+    local recommended, fallback, checked, totals = {}, {}, {}, {}
+    if raid then
+        for _, row in ipairs(raidPlan.overview) do
+            recommended[row.purpose] = recommended[row.purpose] or row.members[1]
+            totals[row.purpose] = (totals[row.purpose] or 0) + #row.members
+            for _, member in ipairs(row.members) do
+                if member.checked then checked[row.purpose] = (checked[row.purpose] or 0) + 1 end
+            end
+        end
+        for _, row in ipairs(raidPlan.candidates) do fallback[row.purpose] = fallback[row.purpose] or row.members[1] end
+    else
+        for i, e in pairs(G.supplyChosen or {}) do
+            recommended[i] = e
+            totals[i], checked[i] = 1, G.IsItemInCart(e.item, 20 + i) and 1 or 0
+        end
+    end
+    for i, b in ipairs(ui.catBtns) do
+        local label = raid and G.supplyPurposes[i] or (G.supplyCategories[i] and G.supplyCategories[i].short)
+        b:SetShown(label ~= nil)
+        if label then
+            local e = recommended[i] or fallback[i]
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", 20 + ((i-1) % 4) * 65, -96 - math.floor((i-1) / 4) * 72)
+            b.slotLbl:SetText(label)
+            b.icon:SetTexture(e and G.ItemTexture(e.item) or "Interface\\Icons\\INV_Misc_QuestionMark")
+            b.icon:SetDesaturated(not recommended[i])
+            b.selGlow:SetShown((raid and selectedRaidCat or selectedLvCat) == i)
+            b.selectedItems, b.totalItems = checked[i] or 0, totals[i] or 0
+            b.chkBadge:SetShown(b.totalItems > 0 and b.selectedItems == b.totalItems)
+            b.stBadge:SetShown(b.selectedItems > 0 and b.selectedItems < b.totalItems)
+        end
+    end
 end
 
 function M.Refresh()
-    if not ui.bar then return end
+    if not ui.footRight then return end
     local db = G.EnsurePrepDB()
     local raid = IsRaidMode()
     local ar, ag, ab = UI.Accent()
@@ -906,7 +990,13 @@ function M.Refresh()
 
     local query = ui.search:GetText() or ""
 
+    local onHome = (raid and selectedRaidCat == 0) or (not raid and selectedLvCat == 0)
+    ui.headSubBtn.label:SetText(onHome and "查看清单" or "返回总览")
+    ui.headSubBtn:SetKind(onHome and "subtle" or "primary")
     if raid then
+        raidPlan = G.BuildRaidPlan()
+        ui.presetDung:SetKind(db.raidScene == "dungeon" and "primary" or "subtle")
+        ui.presetRaid:SetKind(db.raidScene ~= "dungeon" and "primary" or "subtle")
         local spec = G.GetActivePrepSpec()
         local pack = G.prepActivePack or G.RefreshActiveRaidPackState()
         local pMeta = pack and pack.meta
@@ -918,23 +1008,24 @@ function M.Refresh()
         ui.swBank:SetChecked(db.prepIncludeBank, false)
         if ui.swOpt then ui.swOpt:SetChecked(db.prepShowOptional, false) end
         if ui.swP2 then ui.swP2:SetChecked(db.prepIncludeP2, false) end
-        ui.resetFilterBtn:SetKind((selectedRaidCat ~= -1 or query ~= "") and "default" or "subtle")
+        ui.resetFilterBtn:SetKind((selectedRaidCat ~= 0 or query ~= "" or db.prepIncludeP2 or db.prepShowOptional or not db.prepDeductOwned or db.prepIncludeBank) and "default" or "subtle")
 
-        -- Left Navigation Geometry for Raid Mode: ★ 组合套餐 on top + moved-down overview + 7 categories
         ui.packBtn:Show()
-        ui.packRule:Show()
+        ui.packBtn:ClearAllPoints()
+        ui.packBtn:SetPoint("BOTTOMLEFT", 8, 42)
+        ui.packBtn:SetPoint("BOTTOMRIGHT", -8, 42)
+        ui.packRule:Hide()
         ui.ovBtn:ClearAllPoints()
-        ui.ovBtn:SetPoint("TOPLEFT", 1, -85)
-        ui.ovBtn:SetPoint("TOPRIGHT", -1, -85)
-        ui.ovBtn:SetHeight(28)
+        ui.ovBtn:SetPoint("TOPLEFT", 1, -40)
+        ui.ovBtn:SetPoint("TOPRIGHT", -1, -40)
+        ui.ovBtn:SetHeight(34)
         ui.catRule:ClearAllPoints()
-        ui.catRule:SetPoint("TOPLEFT", 1, -115)
-        ui.catRule:SetPoint("TOPRIGHT", -1, -115)
-
-        ui.packBtn.title:SetText("★ 组合套餐")
+        ui.catRule:SetPoint("TOPLEFT", 1, -76)
+        ui.catRule:SetPoint("TOPRIGHT", -1, -76)
+        ui.packBtn.title:SetText((pMeta and pMeta.short or "角色") .. "套餐")
         local modMark = (pack and pack.isModified) and "*" or ""
-        ui.packBtn.right:SetText((pMeta and (pMeta.short .. modMark)) or "选择角色")
-        ui.packBtn.sub:SetText(pack and ("已勾 %d/%d 项 · 预估 %s"):format(pack.checkedCount or 0, pack.totalCount or 0, UI.Money(pack.estCost or 0)) or "按角色一键配齐，支持自由增删")
+        ui.packBtn.right:SetText(modMark)
+        ui.packBtn.sub:SetText(showPackBar and pack and ("套餐已选 %d/%d 项 · %s"):format(pack.checkedCount or 0, pack.totalCount or 0, UI.ShoppingAmount(pack.entries, pack.estCost)) or "管理套餐")
         if selectedRaidCat == -1 then
             ui.packBtn.bg:SetColorTexture(UI.COLORS.gold[1], UI.COLORS.gold[2], UI.COLORS.gold[3], 0.16)
             ui.packBtn.bar:SetColorTexture(UI.COLORS.gold[1], UI.COLORS.gold[2], UI.COLORS.gold[3], 0.98)
@@ -945,8 +1036,14 @@ function M.Refresh()
         end
 
         local st = G.prepRaidStats or { checked = 0, needItems = 0, estCost = 0, hiddenOptional = 0, hiddenP2 = 0 }
-        ui.ovBtn.title:SetText(db.prepShowOptional and "全部推荐 (含选配)" or "精简核心推荐")
-        ui.ovBtn.badge:SetText(("已选 |c%s%d|r"):format(UI.AccentHex(0.24), st.checked))
+        ui.ovBtn.title:SetText(selectedRaidCat == 0 and "补给栏位" or "← 全部补给")
+        local scene = db.raidScene == "dungeon" and "五人本" or "团本"
+        local sceneSelected = 0
+        for _, row in ipairs(raidPlan.overview) do
+            if RowChecked(row) then sceneSelected = sceneSelected + 1 end
+        end
+        local sceneCount = ("%s已选 %d/%d"):format(scene, sceneSelected, #raidPlan.overview)
+        ui.ovBtn.badge:SetText(sceneCount)
         if selectedRaidCat == 0 then
             ui.ovBtn.bg:SetColorTexture(ar, ag, ab, 0.16)
             ui.ovBtn.bar:SetColorTexture(ar, ag, ab, 0.96)
@@ -956,43 +1053,13 @@ function M.Refresh()
             ui.ovBtn.bar:Hide()
         end
 
-        for i = 1, 7 do
-            local cb = ui.catBtns[i]
-            local cDef = G.RAID_SUPPLY_CATS and G.RAID_SUPPLY_CATS[i]
-            if cDef then
-                cb:ClearAllPoints()
-                cb:SetPoint("TOPLEFT", 1, -118 - (i - 1) * 43)
-                cb:SetPoint("TOPRIGHT", -1, -118 - (i - 1) * 43)
-                cb:SetHeight(41)
-                local list = G.prepRaidLists and G.prepRaidLists[i] or {}
-                local chk, subCost = 0, 0
-                for _, e in ipairs(list) do
-                    if e.checked then chk = chk + 1; subCost = subCost + (e.subtotal or 0) end
-                end
-                local isSel = (selectedRaidCat == i)
-                if isSel then
-                    cb.bg:SetColorTexture(ar, ag, ab, 0.18)
-                    cb.bar:SetColorTexture(ar, ag, ab, 0.96)
-                    cb.bar:Show()
-                else
-                    local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
-                    cb.bg:SetColorTexture(z[1], z[2], z[3], z[4] * 0.45)
-                    cb.bar:Hide()
-                end
-                cb.title:SetText(cDef.name)
-                cb.right:SetText(chk > 0 and ("|c%s选 %d|r"):format(UI.HEX.up, chk) or ("|c%s%d 项|r"):format(UI.HEX.dim, #list))
-                cb.sub:SetText(subCost > 0 and ("预估 " .. UI.Money(subCost)) or cDef.hint)
-                cb:Show()
-            else
-                cb:Hide()
-            end
-        end
+        DrawPurposes(true)
 
         -- Right Panel Pack Bar + ListHost positioning
         ui.packBar:SetShown(showPackBar)
         ui.packBarRule:SetShown(showPackBar)
         ui.listHost:ClearAllPoints()
-        ui.listHost:SetPoint("TOPLEFT", 1, showPackBar and -88 or -53)
+        ui.listHost:SetPoint("TOPLEFT", 1, showPackBar and -108 or -73)
         ui.listHost:SetPoint("BOTTOMRIGHT", -1, 26)
 
         if showPackBar then
@@ -1023,22 +1090,21 @@ function M.Refresh()
         end
 
         local items = FilterRaidEntries(query)
-        local cDef = selectedRaidCat > 0 and G.RAID_SUPPLY_CATS and G.RAID_SUPPLY_CATS[selectedRaidCat]
+        local actionWidth = selectedRaidCat == -1 and 160 or (selectedRaidCat > 0 and 108 or 60)
+        ui.columns.action:SetWidth(actionWidth)
+        ui.columns.actionLabel:SetText(selectedRaidCat == 0 and "换选" or "操作")
         if selectedRaidCat == -1 then
             local pTitle = (pMeta and pMeta.name) or "组合套餐"
             local customSuffix = (pack and pack.isCustom) and " [自定义]" or ((pack and pack.isModified) and " [已自定义]" or "")
             ui.mainTitle:SetText("★ 组合套餐 · " .. pTitle .. customSuffix)
             local saveHint = (pack and (pack.savedCopper or 0) > 0) and (" · 自动比价单轮省 " .. UI.Money(pack.savedCopper)) or ""
-            ui.mainSub:SetText(("套餐共 %d 项 · 已联动勾选 %d 项 · 全服总勾选 %d 项 · 预估 %s%s"):format(
-                #items, pack and pack.checkedCount or 0, st.checked, UI.Money(st.estCost), saveHint))
+            ui.mainSub:SetText(("套餐共 %d 项 · 已联动勾选 %d 项 · 角色已勾选 %d 项 · %s%s"):format(
+                #items, pack and pack.checkedCount or 0, st.checked, UI.ShoppingAmount(G.prepRaidByID, st.estCost), saveHint))
         else
-            ui.mainTitle:SetText(cDef and cDef.name or ("打本补给 · " .. (spec and spec.name or "")))
-            local optNote = ""
-            if selectedRaidCat == 0 and not db.prepShowOptional and (st.hiddenOptional or 0) > 0 then
-                optNote = (" · 已折叠 %d 项按需选配"):format(st.hiddenOptional)
-            end
-            ui.mainSub:SetText(("共 %d 项 · 已勾选 %d 项 · 仍需补买 %d 项 · 预估 %s%s"):format(
-                #items, st.checked, st.needItems, UI.Money(st.estCost), optNote))
+            local title = G.supplyPurposes[selectedRaidCat]
+            ui.mainTitle:SetText((title and (title .. " · 候选方案") or (scene .. "补给方案")) .. " · " .. (spec and spec.name or ""))
+            ui.mainSub:SetText(("%s · 补给清单待补 %d 种 · %s"):format(
+                sceneCount, st.needItems, UI.ShoppingAmount(G.prepRaidByID, st.estCost)))
         end
 
         local visRows = VisibleRowCount()
@@ -1065,61 +1131,39 @@ function M.Refresh()
                 end
 
                 r.icon:SetItem(e.id, e.item.link, e.item.icon, e.item.quality, false)
-                local tierColor
-                if e.tier == 1 then
-                    tierColor = UI.HEX.gold
-                elseif e.choiceKind == "alt" then
-                    tierColor = UI.HEX.dim
-                elseif e.def and e.def.noEng then
-                    tierColor = UI.HEX.up
-                elseif e.def and e.def.eng then
-                    tierColor = (st.isEngineer and UI.AccentHex(0.24)) or UI.HEX.warn
-                elseif e.tier == 2 then
-                    tierColor = UI.AccentHex(0.24)
+                if e.planRow then
+                    local row = e.planRow
+                    local badge = selectedRaidCat == 0 and G.supplyPurposes[row.purpose] or
+                        (row.automatic and (row.current and "当前·自动" or "自动") or (row.current and "已选用" or "备选"))
+                    r.line1:SetText(("|c%s[%s]|r %s"):format(UI.AccentHex(0.24), badge, e.title))
+                    r.line2:SetText(e.desc)
+                    e.inActivePack = row.members[1].inActivePack
+                    r.swapBtn:Hide()
+                    local packAction = selectedRaidCat > 0 and #row.members == 1
+                    r.packActBtn:SetShown(packAction)
+                    r.packActBtn.label:SetText(e.inActivePack and "已入套" or "+套餐")
+                    r.packActBtn:SetKind(e.inActivePack and "up" or "subtle")
                 else
-                    tierColor = UI.HEX.dim
-                end
-                local choiceBadge = ""
-                if e.choiceTag and e.choiceTag ~= "" then
-                    local chHex = (e.choiceGroup and e.choiceGroup.isManual and e.choiceKind == "win") and UI.AccentHex(0.24)
-                        or ((e.choiceKind == "win") and UI.HEX.up or UI.HEX.dim)
-                    choiceBadge = (" |c%s[%s]|r"):format(chHex, e.choiceTag)
-                end
-                local p2Tag = e.isP2 and (" |c%s[P2+未开]|r"):format(UI.HEX.warn) or ""
-                local bopTag = (e.def and e.def.bop) and (" |c%s[拾绑自备]|r"):format(UI.HEX.warn) or ""
-                r.line1:SetText(("%s  |c%s[%s]|r%s%s%s"):format(
-                    UI.ColoredItemName(e.item), tierColor, e.fitLabel or "", choiceBadge, p2Tag, bopTag))
-                local invStr = ("背包 %d%s"):format(e.bagCount or 0, (e.bankCount or 0) > 0 and (" · 银 " .. e.bankCount) or "")
-                r.line2:SetText((e.desc ~= "" and (e.desc .. "  ·  ") or "") .. invStr)
-
-                r.packActBtn:Show()
-                if selectedRaidCat == -1 then
+                    r.line1:SetText(UI.ColoredItemName(e.item) .. "  " .. (e.choiceTag or e.fitLabel or ""))
+                    r.line2:SetText(("%s · 背包 %d · 银行 %d"):format(e.desc or "", e.bagCount or 0, e.bankCount or 0))
+                    r.packActBtn:Show()
                     r.packActBtn.label:SetText("移出")
                     r.packActBtn:SetKind("subtle")
-                elseif e.inActivePack then
-                    r.packActBtn.label:SetText("已入套")
-                    r.packActBtn:SetKind("up")
-                else
-                    r.packActBtn.label:SetText("+套餐")
-                    r.packActBtn:SetKind("subtle")
+                    r.swapBtn:SetShown(e.choiceGroup ~= nil)
+                    r.swapBtn.label:SetText("换方案")
                 end
-                if e.choiceGroup then
-                    r.swapBtn:Show()
-                    r.swapBtn:SetKind(e.choiceGroup.isManual and "primary" or "default")
-                    r.swapBtn.label:SetText(e.choiceGroup.isManual and "已自选" or "换方案")
-                else
-                    r.swapBtn:Hide()
+                r.columns.action:SetWidth(actionWidth)
+                local qty, key = e.targetQty, "pack/" .. e.id
+                if e.planRow then
+                    qty = G.RaidPlanQty(e.members[1])
+                    key = (db.raidScene or "raid") .. "/" .. e.planRow.slot .. "/" .. e.planRow.key
+                    for _, member in ipairs(e.members) do
+                        key = key .. "/" .. member.id
+                        if G.RaidPlanQty(member) ~= qty then qty = nil end
+                    end
+                    if #e.members > 1 then r.line2:SetText("数量为每种件数 · " .. e.desc) end
                 end
-                r.check:ClearAllPoints()
-                r.check:SetPoint("RIGHT", r.packActBtn, "LEFT", -58, 0)
-                r.qtyMinus:Show()
-                r.qtyVal:Show()
-                r.qtyPlus:Show()
-                r.qtyVal:SetText(tostring(e.targetQty or 1))
-                r.price:ClearAllPoints()
-                r.price:SetPoint("RIGHT", r.qtyMinus, "LEFT", -8, 7)
-                r.inv:ClearAllPoints()
-                r.inv:SetPoint("RIGHT", r.qtyMinus, "LEFT", -8, -8)
+                r.quantity:Bind(key, qty)
 
                 if e.def and e.def.bop then
                     r.price:SetText(("|c%s自备/非AH|r"):format(UI.HEX.warn))
@@ -1132,12 +1176,16 @@ function M.Refresh()
                     r.buyBtn:SetEnabled(true)
                     r.buyBtn.label:SetText("单买")
                 else
-                    r.price:SetText(e.hasPrice and UI.Money(e.subtotal) or ("|c%s暂无行情|r"):format(UI.HEX.dim))
+                    r.price:SetText(e.hasPrice and UI.Money(e.subtotal, true) or ("|c%s暂无行情|r"):format(UI.HEX.dim))
                     r.inv:SetText(("需买 |c%s×%d|r"):format(UI.HEX.gold, e.needQty))
                     r.buyBtn:SetEnabled(true)
                     r.buyBtn.label:SetText("单买")
                 end
 
+                if selectedRaidCat == 0 then
+                    r.buyBtn:SetEnabled(true)
+                    r.buyBtn.label:SetText("换选")
+                end
                 r.check:SetChecked(e.checked)
                 r:Show()
             else
@@ -1146,9 +1194,7 @@ function M.Refresh()
         end
 
         ui.footLeft:SetText(#items > 0 and ("第 %d-%d / %d 项"):format(scrollOffset + 1, math.min(#items, scrollOffset + visRows), #items) or "0 项")
-        ui.footRight:SetText(selectedRaidCat == -1
-            and "排序已固定 · 互斥行可点「换方案」自选组合 · 去左侧分类点「+套餐」自由加物"
-            or "排序已固定 · 点「换方案」可切换互斥组合 · 点「+套餐」可加入当前组合套餐")
+        ui.footRight:SetText(selectedRaidCat == 0 and "点击行勾选 · 换选查看候选" or "点击行勾选或取消 · 右键单买")
     else
         ui.packBtn:Hide()
         ui.packRule:Hide()
@@ -1162,7 +1208,9 @@ function M.Refresh()
         ui.catRule:SetPoint("TOPLEFT", 1, -79)
         ui.catRule:SetPoint("TOPRIGHT", -1, -79)
         ui.listHost:ClearAllPoints()
-        ui.listHost:SetPoint("TOPLEFT", 1, -53)
+        ui.listHost:SetPoint("TOPLEFT", 1, -73)
+        ui.columns.action:SetWidth(60)
+        ui.columns.actionLabel:SetText(selectedLvCat == 0 and "换选" or "操作")
         ui.listHost:SetPoint("BOTTOMRIGHT", -1, 26)
 
         local prof = G.GetActiveProfile and G.GetActiveProfile()
@@ -1183,33 +1231,7 @@ function M.Refresh()
             ui.ovBtn.bar:Hide()
         end
 
-        for i = 1, 7 do
-            local cb = ui.catBtns[i]
-            local cDef = G.supplyCategories and G.supplyCategories[i]
-            if cDef then
-                cb:ClearAllPoints()
-                cb:SetPoint("TOPLEFT", 1, -82 - (i - 1) * 48)
-                cb:SetPoint("TOPRIGHT", -1, -82 - (i - 1) * 48)
-                cb:SetHeight(46)
-                local best = G.supplyChosen and G.supplyChosen[i]
-                local isSel = (selectedLvCat == i)
-                if isSel then
-                    cb.bg:SetColorTexture(ar, ag, ab, 0.18)
-                    cb.bar:SetColorTexture(ar, ag, ab, 0.96)
-                    cb.bar:Show()
-                else
-                    local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
-                    cb.bg:SetColorTexture(z[1], z[2], z[3], z[4] * 0.45)
-                    cb.bar:Hide()
-                end
-                cb.title:SetText(cDef.short)
-                cb.right:SetText(best and best.hasPrice and UI.Money(best.price) or ("|c%s—|r"):format(UI.HEX.dim))
-                cb.sub:SetText(best and best.item and best.item.name or "当前等级无推荐")
-                cb:Show()
-            else
-                cb:Hide()
-            end
-        end
+        DrawPurposes(false)
 
         local items = G.GetFilteredSupplies and G.GetFilteredSupplies(selectedLvCat, query) or {}
         local cDef = selectedLvCat > 0 and G.supplyCategories and G.supplyCategories[selectedLvCat]
@@ -1225,7 +1247,7 @@ function M.Refresh()
             local r = ui.rows[i]
             local e = (i <= visRows) and items[scrollOffset + i] or nil
             if e then
-                local inCart = G.IsItemInCart(e.item)
+                local inCart = G.IsItemInCart(e.item, 20 + e.catIndex)
                 r._entry = e
                 r._checked = inCart
                 r:ClearAllPoints()
@@ -1246,19 +1268,13 @@ function M.Refresh()
 
                 r.packActBtn:Hide()
                 r.swapBtn:Hide()
-                r.check:ClearAllPoints()
-                r.check:SetPoint("RIGHT", r.buyBtn, "LEFT", -8, 0)
-                r.qtyMinus:Hide()
-                r.qtyVal:Hide()
-                r.qtyPlus:Hide()
-                r.price:ClearAllPoints()
-                r.price:SetPoint("RIGHT", r.check, "LEFT", -10, 7)
-                r.inv:ClearAllPoints()
-                r.inv:SetPoint("RIGHT", r.check, "LEFT", -10, -8)
-                r.price:SetText(e.hasPrice and UI.Money(e.price) or ("|c%s暂无行情|r"):format(UI.HEX.dim))
+                r.columns.action:SetWidth(60)
+                local qty = G.GetPlanSlotQty(20 + e.catIndex, e.item)
+                r.quantity:Bind("level/" .. e.catIndex .. "/" .. e.item.id, qty)
+                r.price:SetText(e.hasPrice and UI.Money(e.price * qty, true) or ("|c%s暂无行情|r"):format(UI.HEX.dim))
                 r.inv:SetText(("在售 %d"):format(e.item.qty or 0))
                 r.buyBtn:SetEnabled(true)
-                r.buyBtn.label:SetText("单买")
+                r.buyBtn.label:SetText(selectedLvCat == 0 and "换选" or "单买")
                 r.check:SetChecked(inCart)
                 r:Show()
             else
@@ -1267,6 +1283,6 @@ function M.Refresh()
         end
 
         ui.footLeft:SetText(#items > 0 and ("第 %d-%d / %d 项"):format(scrollOffset + 1, math.min(#items, scrollOffset + visRows), #items) or "0 项")
-        ui.footRight:SetText("左键勾选加入清单 · 右键直接搜索单买")
+        ui.footRight:SetText(selectedLvCat == 0 and "点击行勾选 · 换选查看候选" or "点击行选用或取消 · 右键单买")
     end
 end

@@ -886,7 +886,6 @@ end
 -- Equipment Scoring, Armor Normalization, Speed, % Upgrade & Paired-Slot Solver
 -------------------------------------------------------------------------------
 G.lists = {}
-G.allUpgrades = {}
 G.equipped = {}
 G.chosen = {}
 G.slotGain = {}
@@ -1378,21 +1377,28 @@ end
 
 -- Jointly solve paired slots (11&12 Rings, 13&14 Trinkets, 15&16 Weapons)
 -- Considers keeping currently equipped items (cost = 0) vs buying 1 or 2 AH upgrades!
-local function SolveBestPair(leftCandidates, rightCandidates, eqLeft, eqRight)
-    local leftPool, rightPool = {}, {}
-    if eqLeft then leftPool[#leftPool + 1] = { item = eqLeft, score = eqLeft.score or 0, isEq = true } end
-    for i = 1, math.min(25, #leftCandidates) do
-        leftPool[#leftPool + 1] = leftCandidates[i]
+local function SolveBestPair(leftCandidates, rightCandidates, eqLeft, eqRight, lockA, lockB)
+    local function Pool(list, equipped)
+        local out = {}
+        if equipped then out[1] = { item = equipped, score = equipped.score or 0, isEq = true } end
+        -- Keep a one-handed alternative even when many higher-ranked two-handers fill the shortlist.
+        local hasOneHand = false
+        for _, cand in ipairs(list) do
+            if not cand.alreadyUnique and (#out < 26 or (not hasOneHand and not cand.item.twoHand)) then
+                out[#out + 1] = cand
+                if not cand.item.twoHand then hasOneHand = true end
+            end
+            if #out >= 26 and hasOneHand then break end
+        end
+        return out
     end
-
-    if eqRight then rightPool[#rightPool + 1] = { item = eqRight, score = eqRight.score or 0, isEq = true } end
-    for i = 1, math.min(25, #rightCandidates) do
-        rightPool[#rightPool + 1] = rightCandidates[i]
-    end
+    local leftPool, rightPool = Pool(leftCandidates, eqLeft), Pool(rightCandidates, eqRight)
+    if lockA then leftPool = { lockA } end
+    if lockB then rightPool = { lockB } end
 
     local baseScore = (eqLeft and eqLeft.score or 0) + (eqRight and eqRight.score or 0)
     local bestA, bestB = eqLeft, eqRight
-    local bestScore, bestCost = baseScore, 0
+    local bestScore, bestCost = (lockA or lockB) and -math.huge or baseScore, 0
 
     local function Conflicts(itemA, itemB)
         if not itemA or not itemB then return false end
@@ -1405,13 +1411,15 @@ local function SolveBestPair(leftCandidates, rightCandidates, eqLeft, eqRight)
         local costA = (candA and not candA.isEq) and (candA.item.price or 0) or 0
         local costB = (candB and not candB.isEq) and (candB.item.price or 0) or 0
         if candA and candB and not candA.isEq and not candB.isEq and candA.item == candB.item then
-            if not candA.item.second then return nil end
+            if not candA.item.second or ((AllSetDB.maxItemGold or 0) > 0 and candA.item.second > AllSetDB.maxItemGold * 10000) then return nil end
             costB = candA.item.second
         end
         return costA + costB
     end
 
     local function TryPair(candA, candB)
+        if not candA and candB and eqLeft and eqLeft.twoHand then return end
+        if (lockA and candA ~= lockA) or (lockB and candB ~= lockB) then return end
         local itemA = candA and candA.item or nil
         local itemB = candB and candB.item or nil
         if Conflicts(itemA, itemB) then return end
@@ -1438,6 +1446,7 @@ local function SolveBestPair(leftCandidates, rightCandidates, eqLeft, eqRight)
         end
     end
 
+    if bestScore == -math.huge then return nil, nil, nil end
     if eqLeft and bestB == eqLeft and bestA ~= eqLeft then
         bestA, bestB = bestB, bestA
     elseif eqRight and bestA == eqRight and bestB ~= eqRight then
@@ -1586,7 +1595,7 @@ function G.Rank()
     -- Fix Slot 16 delta/pct when player wears a 2H weapon and there IS a good 1H mainhand available
     local best1H = nil
     for _, cand in ipairs(rawSlotLists[15]) do
-        if not cand.item.twoHand then best1H = cand break end
+        if not cand.item.twoHand and not cand.alreadyUnique then best1H = cand break end
     end
     if equipped[15] and not equipped[15].twoHand then
         if not best1H or equipped[15].score > best1H.score then
@@ -1595,6 +1604,7 @@ function G.Rank()
     end
     if equipped[15] and equipped[15].twoHand then
         local mhScore = best1H and best1H.score or 0
+        if not best1H then rawSlotLists[16] = {} end
         for _, cand in ipairs(rawSlotLists[16]) do
             cand.delta = (mhScore + cand.score) - eqPairScore15
             cand.isEmptySlot = (eqPairScore15 <= 0)
@@ -1605,8 +1615,28 @@ function G.Rank()
         end
     end
 
+    G.lists = rawSlotLists
+    G.RefreshGearPlan()
+end
+
+-- Rebuild just the outfit after a manual pick. The scan, eligibility checks and candidate
+-- scores stay valid until equipment, filters, spec or auction data change.
+function G.RefreshGearPlan()
+    local db, rawSlotLists = AllSetDB, G.lists
+    local spec, targetLevel = G.GetActiveGearSpec(), G.GetTargetLevel()
+    local equipped, slotArmorRef = G.equipped, G.slotArmorRef
+    local eqPairScore15 = (equipped[15] and equipped[15].score or 0) + (equipped[16] and equipped[16].score or 0)
     -- Determine recommended upgrade per single slot (require strictly positive upgrade >= 1% or empty slot!)
+    db.gearPicks = db.gearPicks or {}
+    local picks = db.gearPicks[spec.key] or {}
+    local locked = {}
+    for slot, key in pairs(picks) do
+        for _, cand in ipairs(rawSlotLists[slot] or {}) do
+            if cand.item.key == key and not cand.alreadyUnique then locked[slot] = cand; break end
+        end
+    end
     local chosen, slotGain, slotPct, slotCost = {}, {}, {}, {}
+    local pairChanges = {}
     local function IsMeaningfulUpgrade(delta, pct, isEmpty)
         if isEmpty then return delta > 0.05 end
         return delta > 0.05 and (pct == nil or pct >= 1)
@@ -1614,8 +1644,13 @@ function G.Rank()
 
     for s = 1, #G.slots do
         if s < 11 or s == 17 then
-            local top = rawSlotLists[s][1]
-            if top and IsMeaningfulUpgrade(top.delta, top.pct, top.isEmptySlot) and not top.alreadyUnique then
+            local top = locked[s]
+            if not top then
+                for _, cand in ipairs(rawSlotLists[s]) do
+                    if not cand.alreadyUnique then top = cand; break end
+                end
+            end
+            if top and (locked[s] or IsMeaningfulUpgrade(top.delta, top.pct, top.isEmptySlot)) then
                 chosen[s] = top.item
                 slotGain[s] = top.delta
                 slotPct[s] = top.pct
@@ -1636,12 +1671,19 @@ function G.Rank()
             rawSlotLists[leftSlot],
             rawSlotLists[rightSlot],
             equipped[leftSlot],
-            equipped[rightSlot]
+            equipped[rightSlot], locked[leftSlot], locked[rightSlot]
         )
+        if not pairGain then
+            pickA, pickB, pairGain = SolveBestPair(rawSlotLists[leftSlot], rawSlotLists[rightSlot],
+                equipped[leftSlot], equipped[rightSlot], locked[leftSlot], nil)
+        end
 
         local pairBase = (equipped[leftSlot] and equipped[leftSlot].score or 0) + (equipped[rightSlot] and equipped[rightSlot].score or 0)
         local pairPct = pairBase > 0 and G.ScorePct(pairGain, pairBase, targetLevel) or nil
-        if IsMeaningfulUpgrade(pairGain, pairPct, pairBase <= 0) then
+        local upgraded = IsMeaningfulUpgrade(pairGain, pairPct, pairBase <= 0)
+        if upgraded or locked[leftSlot] or locked[rightSlot] then
+            local pair = { gain = pairGain, pct = pairPct, upgraded = upgraded }
+            pairChanges[leftSlot], pairChanges[rightSlot] = pair, pair
             if pickA and not pickA.isEquipped then
                 chosen[leftSlot] = pickA
                 local baseA = (leftSlot == 15 and pickA.twoHand) and eqPairScore15 or (equipped[leftSlot] and equipped[leftSlot].score or 0)
@@ -1669,18 +1711,7 @@ function G.Rank()
         end
     end
 
-    -- Build "All Upgrades Overview" (strictly >= +1% or empty slot)
-    local allUpgrades = {}
-    for s = 1, #G.slots do
-        for _, cand in ipairs(rawSlotLists[s]) do
-            if IsMeaningfulUpgrade(cand.delta, cand.pct, cand.isEmptySlot) and not cand.alreadyUnique then
-                allUpgrades[#allUpgrades + 1] = cand
-            end
-        end
-    end
-
-    G.lists = rawSlotLists
-    G.allUpgrades = allUpgrades
+    G.gearPairChanges = pairChanges
     G.chosen = chosen
     G.slotGain = slotGain
     G.slotPct = slotPct
@@ -1691,50 +1722,44 @@ end
 
 -- Apply user's active search text, `onlyUpgrades` filter, and column sorting to a candidate list
 function G.GetFilteredCandidates(slotIndex, searchText)
-    local source = (slotIndex == 0) and (G.allUpgrades or {}) or (G.lists and G.lists[slotIndex] or {})
     local db = AllSetDB or {}
-    local onlyUp = (slotIndex == 0) or (db.onlyUpgrades and true or false)
-    local query = searchText and strtrim(searchText):lower() or ""
-
-    local seenInAll = (slotIndex == 0) and {} or nil
-    local out = {}
-
-    for _, cand in ipairs(source) do
-        local passUp = (not onlyUp) or (cand.isEmptySlot and cand.delta > 0.05) or (cand.delta > 0.05 and (cand.pct == nil or cand.pct >= 1))
-        if passUp then
-            local item = cand.item
-            local keep = true
-            if seenInAll then
-                local uKey = item.key
-                if seenInAll[uKey] and (seenInAll[uKey].sortPct or 0) >= (cand.sortPct or 0) then
-                    keep = false
-                else
-                    seenInAll[uKey] = cand
-                end
-            end
-            if keep and query ~= "" then
-                local nameMatch = item.name and item.name:lower():find(query, 1, true)
-                local slotMatch = G.slots[cand.slotIndex] and G.slots[cand.slotIndex]:lower():find(query, 1, true)
-                local typeLabel = G.GetItemSubtypeLabel(item)
-                local subMatch = typeLabel and typeLabel:lower():find(query, 1, true)
-                if not (nameMatch or slotMatch or subMatch) then
-                    keep = false
-                end
-            end
-            if keep then
-                out[#out + 1] = cand
-            end
+    local query = strtrim(searchText or ""):lower()
+    local function matches(item, slot)
+        if query == "" then return true end
+        for _, text in ipairs({item.name or "", G.slots[slot], G.GetItemSubtypeLabel(item) or ""}) do
+            if text:lower():find(query, 1, true) then return true end
         end
+        return false
     end
 
-    if seenInAll then
-        local deduped = {}
-        for _, cand in ipairs(out) do
-            if seenInAll[cand.item.key] == cand then
-                deduped[#deduped + 1] = cand
+    local out = {}
+    if slotIndex == 0 then
+        for slot = 1, #G.slots do
+            local rec = G.chosen and G.chosen[slot]
+            local eq = G.equipped and G.equipped[slot]
+            local pair = G.gearPairChanges and G.gearPairChanges[slot]
+            local gain = (G.slotGain or {})[slot] or 0
+            local pct = (G.slotPct or {})[slot]
+            local upgraded = pair and pair.upgraded or (not pair and gain > 0.05 and (not pct or pct >= 1))
+            local item = rec or eq
+            if item and (not db.onlyUpgrades or (rec and upgraded)) and matches(item, slot) then
+                if slot ~= 16 or rec or not (G.chosen[15] and G.chosen[15].twoHand) then
+                    out[#out + 1] = { slotIndex = slot, item = item, retained = not rec, pair = pair,
+                        score = rec and G.ScoreItemForSlot(rec, G.GetActiveGearSpec(), slot, nil, G.slotArmorRef[slot]) or eq.score,
+                        price = (G.slotCost or {})[slot] or 0, delta = gain, pct = pct,
+                        isEmptySlot = not eq, reqLevel = item.reqLevel }
+                end
             end
         end
-        out = deduped
+        return out
+    end
+    for _, cand in ipairs((G.lists or {})[slotIndex] or {}) do
+        local pair = G.gearPairChanges and G.gearPairChanges[slotIndex]
+        local jointPick = pair and pair.upgraded and cand.item == G.chosen[slotIndex]
+        if not cand.alreadyUnique and (not db.onlyUpgrades or jointPick or
+            (cand.delta > 0.05 and (cand.isEmptySlot or not cand.pct or cand.pct >= 1))) and matches(cand.item, slotIndex) then
+            out[#out + 1] = cand
+        end
     end
 
     local sortBy = db.sortBy or "delta"
@@ -2156,7 +2181,18 @@ local function InspectSupplyItem(def)
 end
 
 -- Query live Auction House unit buyout price from scan snapshot, Auctionator DB, OR DungeonsForeverProf (preferring freshest!)
+-- Browse quotes only belong to the current auction-house visit. Equipment
+-- uses its full name as the key so random suffixes never share a price.
+G.shoppingQuotes = {}
+
+function G.GetGearShoppingQuote(id, name)
+    local quote = G.shoppingQuotes[name]
+    if quote and (not id or not quote.id or quote.id == id) then return quote end
+end
+
 function G.GetSupplyMarketPrice(itemID)
+    local quote = G.shoppingQuotes[itemID]
+    if quote then return quote.price, quote.qty end
     local gdb = G.GetCatalogDB()
     local scanEntry = gdb and gdb.consumables and gdb.consumables[itemID]
     local scanTs = (gdb and (tonumber(gdb.consumablesScannedAt) or tonumber(gdb.scanned))) or 0
@@ -2374,6 +2410,7 @@ function G.RankSupplies()
 
     local chosen = {}
     local allRecs = {}
+    local levelPicks = (AllSetDB.levelSupplyPicks or {})[pKey] or {}
 
     for cIdx = 1, 5 do
         local list = lists[cIdx]
@@ -2391,30 +2428,20 @@ function G.RankSupplies()
             return a.reqLevel > b.reqLevel
         end)
 
-        -- Pick #1 available (or #1 overall if AH hasn't been scanned yet) as category recommendation
-        local best = nil
+        local cap = (tonumber(AllSetDB.maxItemGold) or 0) * 10000
+        local best, fallback
         for _, entry in ipairs(list) do
-            if entry.affinity >= 0.65 and entry.hasPrice then
-                best = entry
-                break
+            if not entry.hasPrice or cap <= 0 or entry.price <= cap then
+                if entry.item.id == levelPicks[cIdx] then best = entry; break end
+                if entry.affinity >= 0.65 then
+                    fallback = fallback or entry
+                    if entry.hasPrice and not best then best = entry end
+                end
             end
         end
-        if not best and list[1] and list[1].affinity >= 0.65 then
-            best = list[1]
-        end
+        best = best or fallback
         chosen[cIdx] = best
-
-        -- Populate "All Supplies Overview": include best + up to 2 high-value / secondary weapon-type picks per category
-        local addedInCat = 0
-        local seenSubTag = {}
-        for _, entry in ipairs(list) do
-            if entry == best or (entry.affinity >= 0.65 and (not seenSubTag[entry.def.tag] or addedInCat < 2)) then
-                seenSubTag[entry.def.tag] = true
-                allRecs[#allRecs + 1] = entry
-                addedInCat = addedInCat + 1
-                if addedInCat >= 3 then break end
-            end
-        end
+        if best then allRecs[#allRecs + 1] = best end
     end
 
     G.supplyLists = lists

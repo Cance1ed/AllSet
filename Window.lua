@@ -16,6 +16,7 @@ local BUY_ICON  = "Interface\\Icons\\INV_Misc_Coin_02"
 local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 
 local PANEL_W, PANEL_H, PANEL_MIN_W = 1040, 640, 1000
+local MIN_SCALE, SCREEN_PAD = 0.65, 8
 local SIDE_NEIGHBOURS = { "FojjiCoreProfessionsTab", "FojjiCoreAuctionScanButton" }
 
 G.Tabs = G.Tabs or {}
@@ -36,6 +37,7 @@ local tabIndicator = nil
 local toast = { text = nil, kind = nil, at = 0 }
 local cachedPlan = nil
 local dockState = { besideAH = false, ah = nil, dx = nil, w = nil }
+local scaleDrag
 local lastScanLabel, lastScanAge = nil, nil
 
 local TAB_DEFS = {
@@ -135,36 +137,121 @@ function G.CartCount()
     return n
 end
 
-function G.IsItemInCart(item)
-    if not item or not item.name then return false end
-    local cart = AllSetDB and AllSetDB.cart
-    return cart and cart[item.name] ~= nil or false
+local function CartKind(meta)
+    return meta.kind or ((meta.slot or 0) > 20 and "supply" or "gear")
 end
 
-function G.SetItemInCart(item, slotIndex, add, kind)
-    if not item or not item.name or not AllSetDB then return end
-    AllSetDB.cart = AllSetDB.cart or {}
-    if add then
-        local resolvedKind = kind
-        if not resolvedKind then
-            resolvedKind = ((slotIndex and slotIndex > 20) or (item.id and G.supplyByID and G.supplyByID[item.id])) and "supply" or "gear"
-        end
-        AllSetDB.cart[item.name] = {
-            name = item.name,
-            baseName = item.baseName,
-            id = item.id,
-            link = item.link,
-            icon = item.icon,
-            quality = item.quality,
-            price = item.price,
-            slot = slotIndex,
-            kind = resolvedKind,
-            manual = true,
-            addedAt = time(),
-        }
-    else
-        AllSetDB.cart[item.name] = nil
+function G.FindCartItem(item, slotIndex)
+    if not item then return end
+    for _, meta in pairs((AllSetDB and AllSetDB.cart) or {}) do
+        if (not slotIndex or (meta.slot == slotIndex and CartKind(meta) ~= "wardrobe"))
+            and (meta.itemKey and item.key and meta.itemKey == item.key
+                or (not meta.itemKey or not item.key) and meta.name == item.name) then return meta end
     end
+end
+
+function G.IsItemInCart(item, slotIndex) return G.FindCartItem(item, slotIndex) ~= nil end
+
+function G.EstimateGearCost(qty, first, second)
+    return (first or 0) + (qty - 1) * (second or first or 0)
+end
+
+function G.GearShoppingCost(item, qty, first, second)
+    local quote = G.GetGearShoppingQuote(item.id, item.name)
+    if quote then return (quote.price or 0) * qty, quote.price ~= nil end
+    return G.EstimateGearCost(qty, first, second), (first or 0) > 0
+end
+
+local function ClearCartSlot(slot, kind)
+    for key, meta in pairs(AllSetDB.cart or {}) do
+        if meta.slot == slot and CartKind(meta) == kind then AllSetDB.cart[key] = nil end
+    end
+end
+
+local function QuantityKey(item)
+    return type(item) == "table" and (item.key or item.name) or item
+end
+
+function G.GetPlanSlotQty(slot, item)
+    local db = AllSetDB
+    local group = db.planSlotQty and db.planSlotQty[slot]
+    local saved = group and group[QuantityKey(item)]
+    if not saved and type(item) == "table" then
+        local entry = G.FindCartItem(item, slot)
+        saved = entry and entry.qty
+    end
+    return math.max(1, math.min(200, math.floor(tonumber(saved) or 1)))
+end
+
+function G.SetPlanSlotQty(slot, item, qty)
+    local db = AllSetDB
+    db.planSlotQty = db.planSlotQty or {}
+    db.planSlotQty[slot] = db.planSlotQty[slot] or {}
+    db.planSlotQty[slot][QuantityKey(item)] = qty
+    local entry = type(item) == "table" and G.FindCartItem(item, slot)
+    if entry then entry.qty = qty end
+end
+
+function G.SetItemInCart(item, slotIndex, add, kind, price)
+    if not item or not item.name or not AllSetDB then return end
+    local cart = AllSetDB.cart or {}
+    AllSetDB.cart = cart
+    kind = kind or ((slotIndex or 0) > 20 and "supply" or "gear")
+    local key = kind == "wardrobe" and item.name or (kind .. ":" .. slotIndex)
+    local qty = add and kind ~= "wardrobe" and G.GetPlanSlotQty(slotIndex, item) or nil
+    if kind ~= "wardrobe" then ClearCartSlot(slotIndex, kind) end
+    if add then
+        cart[key] = { name = item.name, baseName = item.baseName, itemKey = item.key,
+            id = item.id, link = item.link, icon = item.icon, quality = item.quality,
+            price = price or item.price, second = kind == "gear" and item.second or nil,
+            qty = qty, slot = slotIndex, kind = kind, manual = true, addedAt = time() }
+    else
+        cart[key] = nil
+    end
+end
+
+local function GearPartner(slot)
+    if slot >= 11 and slot <= 16 then return slot % 2 == 1 and slot + 1 or slot - 1 end
+end
+
+function G.CheckGearPlanSlot(slot, checked)
+    local item = (G.chosen or {})[slot]
+    if not item then return end
+    local partner = GearPartner(slot)
+    local partnerChecked = false
+    if partner then
+        for _, meta in pairs(AllSetDB.cart or {}) do
+            if CartKind(meta) == "gear" and meta.slot == partner then partnerChecked = true; break end
+        end
+    end
+    local bothCopies = checked and partnerChecked and G.chosen[partner] == item
+    G.SetItemInCart(item, slot, checked, "gear", bothCopies and G.slotCost[slot] or item.price)
+    if partnerChecked then
+        -- Reconcile an already checked partner after changing the outfit, including duplicate prices.
+        local other = G.chosen[partner]
+        if checked and not other then ClearCartSlot(partner, "gear")
+        elseif other and (checked or G.IsItemInCart(other, partner)) then
+            G.SetItemInCart(other, partner, true, "gear", bothCopies and G.slotCost[partner] or other.price)
+        end
+    end
+end
+
+function G.PickGearCandidate(cand)
+    local slot = cand.slotIndex
+    local spec = G.GetActiveGearSpec().key
+    local picks = AllSetDB.gearPicks[spec] or {}
+    AllSetDB.gearPicks[spec] = picks
+    local partner = GearPartner(slot)
+    if partner then
+        local other = G.chosen[partner]
+        if other and (cand.item.twoHand or other.twoHand or (cand.item.group and cand.item.group == other.group)
+            or (cand.item == other and (not other.second or ((AllSetDB.maxItemGold or 0) > 0 and other.second > AllSetDB.maxItemGold * 10000)))) then
+            picks[partner] = nil
+        end
+    end
+    picks[slot] = cand.item.key
+    G.RefreshGearPlan()
+    G.CheckGearPlanSlot(slot, true)
 end
 
 function G.ClearGearCart()
@@ -200,7 +287,16 @@ function G.PruneEquippedCartGear()
         local isSupply = (meta.kind == "supply") or (meta.slot and meta.slot > 20) or (meta.id and G.supplyByID and G.supplyByID[meta.id])
         local isWardrobe = (meta.kind == "wardrobe")
         if not isSupply and not isWardrobe then
-            if (meta.id and equippedIDs[meta.id]) or equippedNames[name] then
+            local equippedHere
+            if meta.slot and G.inventorySlots[meta.slot] then
+                local slot = G.inventorySlots[meta.slot]
+                local link = GetInventoryItemLink("player", slot)
+                local worn = link and link:match("|h%[(.-)%]|h")
+                equippedHere = worn and worn == (meta.name or name)
+            else
+                equippedHere = (meta.id and equippedIDs[meta.id]) or equippedNames[meta.name or name]
+            end
+            if equippedHere and (tonumber(meta.qty) or 1) == 1 then
                 cart[name] = nil
                 pruned = pruned + 1
             end
@@ -235,13 +331,21 @@ local function CleanShoppingItemName(raw)
     return (s and s ~= "") and s or nil
 end
 
+local function OpenAuctionHouse()
+    if AuctionHouseFrame and AuctionHouseFrame:IsShown() then return AuctionHouseFrame end
+    if AuctionFrame and AuctionFrame:IsShown() then return AuctionFrame end
+end
+
 local function ReconcileLiveSearchResults(query)
     if not query or query.finalized then return end
     query.finalized = true
 
     -- Never prune cache if the AH closed mid-search (results may be incomplete)
-    local ahOpen = (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (AuctionFrame and AuctionFrame:IsShown())
-    if not ahOpen then return end
+    if query.aborted or query.session ~= G.shoppingQuotes or not OpenAuctionHouse() then return end
+
+    for key, expectedID in pairs(query.wanted._quoteKeys) do
+        G.shoppingQuotes[key] = query.quotes[key] or { id = expectedID, qty = 0 }
+    end
 
     local gdb = AllSetGlobalDB
     local catalog = gdb and gdb.items or nil
@@ -300,10 +404,9 @@ local function ReconcileLiveSearchResults(query)
         end
     end
 
-    if catalogDirty then
-        if G.Rank then G.Rank() end
-        if G.RefreshUI then G.RefreshUI() end
-    end
+    if catalogDirty then G.Rank() else G.RankSupplies() end
+    G.RefreshPrepData()
+    G.RefreshUI()
 
     if #soldOutNames == 1 then
         G.Toast(("「%s」当前拍卖行已售出或下架，已自动从本地缓存移除"):format(soldOutNames[1]), "warn")
@@ -327,9 +430,21 @@ local function EnsureShoppingFilterInstalled()
     local origAppend = provider.AppendEntries
     local currentQuery = nil
 
+    -- Auctionator also sends SearchEnd with partial rows when a search is stopped.
+    local search = shopping.SearchProvider
+    if search and search.AbortSearch then
+        local abortSearch = search.AbortSearch
+        search.AbortSearch = function(self, ...)
+            if currentQuery and not self.complete then currentQuery.aborted = true end
+            return abortSearch(self, ...)
+        end
+    end
+
     local function NewQuery(wanted)
         return {
             wanted = wanted,
+            session = G.shoppingQuotes,
+            quotes = {},
             pending = 0,
             finished = false,
             finalized = false,
@@ -428,6 +543,18 @@ local function EnsureShoppingFilterInstalled()
                     end
                 end
                 if matched then
+                    -- SearchEnd contains the complete set. Incremental results may
+                    -- repeat those rows or contain an earlier price.
+                    if isLast and (entry.minPrice or 0) > 0 then
+                        local key = query.wanted._quoteKeys[itemID] and itemID or primaryName
+                        local expectedID = query.wanted._quoteKeys[key]
+                        if expectedID and (expectedID == true or expectedID == itemID) then
+                            local previous = query.quotes[key]
+                            if not previous or entry.minPrice < previous.price then
+                                query.quotes[key] = { id = itemID, price = entry.minPrice, qty = entry.totalQuantity }
+                            end
+                        end
+                    end
                     query.totalMatched = query.totalMatched + 1
                     if itemID and itemID > 0 then query.matchedIDs[itemID] = true end
                     if displayName then query.matchedNames[displayName] = true end
@@ -455,8 +582,7 @@ local function EnsureShoppingFilterInstalled()
 end
 
 function G.RunAuctionatorSearch(entriesMap)
-    local ahOpen = (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (AuctionFrame and AuctionFrame:IsShown())
-    if not ahOpen then
+    if not OpenAuctionHouse() then
         G.Toast("请先与拍卖师对话打开拍卖行，再一键采购", "warn")
         return false
     end
@@ -467,7 +593,7 @@ function G.RunAuctionatorSearch(entriesMap)
         return false
     end
 
-    local terms, seen, wanted = {}, {}, { _byID = {}, _gearTargets = {} }
+    local terms, seen, wanted = {}, {}, { _byID = {}, _gearTargets = {}, _quoteKeys = {} }
     local itemCount = 0
     local singleName = nil
 
@@ -501,6 +627,7 @@ function G.RunAuctionatorSearch(entriesMap)
             baseName = (C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or C_Item.GetItemInfo(id)
         end
         wanted[name] = id or true
+        wanted._quoteKeys[(not isGear and id) or name] = id or true
         if isGear then
             wanted._gearTargets[name] = id or false
         end
@@ -530,7 +657,7 @@ function G.RunAuctionatorSearch(entriesMap)
     pendingDispatchFilter = nil
 
     if ok and res ~= false then
-        G.Toast(("已在左侧拍卖行「购物」页发起 %d 项精确数量采购"):format(itemCount), "ok")
+        G.Toast(("正在拍卖行查询 %d 项商品的最新价格"):format(itemCount), "ok")
         return true
     end
     G.Toast("Auctionator 搜索启动失败，请稍后重试", "err")
@@ -542,29 +669,32 @@ function G.SearchSingleItem(item, qty)
     local id = item.id
     local locName = (id and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or item.baseName or item.name
     local isPrepOrSupply = id and ((G.prepTrackedItemIDs and G.prepTrackedItemIDs[id]) or (G.supplyByID and G.supplyByID[id]))
+    local isGear = not isPrepOrSupply and (qty == nil or item.kind == "gear" or item.kind == "wardrobe"
+        or item.loc ~= nil or item.classID == 2 or item.classID == 4)
     G.RunAuctionatorSearch({
         [item.name] = {
             id = id,
             baseName = locName,
             quantity = qty,
-            exact = (qty ~= nil) or isPrepOrSupply or false,
-            isGear = (not isPrepOrSupply) and (qty == nil or item.loc ~= nil or item.classID == 2 or item.classID == 4),
+            exact = (not isGear and qty ~= nil) or isPrepOrSupply or false,
+            isGear = isGear,
         },
     })
 end
 
-function G.SearchSingleEnchant(ench)
+function G.SearchSingleEnchant(ench, qty)
     if not ench then return end
+    qty = qty or 1
     local map = {}
     if ench.kind == "item" and ench.itemID then
         local m = G.GetPrepItemMeta(ench.itemID)
-        map[m.name] = { id = ench.itemID, baseName = m.name, quantity = 1, exact = true }
+        map[m.name] = { id = ench.itemID, baseName = m.name, quantity = qty, exact = true }
     elseif type(ench.reagents) == "table" then
         for _, rg in ipairs(ench.reagents) do
             if not rg.bop then
                 local m = G.GetPrepItemMeta(rg.id)
                 local eff = G.GetPrepEffectiveOwned(rg.id)
-                local need = math.max(0, (rg.count or 1) - eff)
+                local need = math.max(0, qty * (rg.count or 1) - eff)
                 if need > 0 then
                     map[m.name] = { id = rg.id, baseName = m.name, quantity = need, exact = true }
                 end
@@ -589,14 +719,13 @@ function G.ExecuteUnifiedBuy()
         return false
     end
 
-    -- Also persist into Auctionator Shopping List so players can buy leisurely
-    if G.SavePrepAuctionatorList then
-        G.SavePrepAuctionatorList(plan)
-    end
-
-    local ahOpen = (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (AuctionFrame and AuctionFrame:IsShown())
-    if not ahOpen then
-        G.Toast(("已写入 Auctionator 清单「%s」（%d 项），打开拍卖行即可一键买齐！"):format(G.AUCTIONATOR_LIST_NAME, #plan.buyable), "ok")
+    local saved, result = G.SavePrepAuctionatorList(plan)
+    if not OpenAuctionHouse() then
+        if not saved then
+            G.Toast(result or "保存采购清单失败", "err")
+            return false
+        end
+        G.Toast(("已保存到 Auctionator「%s」（%d 项）"):format(G.AUCTIONATOR_LIST_NAME, result), "ok")
         return true
     end
 
@@ -606,7 +735,7 @@ function G.ExecuteUnifiedBuy()
         map[r.name] = {
             id = r.id,
             baseName = locName,
-            quantity = (r.kind ~= "gear" and r.kind ~= "wardrobe") and r.needQty or nil,
+            quantity = ((r.kind ~= "gear" and r.kind ~= "wardrobe") or r.needQty > 1) and r.needQty or nil,
             exact = (r.kind ~= "gear"),
             isGear = (r.kind == "gear" or r.kind == "wardrobe"),
         }
@@ -1002,12 +1131,6 @@ end
 -------------------------------------------------------------------------------
 -- Auction House Auto-Docking (Preserves FojjiCore Side Column Safety)
 -------------------------------------------------------------------------------
-local function OpenAuctionHouse()
-    local ah = _G.AuctionHouseFrame
-    if ah and ah:IsShown() then return ah end
-    return nil
-end
-
 local function ScreenRect(f)
     local l, r, t, b = f:GetLeft(), f:GetRight(), f:GetTop(), f:GetBottom()
     if not (l and r and t and b) then return nil end
@@ -1071,24 +1194,41 @@ local function SideColumnRight(ah)
     return right
 end
 
+local function ScreenScaleLimit()
+    return math.max(0.01, math.min((UIParent:GetWidth() - 2 * SCREEN_PAD) / PANEL_W,
+        (UIParent:GetHeight() - 2 * SCREEN_PAD) / PANEL_H))
+end
+
+local function PreferredWindowScale()
+    local preferred = tonumber(AllSetDB and AllSetDB.windowScale)
+    if not preferred or preferred <= 0 then
+        preferred = math.min(UIParent:GetWidth() * 0.82 / PANEL_W, UIParent:GetHeight() * 0.84 / PANEL_H)
+    end
+    return math.min(ScreenScaleLimit(), math.max(MIN_SCALE, preferred))
+end
+
 local function DockBesideAuctionHouse(ah)
-    local _, ahR = ScreenRect(ah)
+    local _, ahR, ahT = ScreenRect(ah)
     local colR = SideColumnRight(ah)
     if not (ahR and colR and win) then return false end
-    local s = win:GetEffectiveScale()
-    local dx = math.floor((colR - ahR) / s + 0.5) + 6
-    if dockState.besideAH and dockState.ah == ah and dockState.dx and dockState.dx > dx then
-        dx = dockState.dx
-    end
-    local room = math.floor((UIParent:GetRight() * UIParent:GetEffectiveScale() - ahR) / s) - dx - 6
-    if room < PANEL_MIN_W then return false end
-    local w = math.min(PANEL_W, room)
-    if dockState.besideAH and dockState.ah == ah and dockState.dx == dx and dockState.w == w then return true end
+    local parentScale = UIParent:GetEffectiveScale()
+    local gap = (colR - ahR) / parentScale + 6
+    local roomW = UIParent:GetRight() - ahR / parentScale - gap - SCREEN_PAD
+    local roomH = ahT / parentScale - UIParent:GetBottom() - SCREEN_PAD
+    local preferred = PreferredWindowScale()
+    local scale = math.min(preferred, roomW / PANEL_MIN_W, roomH / PANEL_H)
+    if scale < math.min(0.8, preferred) then return false end
+    local dx = gap / scale
+    local w = math.min(PANEL_W, roomW / scale)
+    local h = math.min(roomH / scale, math.max(PANEL_H, ah:GetHeight() * ah:GetEffectiveScale() / (parentScale * scale)))
+    if dockState.besideAH and dockState.ah == ah and dockState.dx == dx and dockState.w == w
+        and dockState.scale == scale and dockState.h == h then return true end
     dockState.ah, dockState.dx, dockState.w = ah, dx, w
+    dockState.scale, dockState.h = scale, h
     win:ClearAllPoints()
+    win:SetScale(scale)
     win:SetPoint("TOPLEFT", ah, "TOPRIGHT", dx, 0)
-    win:SetHeight(math.max(PANEL_H, ah:GetHeight()))
-    win:SetWidth(w)
+    win:SetSize(w, h)
     return true
 end
 
@@ -1096,6 +1236,7 @@ local function PlaceFree()
     if not win then return end
     dockState.ah, dockState.dx, dockState.w = nil, nil, nil
     win:ClearAllPoints()
+    win:SetScale(PreferredWindowScale())
     win:SetSize(PANEL_W, PANEL_H)
     local pos = AllSetDB and AllSetDB.windowPos
     if type(pos) == "table" and pos[1] then
@@ -1106,7 +1247,7 @@ local function PlaceFree()
 end
 
 local function PlaceWindow(fresh)
-    if not win then return end
+    if not win or scaleDrag then return end
     if fresh then dockState.besideAH = false end
     local ah = OpenAuctionHouse()
     dockState.besideAH = (ah ~= nil and DockBesideAuctionHouse(ah)) and true or false
@@ -1117,10 +1258,86 @@ local function RelayoutBesideAH()
     local ah = OpenAuctionHouse()
     if not (ah and sideBtn) then return end
     PlaceSideButton(ah)
-    if win and win:IsShown() and dockState.besideAH and not DockBesideAuctionHouse(ah) then
+    if win and win:IsShown() and not scaleDrag and dockState.besideAH and not DockBesideAuctionHouse(ah) then
         dockState.besideAH = false
         PlaceFree()
     end
+end
+
+local function FinishWindowScale(grip)
+    local drag = scaleDrag
+    if not drag then return end
+    scaleDrag = nil
+    grip:SetScript("OnUpdate", nil)
+    if not drag.changed then return end
+    AllSetDB.windowScale = win:GetScale()
+    if dockState.besideAH then
+        if win:IsShown() then PlaceWindow(true) end
+    else
+        local p, _, rp, x, y = win:GetPoint(1)
+        AllSetDB.windowPos = { p, rp, x, y }
+    end
+end
+
+local function UpdateWindowScale(grip)
+    local drag = scaleDrag
+    if not IsMouseButtonDown("LeftButton") then FinishWindowScale(grip); return end
+    local x, y = GetCursorPosition()
+    -- Project cursor movement onto the diagonal so horizontal and vertical drags both work.
+    local change = ((x - drag.x) * drag.w + (drag.y - y) * drag.h)
+        / (drag.parentScale * (drag.w * drag.w + drag.h * drag.h))
+    local scale = math.min(drag.maxScale, math.max(math.min(MIN_SCALE, drag.maxScale), drag.scale + change))
+    if math.abs(scale - win:GetScale()) < 0.0005 then return end
+    drag.changed = true
+    win:SetScale(scale)
+    win:ClearAllPoints()
+    win:SetPoint("TOPLEFT", UIParent, "TOPLEFT", drag.left / scale, drag.top / scale)
+end
+
+local function AddScaleGrip(footer)
+    local grip = CreateFrame("Button", nil, footer)
+    grip:SetSize(34, 34)
+    grip:SetPoint("BOTTOMRIGHT", 0, 0)
+    grip:SetHitRectInsets(-2, -1, -4, -1)
+    grip:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    local texture = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-"
+    grip:SetNormalTexture(texture .. "Up")
+    grip:SetHighlightTexture(texture .. "Highlight")
+    grip:SetPushedTexture(texture .. "Down")
+    grip:SetScript("OnEnter", function(self)
+        if scaleDrag then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
+        GameTooltip:SetText(("窗口缩放 · %d%%"):format(math.floor(win:GetScale() * 100 + 0.5)))
+        GameTooltip:AddLine("左键拖动调整大小 · 右键恢复自适应大小", 0.82, 0.88, 0.95)
+        GameTooltip:Show()
+    end)
+    grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    grip:SetScript("OnMouseDown", function(self, button)
+        if button == "RightButton" then
+            AllSetDB.windowScale = nil
+            GameTooltip:Hide()
+            PlaceWindow(true)
+            return
+        end
+        if button ~= "LeftButton" or scaleDrag then return end
+        local left, _, top = ScreenRect(win)
+        if not left then return end
+        UI.HideDropdown()
+        GameTooltip:Hide()
+        local parentScale = UIParent:GetEffectiveScale()
+        local x, y = GetCursorPosition()
+        left, top = left / parentScale, top / parentScale
+        local w, h = win:GetWidth(), win:GetHeight()
+        local room = math.min(ScreenScaleLimit(), (UIParent:GetRight() - left) / w, (top - UIParent:GetBottom()) / h)
+        scaleDrag = { x = x, y = y, w = w, h = h, scale = win:GetScale(), parentScale = parentScale,
+            maxScale = math.max(win:GetScale(), room), left = left - UIParent:GetLeft(), top = top - UIParent:GetTop() }
+        self:SetScript("OnUpdate", UpdateWindowScale)
+    end)
+    grip:SetScript("OnMouseUp", function(self, button)
+        if button == "LeftButton" then FinishWindowScale(self) end
+    end)
+    grip:SetScript("OnHide", FinishWindowScale)
+    return grip
 end
 
 -------------------------------------------------------------------------------
@@ -1160,17 +1377,17 @@ local function RefreshTabStyles(instant)
             b.label:SetText(def.label .. badge)
 
             local isCur = (def.key == activeTab)
-            if isCur then
-                activeBtn = b
-                if UI.IsBlizzardTheme() then
+            if isCur then activeBtn = b end
+            if not UI.PaintModernTab(b, isCur) then
+                if isCur and UI.IsBlizzardTheme() then
                     b.label:SetTextColor(UI.Mix(ar, ag, ab, 0.35))
-                else
+                elseif isCur then
                     b.label:SetTextColor(1, 1, 1, 1)
+                elseif b._over then
+                    b.label:SetTextColor(0.92, 0.96, 1.0, 0.94)
+                else
+                    b.label:SetTextColor(0.62, 0.70, 0.80, 0.82)
                 end
-            elseif b._over then
-                b.label:SetTextColor(0.92, 0.96, 1.0, 0.94)
-            else
-                b.label:SetTextColor(0.62, 0.70, 0.80, 0.82)
             end
         end
     end
@@ -1237,8 +1454,8 @@ local function RefreshHeaderAndFooter()
 
         if #plan.buyable > 0 then
             local srcStr = #parts > 0 and ("已勾 " .. table.concat(parts, " + ") .. " → ") or ""
-            win.summaryText:SetText(("%s需购 |c%s%d|r 项  ·  预估 %s"):format(
-                srcStr, UI.HEX.gold, #plan.buyable, UI.MoneyIcons(plan.totalCost)))
+            win.summaryText:SetText(("%s需购 |c%s%d|r 项  ·  %s"):format(
+                srcStr, UI.HEX.gold, #plan.buyable, UI.ShoppingAmount(plan.buyable, plan.totalCost)))
         elseif #plan.rows > 0 then
             win.summaryText:SetText(("|c%s已勾选项目库存均充足（或均为拾绑自备）|r"):format(UI.HEX.up))
         else
@@ -1251,12 +1468,14 @@ local function RefreshHeaderAndFooter()
 
     -- Context quick button
     local qBtn = win.quickBtn
+    qBtn:SetShown(activeTab ~= "cart")
+    win.cartJumpBtn:SetShown(activeTab ~= "cart")
+    win.summaryText:SetPoint("RIGHT", activeTab == "cart" and win.buyBtn or qBtn, "LEFT", -10, 0)
     if activeTab == "enchant" then
         qBtn.label:SetText("全选缺失附魔")
         qBtn:SetEnabled(true)
     elseif activeTab == "supply" then
-        local isRaid = (AllSetDB and AllSetDB.supplySubMode ~= "level")
-        qBtn.label:SetText(isRaid and "★ 团本满配" or "全选推荐补给")
+        qBtn.label:SetText("全选推荐补给")
         qBtn:SetEnabled(true)
     elseif activeTab == "gear" then
         qBtn.label:SetText("全选推荐装备")
@@ -1264,9 +1483,6 @@ local function RefreshHeaderAndFooter()
     elseif activeTab == "wardrobe" then
         qBtn.label:SetText("收藏目标幻化")
         qBtn:SetEnabled(true)
-    else
-        qBtn.label:SetText("存入 AH 清单")
-        qBtn:SetEnabled(#plan.buyable > 0)
     end
 
     -- Jump-to-Cart button
@@ -1275,7 +1491,14 @@ local function RefreshHeaderAndFooter()
 
     -- Primary Gold Sheen Checkout CTA
     local buyN = #plan.buyable
-    win.buyBtn.label:SetText(buyN > 0 and ("一键采购 %d 项"):format(buyN) or "一键采购")
+    local label = OpenAuctionHouse() and "一键采购" or "保存采购清单"
+    if buyN > 0 then
+        local amount = UI.ShoppingAmount(plan.buyable, plan.totalCost, true)
+        label = ("%s %d 项 · %s"):format(label, buyN, amount)
+    end
+    win.buyBtn.label:SetText(label)
+    local width = win.buyBtn.label.GetUnboundedStringWidth and win.buyBtn.label:GetUnboundedStringWidth()
+    win.buyBtn:SetWidth(math.max(134, (width or (buyN > 0 and 196 or 90)) + 44))
     win.buyBtn:SetEnabled(buyN > 0)
 end
 
@@ -1294,45 +1517,8 @@ local function OnQuickButtonClick()
                 G.Toast("当前所有已装备部位的附魔均已达标！", "ok")
             end
         end
-    elseif activeTab == "supply" then
-        local isRaid = (AllSetDB and AllSetDB.supplySubMode ~= "level")
-        if isRaid then
-            local n, saved, gCnt, meta = G.ApplyActiveRaidPack()
-            local nm = (meta and meta.name) or "组合套餐"
-            if (saved or 0) > 0 then
-                G.Toast(("已套用【%s】套餐（勾选 %d 项 · %d 组比价省 %s）"):format(nm, n or 0, gCnt or 0, UI.Money(saved)), "ok")
-            else
-                G.Toast(("已套用【%s】套餐（勾选 %d 项）"):format(nm, n or 0), "ok")
-            end
-        else
-            local added = 0
-            for c = 1, #(G.supplyCategories or {}) do
-                local rec = G.supplyChosen and G.supplyChosen[c]
-                if rec and rec.item then
-                    G.SetItemInCart(rec.item, 20 + c, true)
-                    added = added + 1
-                end
-            end
-            G.Toast(added > 0 and ("已勾选 %d 项升级推荐补给"):format(added) or "当前等级暂无推荐补给", added > 0 and "ok" or "warn")
-        end
-    elseif activeTab == "gear" then
-        local added = 0
-        for s = 1, #(G.slots or {}) do
-            local rec = G.chosen and G.chosen[s]
-            if rec then
-                G.SetItemInCart(rec, s, true)
-                added = added + 1
-            end
-        end
-        G.Toast(added > 0 and ("已将 %d 件推荐升级装备加入清单"):format(added) or "当前没有可升级的推荐装备", added > 0 and "ok" or "warn")
-    else
-        local plan = G.GetUnifiedPlan(true)
-        local ok, msg = G.SavePrepAuctionatorList(plan)
-        if ok then
-            G.Toast(("已保存 Auctionator 购物清单「%s」（%d 项）"):format(G.AUCTIONATOR_LIST_NAME, #plan.buyable), "ok")
-        else
-            G.Toast(msg or "保存清单失败", "err")
-        end
+    elseif activeTab == "supply" or activeTab == "gear" then
+        G.Tabs[activeTab].CheckPlan()
     end
 end
 
@@ -1360,13 +1546,12 @@ local function EnsureWindow()
     UI.SyncThemeFromDB()
     win = CreateFrame("Frame", "AllSetWindow", UIParent)
     win:SetSize(PANEL_W, PANEL_H)
-    win:SetScale(math.min(1, (UIParent:GetWidth() - 28) / PANEL_W, (UIParent:GetHeight() - 28) / PANEL_H))
+    win:SetScale(PreferredWindowScale())
     win:SetClampedToScreen(true)
     win:SetFrameStrata("HIGH")
     win:SetToplevel(true)
     win:EnableMouse(true)
     win:SetMovable(true)
-    win:RegisterForDrag("LeftButton")
     table.insert(UISpecialFrames, "AllSetWindow")
 
     win.bg = UI.Crisp(win:CreateTexture(nil, "BACKGROUND", nil, -4))
@@ -1375,29 +1560,42 @@ local function EnsureWindow()
     UI.AddTopWash(win, 74, 0.14)
     UI.RegisterSurface(win, "window", { borderAlpha = 0.66 })
 
-    win:SetScript("OnDragStart", function(self)
-        if dockState.besideAH then return end
+    local header = CreateFrame("Frame", nil, win)
+    header:EnableMouse(true)
+    local moving = false
+    header:SetScript("OnMouseDown", function(_, button)
+        if button ~= "LeftButton" or dockState.besideAH or scaleDrag then return end
         UI.HideDropdown()
-        self:StartMoving()
+        moving = true
+        win:StartMoving()
     end)
-    win:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
+    local function FinishMove()
+        if not moving then return end
+        moving = false
+        win:StopMovingOrSizing()
         if dockState.besideAH then return end
-        self:SetUserPlaced(false)
-        local p, _, rp, x, y = self:GetPoint(1)
+        win:SetUserPlaced(false)
+        local p, _, rp, x, y = win:GetPoint(1)
         if p and AllSetDB then
             AllSetDB.windowPos = { p, rp, x, y }
         end
+    end
+    header:SetScript("OnMouseUp", function(_, button)
+        if button == "LeftButton" then FinishMove() end
     end)
+    header:SetScript("OnHide", FinishMove)
 
     ---------------------------------------------------------------------------
     -- 56px Atmospheric Glass Header
     ---------------------------------------------------------------------------
-    local header = CreateFrame("Frame", nil, win)
     header:SetPoint("TOPLEFT", 0, 0)
     header:SetPoint("TOPRIGHT", 0, 0)
     header:SetHeight(56)
     win.header = header
+    local headerMetal = UI.Crisp(header:CreateTexture(nil, "BACKGROUND"))
+    headerMetal:SetPoint("TOPLEFT", 2, -2)
+    headerMetal:SetPoint("BOTTOMRIGHT", -2, 0)
+    UI.RegisterSurface(header, "titleBar", { bgTex = headerMetal })
 
     local emblem = CreateFrame("Frame", nil, header)
     emblem:SetSize(34, 34)
@@ -1424,7 +1622,7 @@ local function EnsureWindow()
 
     local tocVer = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("AllSet", "Version"))
         or (GetAddOnMetadata and GetAddOnMetadata("AllSet", "Version"))
-        or "2.3.0"
+        or "2.3.1"
     local verPill = UI.MakePill(header, tocVer, 16)
     verPill:SetPoint("LEFT", title, "RIGHT", 7, 0)
 
@@ -1548,6 +1746,7 @@ local function EnsureWindow()
     footLine:SetHeight(UI.PixelUnit(footer))
     UI.RegisterSurface(footer, "bar", { bgTex = footBg, lineTex = footLine, alpha = 0.78 })
     win.footer = footer
+    win.scaleGrip = AddScaleGrip(footer)
 
     local themeBtn = UI.MakeButton(footer, 98, 26, "皮肤:现代玻璃", "subtle")
     themeBtn:SetPoint("LEFT", 12, 0)
@@ -1562,10 +1761,15 @@ local function EnsureWindow()
     win.themeBtn = themeBtn
 
     local buyBtn = UI.MakeScanButton(footer, 134, 28, "一键采购", BUY_ICON, "gold")
-    buyBtn:SetPoint("RIGHT", -12, 0)
+    buyBtn:SetPoint("RIGHT", -40, 0)
     buyBtn._tooltipFn = function(tt)
-        tt:SetText("一键合并采购（精确数量）", 1, 0.86, 0.36)
-        tt:AddLine("自动将已勾选附魔展开为合并原材料，扣减背包/银行库存后写入 Auctionator 清单并直接发起精确数量搜索。", 0.82, 0.88, 0.95, true)
+        if OpenAuctionHouse() then
+            tt:SetText("一键采购", 1, 0.86, 0.36)
+            tt:AddLine("在 Auctionator 购物页按清单数量搜索，由你确认购买。", 0.82, 0.88, 0.95, true)
+        else
+            tt:SetText("保存采购清单", 1, 0.86, 0.36)
+            tt:AddLine("将待购数量写入 Auctionator「" .. G.AUCTIONATOR_LIST_NAME .. "」，可在拍卖行打开。", 0.82, 0.88, 0.95, true)
+        end
     end
     buyBtn:SetScript("OnClick", function() G.ExecuteUnifiedBuy() end)
     win.buyBtn = buyBtn
@@ -1619,14 +1823,32 @@ local function EnsureWindow()
         G.RefreshUI()
     end)
     win:SetScript("OnHide", function()
+        FinishWindowScale(win.scaleGrip)
         UI.HideDropdown()
         G.HideAllTooltips()
         local activeMod = activeTab and G.Tabs[activeTab]
         if activeMod and activeMod.OnWindowHide then activeMod.OnWindowHide() end
         if G.UpdateSideButton then G.UpdateSideButton() end
     end)
+    win:RegisterEvent("DISPLAY_SIZE_CHANGED")
+    win:RegisterEvent("UI_SCALE_CHANGED")
+    win:RegisterEvent("AUCTION_HOUSE_SHOW")
+    win:RegisterEvent("AUCTION_HOUSE_CLOSED")
+    win:SetScript("OnEvent", function()
+        if win._layoutPending then return end
+        win._layoutPending = true
+        C_Timer.After(0, function()
+            win._layoutPending = nil
+            if win:IsShown() then
+                FinishWindowScale(win.scaleGrip)
+                UI.HideDropdown()
+                PlaceWindow(true)
+                RefreshHeaderAndFooter()
+            end
+        end)
+    end)
     win:SetScript("OnSizeChanged", function()
-        if win:IsShown() then
+        if not scaleDrag and win:IsShown() then
             C_Timer.After(0, function()
                 if win and win:IsShown() then G.RefreshUI() end
             end)
@@ -1823,7 +2045,7 @@ local function PopulateMinimapTooltip(tt)
     end
     local plan = G.GetUnifiedPlan()
     if #plan.buyable > 0 then
-        tt:AddLine(("待购清单：%d 项 · 预估 %s"):format(#plan.buyable, UI.Money(plan.totalCost)), 1.0, 0.84, 0.36)
+        tt:AddLine(("待购清单：%d 项 · %s"):format(#plan.buyable, UI.ShoppingAmount(plan.buyable, plan.totalCost)), 1.0, 0.84, 0.36)
     end
     tt:AddLine(" ")
     tt:AddLine("左键：打开 / 关闭主面板（/prep · /bh）", 0.72, 0.78, 0.86)

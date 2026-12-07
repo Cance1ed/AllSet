@@ -27,37 +27,7 @@ local selectedSlot = 0 -- 0 = global optimal overview, 1..12 = enchant slot inde
 local scrollOffset = 0
 local ui = {}
 
--- PaperDoll column definitions matching Blizzard CharacterFrame (C key)
-local LEFT_COL = {
-    { invSlot = 1,  enchKey = "head",     short = "头部" },
-    { invSlot = 2,  enchKey = "neck",     short = "颈部" },
-    { invSlot = 3,  enchKey = "shoulder", short = "肩部" },
-    { invSlot = 15, enchKey = "back",     short = "披风" },
-    { invSlot = 5,  enchKey = "chest",    short = "胸部" },
-    { invSlot = 9,  enchKey = "wrist",    short = "手腕" },
-}
-local RIGHT_COL = {
-    { invSlot = 10, enchKey = "hands", short = "手部" },
-    { invSlot = 6,  enchKey = nil,     short = "腰部" },
-    { invSlot = 7,  enchKey = "legs",  short = "腿部" },
-    { invSlot = 8,  enchKey = "feet",  short = "脚部" },
-    { invSlot = 11, enchKey = nil,     short = "戒指1" },
-    { invSlot = 12, enchKey = nil,     short = "戒指2" },
-}
-local WEAPON_ROW = {
-    { invSlot = 16, enchKey = "mainhand", short = "主手" },
-    { invSlot = 17, enchKey = "offhand",  short = "副手" },
-    { invSlot = 18, enchKey = "ranged",   short = "远程" },
-}
-
-local function ApplyCheckTexture(tex)
-    local ok = pcall(tex.SetAtlas, tex, "common-icon-checkmark")
-    if not ok or not tex:GetAtlas() then
-        tex:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
-    end
-end
-
-local function FormatReagentsFull(ench)
+local function FormatReagentsFull(ench, qty)
     if not ench then return "" end
     if ench.kind == "item" and ench.itemID then
         local m = G.GetPrepItemMeta(ench.itemID)
@@ -69,7 +39,7 @@ local function FormatReagentsFull(ench)
             local rg = ench.reagents[i]
             local m = G.GetPrepItemMeta(rg.id)
             local nm = m and m.name or ("#" .. tostring(rg.id))
-            parts[#parts + 1] = ("%s×%d%s"):format(nm, rg.count or 1, rg.bop and "[拾绑]" or "")
+            parts[#parts + 1] = ("%s×%d%s"):format(nm, (rg.count or 1) * qty, rg.bop and "[拾绑]" or "")
         end
         return "材料：" .. table.concat(parts, " · ")
     end
@@ -106,114 +76,8 @@ local function VisibleRowCount()
     return math.max(1, math.min(MAX_ROWS, math.floor(h / ROW_H)))
 end
 
-local lastModelSig = nil
-
-local function BuildEquipSig()
-    local parts = {}
-    for s = 1, 18 do
-        parts[s] = tostring(GetInventoryItemID("player", s) or 0)
-    end
-    return table.concat(parts, ":")
-end
-
-local function RefreshPlayerModel(force)
-    local model = ui.model
-    if not model or not model:IsVisible() then return end
-    local sig = BuildEquipSig()
-    if not force and sig == lastModelSig then return end
-    lastModelSig = sig
-    pcall(function()
-        model:ClearModel()
-        model:SetUnit("player")
-        if model.SetPortraitZoom then model:SetPortraitZoom(0) end
-        if model.SetCamDistanceScale then model:SetCamDistanceScale(1.08) end
-        if model.SetPosition then model:SetPosition(0, 0, -0.06) end
-        model:SetFacing(model._facing or 0.12)
-    end)
-end
-
 local function CreatePaperDollSlot(parent, spec, size)
-    local b = CreateFrame("Button", nil, parent)
-    b:SetSize(size, size)
-    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    b._invSlot = spec.invSlot
-    b._enchKey = spec.enchKey
-    b._short = spec.short
-
-    b.bg = UI.Crisp(b:CreateTexture(nil, "BACKGROUND"))
-    b.bg:SetAllPoints()
-    b.bg:SetColorTexture(0.03, 0.04, 0.06, 0.96)
-
-    b.icon = UI.Crisp(b:CreateTexture(nil, "ARTWORK"))
-    b.icon:SetPoint("TOPLEFT", 2, -2)
-    b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
-    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-
-    -- Selection outer highlight ring (2px)
-    b.selGlow = CreateFrame("Frame", nil, b)
-    b.selGlow:SetPoint("TOPLEFT", -2, 2)
-    b.selGlow:SetPoint("BOTTOMRIGHT", 2, -2)
-    b.selGlow:SetFrameLevel((b:GetFrameLevel() or 1) + 2)
-    b.selGlow:EnableMouse(false)
-    UI.AddBorder(b.selGlow, UI.COLORS.accent[1], UI.COLORS.accent[2], UI.COLORS.accent[3], 1, 2)
-    b.selGlow:Hide()
-
-    b.bdr = UI.AddBorder(b, 0.36, 0.48, 0.64, 0.72, 1)
-
-    -- Hover veil
-    b.hov = UI.Crisp(b:CreateTexture(nil, "HIGHLIGHT"))
-    b.hov:SetAllPoints()
-    b.hov:SetColorTexture(1, 1, 1, 0.12)
-
-    -- Bottom dark micro-label strip (e.g. 头部 / 主手)
-    local lblBg = UI.Crisp(b:CreateTexture(nil, "OVERLAY", nil, 1))
-    lblBg:SetPoint("BOTTOMLEFT", 2, 2)
-    lblBg:SetPoint("BOTTOMRIGHT", -2, 2)
-    lblBg:SetHeight(12)
-    lblBg:SetColorTexture(0.02, 0.03, 0.05, 0.80)
-
-    b.slotLbl = UI.MakeLabel(b, 9, 0.86, 0.91, 0.98, 0.95)
-    b.slotLbl:SetPoint("BOTTOM", 0, 3)
-    b.slotLbl:SetText(spec.short)
-
-    -- Top-right status badge (缺 / 升 / native checkmark texture)
-    local stBadge = CreateFrame("Frame", nil, b)
-    stBadge:SetSize(15, 14)
-    stBadge:SetPoint("TOPRIGHT", -1, -1)
-    stBadge:SetFrameLevel((b:GetFrameLevel() or 1) + 3)
-    stBadge:EnableMouse(false)
-    stBadge.bg = UI.Crisp(stBadge:CreateTexture(nil, "BACKGROUND"))
-    stBadge.bg:SetAllPoints()
-    UI.AddBorder(stBadge, 0, 0, 0, 0.85, 1)
-    stBadge.txt = UI.MakeLabel(stBadge, 9, 1, 1, 1, 1)
-    stBadge.txt:SetPoint("CENTER", 0, 0)
-    stBadge.okTex = stBadge:CreateTexture(nil, "OVERLAY")
-    stBadge.okTex:SetSize(12, 12)
-    stBadge.okTex:SetPoint("CENTER", 0, 0)
-    ApplyCheckTexture(stBadge.okTex)
-    stBadge.okTex:SetVertexColor(0.38, 0.96, 0.62, 1)
-    stBadge.okTex:Hide()
-    stBadge:Hide()
-    b.stBadge = stBadge
-
-    -- Top-left shopping-checked indicator
-    local chkBadge = CreateFrame("Frame", nil, b)
-    chkBadge:SetSize(14, 14)
-    chkBadge:SetPoint("TOPLEFT", 1, -1)
-    chkBadge:SetFrameLevel((b:GetFrameLevel() or 1) + 3)
-    chkBadge:EnableMouse(false)
-    chkBadge.bg = UI.Crisp(chkBadge:CreateTexture(nil, "BACKGROUND"))
-    chkBadge.bg:SetAllPoints()
-    chkBadge.bg:SetColorTexture(0.10, 0.56, 0.30, 0.96)
-    UI.AddBorder(chkBadge, 0.42, 0.96, 0.64, 1, 1)
-    chkBadge.mark = chkBadge:CreateTexture(nil, "OVERLAY")
-    chkBadge.mark:SetSize(12, 12)
-    chkBadge.mark:SetPoint("CENTER", 0, 0)
-    ApplyCheckTexture(chkBadge.mark)
-    chkBadge.mark:SetVertexColor(1, 1, 1, 1)
-    chkBadge:Hide()
-    b.chkBadge = chkBadge
-
+    local b = UI.MakePlanSlot(parent, spec, size)
     b:SetScript("OnClick", function(self, btn)
         local row = self._rowData
         if not row then return end
@@ -430,55 +294,9 @@ function M.Build(page)
     ui.stage = stage
 
     -- Subtle inner stage backdrop for the 3D character model
-    local modelHost = CreateFrame("Frame", nil, stage)
-    modelHost:SetPoint("TOPLEFT", 60, -10)
-    modelHost:SetPoint("BOTTOMRIGHT", -60, 74)
-    local mBg = UI.Crisp(modelHost:CreateTexture(nil, "BACKGROUND"))
-    mBg:SetAllPoints()
-    mBg:SetColorTexture(0.02, 0.03, 0.05, 0.48)
-    UI.AddBorder(modelHost, UI.P.line[1], UI.P.line[2], UI.P.line[3], 0.20)
-    UI.AddTopWash(modelHost, 54, 0.10)
+    ui.model = UI.MakePlayerModel(stage)
 
-    local model = CreateFrame("PlayerModel", nil, modelHost)
-    model:SetPoint("TOPLEFT", 2, -2)
-    model:SetPoint("BOTTOMRIGHT", -2, 2)
-    model:EnableMouse(true)
-    model._facing = 0.12
-    model:SetScript("OnMouseDown", function(self, btn)
-        if btn == "LeftButton" then
-            self._dragging = true
-            self._dragX = GetCursorPosition()
-        end
-    end)
-    model:SetScript("OnMouseUp", function(self) self._dragging = false end)
-    model:SetScript("OnUpdate", function(self)
-        if not self._dragging then return end
-        local cx = GetCursorPosition()
-        local dx = (cx - (self._dragX or cx)) * 0.015
-        self._dragX = cx
-        self._facing = (self._facing or 0.12) + dx
-        pcall(self.SetFacing, self, self._facing)
-    end)
-    model:SetScript("OnShow", function() C_Timer.After(0, function() RefreshPlayerModel(true) end) end)
-    ui.model = model
-
-    -- Build all 15 PaperDoll slot buttons
-    ui.pdSlots = {}
-    for i, spec in ipairs(LEFT_COL) do
-        local b = CreatePaperDollSlot(stage, spec, 42)
-        b._col, b._idx = "L", i
-        ui.pdSlots[#ui.pdSlots + 1] = b
-    end
-    for i, spec in ipairs(RIGHT_COL) do
-        local b = CreatePaperDollSlot(stage, spec, 42)
-        b._col, b._idx = "R", i
-        ui.pdSlots[#ui.pdSlots + 1] = b
-    end
-    for i, spec in ipairs(WEAPON_ROW) do
-        local b = CreatePaperDollSlot(stage, spec, 44)
-        b._col, b._idx = "W", i
-        ui.pdSlots[#ui.pdSlots + 1] = b
-    end
+    ui.pdSlots = UI.BuildPaperDollSlots(stage, CreatePaperDollSlot)
 
     -- Micro legend line at bottom of PaperDoll stage
     ui.pdLegend = UI.MakeLabel(stage, 10, 0.58, 0.66, 0.78, 0.88)
@@ -508,7 +326,7 @@ function M.Build(page)
     ui.headActRight:SetScript("OnClick", function()
         if selectedSlot > 0 then
             local row = G.prepEnchantSlots and G.prepEnchantSlots[selectedSlot]
-            if row and row.selected then G.SearchSingleEnchant(row.selected.ench) end
+            if row and row.selected then G.SearchSingleEnchant(row.selected.ench, G.GetPlanSlotQty(row.key, row.selected.spell)) end
         else
             G.SelectTab("cart", false)
         end
@@ -542,7 +360,7 @@ function M.Build(page)
     hRule:SetPoint("TOPRIGHT", -1, -51)
 
     local listHost = CreateFrame("Frame", nil, rightCard)
-    listHost:SetPoint("TOPLEFT", 1, -53)
+    listHost:SetPoint("TOPLEFT", 1, -73)
     listHost:SetPoint("BOTTOMRIGHT", -1, 26)
     listHost:EnableMouseWheel(true)
     listHost:SetScript("OnMouseWheel", function(_, delta)
@@ -550,6 +368,7 @@ function M.Build(page)
         M.Refresh()
     end)
     ui.listHost = listHost
+    ui.columns = UI.MakePlanHeader(listHost)
 
     ui.emptyLabel = UI.MakeLabel(listHost, 12, 0.66, 0.74, 0.84, 0.88)
     ui.emptyLabel:SetPoint("CENTER", 0, 10)
@@ -571,10 +390,8 @@ function M.Build(page)
         r.bar:Hide()
 
         r.icon = UI.MakeIconBox(r, 34)
-        r.icon:SetPoint("LEFT", 12, 0)
 
         r.actBtn = UI.MakeButton(r, 50, 24, "换选", "subtle")
-        r.actBtn:SetPoint("RIGHT", -10, 0)
         r.actBtn.label:SetFontObject(UI.Font(11))
 
         r.check = UI.MakeCheck(r, 18, function(_, checked)
@@ -590,17 +407,17 @@ function M.Build(page)
                 G.RefreshUI()
             end
         end)
-        r.check:SetPoint("RIGHT", r.actBtn, "LEFT", -8, 0)
 
         r.price = UI.MakeLabel(r, 12, 1, 0.84, 0.36, 0.96)
-        r.price:SetPoint("RIGHT", r.check, "LEFT", -8, 8)
         r.price:SetWidth(72)
         r.price:SetJustifyH("RIGHT")
 
         r.kind = UI.MakeLabel(r, 10, 0.65, 0.75, 0.86, 0.88)
-        r.kind:SetPoint("RIGHT", r.check, "LEFT", -8, -8)
         r.kind:SetWidth(72)
         r.kind:SetJustifyH("RIGHT")
+        r.quantity = UI.SetupPlanRow(r, r.actBtn, r.kind, function(qty)
+            G.SetPlanSlotQty(r._slotRow.key, r._cand.spell, qty)
+        end)
 
         r.line1 = UI.MakeLabel(r, 12, 0.96, 0.98, 1.0, 0.96)
         r.line1:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 10, -2)
@@ -631,25 +448,9 @@ function M.Build(page)
             G.HideAllTooltips()
         end)
         r:SetScript("OnClick", function(self, btn)
-            if self._mode == "overview" and self._slotRow then
-                if btn == "RightButton" then
-                    if self._slotRow.enchantable and self._slotRow.selected then
-                        G.SetEnchantChecked(self._slotRow.key, not self._slotRow.checked)
-                        G.RefreshUI()
-                    end
-                else
-                    selectedSlot = self._slotRow.index
-                    scrollOffset = 0
-                    G.RefreshUI()
-                end
-            elseif self._mode == "detail" and self._slotRow and self._cand then
-                if btn == "RightButton" then
-                    G.SearchSingleEnchant(self._cand.ench)
-                else
-                    G.SetEnchantPick(self._slotRow.key, self._cand.spell, true)
-                    G.RefreshUI()
-                end
-            end
+            if self._mode == "detail" and btn == "RightButton" and self._cand then
+                G.SearchSingleEnchant(self._cand.ench, G.GetPlanSlotQty(self._slotRow.key, self._cand.spell))
+            elseif self.check:IsShown() then self.check:Toggle() end
         end)
         r.actBtn:SetScript("OnClick", function()
             if r._mode == "overview" and r._slotRow then
@@ -657,7 +458,7 @@ function M.Build(page)
                 scrollOffset = 0
                 G.RefreshUI()
             elseif r._mode == "detail" and r._cand then
-                G.SearchSingleEnchant(r._cand.ench)
+                G.SearchSingleEnchant(r._cand.ench, G.GetPlanSlotQty(r._slotRow.key, r._cand.spell))
             end
         end)
         r:Hide()
@@ -672,34 +473,6 @@ function M.Build(page)
     ui.footLeft:SetPoint("LEFT", 0, 0)
     ui.footRight = UI.MakeLabel(foot, 10, 0.56, 0.64, 0.74, 0.85)
     ui.footRight:SetPoint("RIGHT", 0, 0)
-end
-
-local function LayoutPaperDollSlots()
-    if not ui.stage then return end
-    local stageH = ui.stage:GetHeight() or 384
-    -- Reserve bottom 72px for weapon row (44) + legend (18) + margins
-    local colH = math.max(220, stageH - 76)
-    local slotSz = math.max(34, math.min(44, math.floor((colH - 24) / 6)))
-    local gap = math.max(4, math.floor((colH - slotSz * 6) / 6))
-    local topPad = math.max(6, math.floor((colH - (slotSz * 6 + gap * 5)) * 0.5))
-
-    for _, b in ipairs(ui.pdSlots or {}) do
-        b:ClearAllPoints()
-        if b._col == "L" then
-            b:SetSize(slotSz, slotSz)
-            b:SetPoint("TOPLEFT", ui.stage, "TOPLEFT", 10, -(topPad + (b._idx - 1) * (slotSz + gap)))
-        elseif b._col == "R" then
-            b:SetSize(slotSz, slotSz)
-            b:SetPoint("TOPRIGHT", ui.stage, "TOPRIGHT", -10, -(topPad + (b._idx - 1) * (slotSz + gap)))
-        else
-            local wSz = math.min(44, slotSz + 2)
-            local wGap = 16
-            local totalW = wSz * 3 + wGap * 2
-            local startX = math.floor(((ui.stage:GetWidth() or (LEFT_W - 2)) - totalW) * 0.5)
-            b:SetSize(wSz, wSz)
-            b:SetPoint("BOTTOMLEFT", ui.stage, "BOTTOMLEFT", startX + (b._idx - 1) * (wSz + wGap), 22)
-        end
-    end
 end
 
 function M.Refresh()
@@ -742,10 +515,10 @@ function M.Refresh()
         stats.missing > 0 and UI.HEX.bad or UI.HEX.up, stats.missing, UI.AccentHex(0.24), stats.checked))
     ui.pdAllBtn:SetKind(selectedSlot > 0 and "primary" or "subtle")
 
-    LayoutPaperDollSlots()
-    RefreshPlayerModel()
+    UI.LayoutPaperDollSlots(ui.stage, ui.pdSlots)
+    UI.RefreshPlayerModel(ui.model)
 
-    -- Paint all 15 PaperDoll slots (12 enchantable + 3 dimmed reference slots)
+    -- Paint equipment and display-only slots
     for _, b in ipairs(ui.pdSlots or {}) do
         local row = b._enchKey and G.prepEnchantByKey and G.prepEnchantByKey[b._enchKey] or nil
         b._rowData = row
@@ -803,7 +576,7 @@ function M.Refresh()
 
             b.chkBadge:SetShown(row.checked and true or false)
         else
-            -- Non-enchantable reference slots (Waist, Ring1, Ring2) keep the authentic C-panel layout
+            -- Display-only slots retain their equipped item tooltip.
             local tex = GetInventoryItemTexture("player", b._invSlot)
             b.icon:SetTexture(tex or G.EmptyInvSlotTexture(b._invSlot))
             b.icon:SetDesaturated(true)
@@ -876,6 +649,8 @@ function M.Refresh()
             r:SetPoint("TOPRIGHT", 0, -(i - 1) * ROW_H)
             r._mode = entry.mode
             r._slotRow = entry.slotRow
+            local candidate = entry.cand or r._slotRow.selected
+            local qty = candidate and G.GetPlanSlotQty(r._slotRow.key, candidate.spell) or 1
             local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
             r.bg:SetColorTexture(z[1], z[2], z[3], z[4])
 
@@ -898,8 +673,8 @@ function M.Refresh()
                     local customTag = (sel.rank and sel.rank > 1) and (" |c%s自选|r"):format(UI.AccentHex(0.24)) or ""
                     r.line1:SetText(("|c%s[%s]|r %s%s%s%s  %s"):format(
                         UI.HEX.dim, sr.slotShort, sel.name, statBadge, customTag, p2Tag, StatusTag(sr.status)))
-                    r.line2:SetText(FormatReagentsFull(sel.ench))
-                    r.price:SetText(sel.hasPrice and UI.Money(sel.cost) or ("|c%s—|r"):format(UI.HEX.dim))
+                    r.line2:SetText(FormatReagentsFull(sel.ench, qty))
+                    r.price:SetText(sel.hasPrice and UI.Money(sel.cost * qty, true) or ("|c%s—|r"):format(UI.HEX.dim))
                     r.kind:SetText(KindBadge(sel.ench) .. (sel.hasBop and (" |c%s拾绑|r"):format(UI.HEX.warn) or ""))
                     r.check:SetShown(sr.enchantable)
                     r.check:SetChecked(sr.checked)
@@ -932,14 +707,15 @@ function M.Refresh()
                 local p2Tag = (c.ench.phase or 1) >= 2 and (" |c%s[P2]|r"):format(UI.HEX.warn) or ""
                 local statBadge = (c.stats ~= "" and (" |c%s(%s)|r"):format(UI.HEX.up, c.stats)) or ""
                 r.line1:SetText(c.name .. statBadge .. rankTag .. p2Tag)
-                r.line2:SetText(FormatReagentsFull(c.ench))
-                r.price:SetText(c.hasPrice and UI.Money(c.cost) or ("|c%s—|r"):format(UI.HEX.dim))
+                r.line2:SetText(FormatReagentsFull(c.ench, qty))
+                r.price:SetText(c.hasPrice and UI.Money(c.cost * qty, true) or ("|c%s—|r"):format(UI.HEX.dim))
                 r.kind:SetText(KindBadge(c.ench) .. (c.hasBop and (" |c%s拾绑|r"):format(UI.HEX.warn) or ""))
-                r.check:Show()
+                r.check:SetShown(sr.enchantable)
                 r.check:SetChecked(isPicked and sr.checked)
                 r.actBtn:Show()
                 r.actBtn.label:SetText("单买")
             end
+            r.quantity:Bind(r._cand and r._slotRow.enchantable and (r._slotRow.key .. "/" .. r._cand.spell) or nil, qty)
             r:Show()
         else
             r:Hide()
@@ -953,7 +729,6 @@ function M.Refresh()
     else
         ui.footLeft:SetText("0 项")
     end
-    ui.footRight:SetText(slotRow
-        and "左键选用并勾选 · 再次点击左侧该部位或「← 返回全局」退出"
-        or "点击左侧部位或列表行切换附魔 · 右键快速勾选采购")
+    ui.columns.actionLabel:SetText(slotRow and "操作" or "换选")
+    ui.footRight:SetText(slotRow and "点击行选用或取消 · 右键单买" or "点击行勾选 · 换选查看候选")
 end

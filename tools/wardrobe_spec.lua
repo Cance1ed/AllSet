@@ -4,6 +4,10 @@ FIXTURE_DATA = {build="test",sources={
     [101]={1001,201,301,1,1,1,0}, [102]={1002,202,301,1,1,1,0},
     [103]={1003,203,303,1,1,1,0}, [104]={1004,204,301,3,3,1,0},
     [105]={1005,205,305,16,13,0,0}, [106]={1006,206,306,1,1,1,0},
+    [107]={12974,207,307,16,13,7,0}, [108]={9424,208,307,16,13,7,0},
+    [110]={20204,210,307,16,13,7,0},
+    [112]={20206,212,312,16,17,6,0},
+    [163612]={18583,68447,30934,16,13,7,0,1}, [163613]={18584,68448,30935,16,13,7,0,1},
 }, models={[900]={[1]=301,[3]=999},[901]={[1]=303},[902]={[1]=998}},
 similar={[301]={[1]={{303,2,75}}},[998]={[1]={{303,1,100},{301,3,50}}}}}
 local frames, timers, menuHooks, hooks = {}, {}, {}, {}
@@ -17,7 +21,10 @@ local sources = {
     [104]={itemID=1004,visualID=204,inventorySlot=3,isCollected=true,isValidSourceForPlayer=true},
     [105]={itemID=1005,visualID=205,inventorySlot=16,isCollected=false,isValidSourceForPlayer=true},
     [106]={itemID=1006,visualID=206,inventorySlot=1,isCollected=true,isValidSourceForPlayer=false},
+    [107]={itemID=12974,visualID=207,inventorySlot=13,isCollected=true,isValidSourceForPlayer=true},
+    [108]={itemID=9424,visualID=208,inventorySlot=13,isCollected=false,isValidSourceForPlayer=false},
 }
+labels[12974], labels[9424], labels[20202] = "测试剑", "疾速之剑", "收藏库新剑"
 local inspectList
 local function NewFrame(kind,name,parent)
     local f={kind=kind,name=name,parent=parent,scripts={},shown=true,text="",width=500,height=524}
@@ -94,6 +101,10 @@ TEST_G.ScanAge=function()return "缓存"end
 local ui=TEST_G.UI
 function ui.MakeLabel()return NewFrame("FontString")end
 function ui.MakeGlassCard(p)return NewFrame("Frame",nil,p)end
+function ui.RegisterSurface(frame, role, opts)
+    assert(role == "model" and frame.kind == "DressUpModel" and opts.bgTex)
+    opts.bgTex:SetColorTexture(unpack(opts.baseColor))
+end
 function ui.MakeGlassInput(p)local f=NewFrame("EditBox",nil,p);f._placeholder=NewFrame("FontString");return f end
 function ui.MakeButton(p,w,h,text)local f=NewFrame("Button",nil,p);f.label=NewFrame("FontString");f.label:SetText(text);return f end
 function ui.Font()return {}end
@@ -108,6 +119,39 @@ function RunWardrobeSpecs()
     assert(not W.IsCollected({sourceID=106},1),"class-restricted ownership does not satisfy")
     local missing=W.Browse(1,"帽子甲","missing")
     eq(#missing,0,"searching unowned source of an owned model must not say missing")
+    local category = {{visualID=207,isCollected=true,isUsable=true},{visualID=208,isCollected=true,isUsable=true},
+        {visualID=209,isCollected=true,isUsable=true},{visualID=210,isCollected=false},{visualID=211,isCollected=true,isUsable=false}}
+    local queried=0
+    C_TransmogCollection.GetCategoryAppearances=function(id)
+        if id == 14 then queried=queried+1;return category end
+    end
+    C_TransmogCollection.GetAppearanceSources=function(visual,id)
+        assert(id == 14)
+        if visual==207 then return {{sourceID=107}} end
+        if visual==208 then return {{sourceID=108}} end
+        if visual==209 then return {{sourceID=109,itemID=20202,inventorySlot=13},{sourceID=119,itemID=20203,inventorySlot=13}} end
+        if visual==211 then return {{sourceID=111,itemID=20205,inventorySlot=13,isValidSourceForPlayer=false}} end
+    end
+    local swords=W.Browse(16,"","collected","w:7",true)
+    eq(#swords,3,"different native visuals survive shared display and sources of one visual collapse")
+    local swift=W.Browse(16,"疾速之剑","collected","w:7",true)
+    eq(#swift,1);assert(swift[1].collected and not swift[1].source.collected)
+    eq(#W.Browse(16,"20204","collected","w:7",true),0,"locked native visual sharing another sword's model")
+    eq(queried,1);eq(#W.Browse(17,"新剑","collected","w:7",true),1,"live-only one-hander also fits off hand")
+    eq(#W.Browse(16,"","collected","w:7",false),4,"ownership remains visible when class filtering is disabled")
+    assert(W.IsCollected({sourceID=108},16))
+    table.remove(category,3)
+    local watcher=frames[#frames]
+    watcher.scripts.OnEvent(watcher,"TRANSMOG_COLLECTION_UPDATED")
+    timers[#timers].fn()
+    eq(#W.Browse(16,"","collected","w:7",true),2,"collection change invalidates the native category cache")
+    C_TransmogCollection.GetAppearanceInfoBySource=function(id)
+        if id==112 then return {appearanceIsCollected=true,sourceIsCollected=false,appearanceIsUsable=true} end
+    end
+    watcher.scripts.OnEvent(watcher,"TRANSMOG_COLLECTION_UPDATED")
+    timers[#timers].fn()
+    eq(#W.Browse(16,"","collected","w:6",true),1,"appearance ownership survives an unavailable category response")
+    print("PASS: native sword appearances, alternate and live-only sources, class filter, deduplication and collection changes")
     local slots,count,unmatched=W.MatchNPC(900)
     eq(count,1);eq(slots[1].sourceID,102);eq(unmatched[1],3)
     local approximate, exact, pending, near=W.MatchNPC(902)
@@ -172,11 +216,37 @@ function RunWardrobeUISpecs()
     M.Build(page)
     page.scripts.OnShow(page)
     M.Refresh()
+    do
+        local W,model=TEST_G.Wardrobe
+        for _, frame in ipairs(frames) do if frame.kind=="DressUpModel" then model=frame;break end end
+        local baseSet=model.SetItemTransmogInfo
+        function model:SetItemTransmogInfo(info,slot,ignoreChildren)
+            if slot==16 and info.appearanceID==163612 and W.Draft().slots[17].sourceID==163613 then assert(ignoreChildren) end
+            if slot==17 and info.appearanceID==163613 then self.applied[16]=nil end
+            return baseSet(self,info,slot)
+        end
+        function model:GetItemTransmogInfo(slot) return self.applied and self.applied[slot] or {appearanceID=0} end
+        function model:UndressSlot(slot) if self.applied then self.applied[slot]=nil end end
+        function model:TryOn(sid,hand)
+            if type(sid)=="number" then self.applied[hand=="MAINHANDSLOT" and 16 or 17]={appearanceID=sid} end
+            return 0
+        end
+        model.scripts.OnModelLoaded(model)
+        W.ClearAllSlots(); W.SetPiece(1,103)
+        assert(W.SetPiece(16,163612));M.Refresh()
+        assert(W.SetPiece(17,163613));M.Refresh()
+        eq(model.applied[16].appearanceID,163612);eq(model.applied[17].appearanceID,163613)
+        model.applied[17]=nil;model.scripts.OnModelLoaded(model)
+        eq(model.applied[17].appearanceID,163613);eq(model.applied[1].appearanceID,103)
+        W.ClearAllSlots();W.SetPiece(16,163613);W.SetPiece(16,163612);M.Refresh()
+        eq(model.applied[16].appearanceID,163612);eq(model.applied[17].appearanceID,163613)
+        print("PASS: both Warglaives stay attached, including reversed clicks and a delayed model reset")
+    end
     local function FindButton(text)
         for _,f in ipairs(frames)do if f.label and f.label.text==text then return f end end
         error("Missing button "..text)
     end
-    for _,name in ipairs({"外观库","NPC cos","套装收藏","获取追踪"})do local b=FindButton(name);b.scripts.OnClick(b);M.Refresh() end
+    for _,name in ipairs({"外观库","NPC cos","我的收藏","获取追踪"})do local b=FindButton(name);b.scripts.OnClick(b);M.Refresh() end
     local npc=FindButton("NPC cos");npc.scripts.OnClick(npc)
     local row
     for _,f in ipairs(frames)do if f.data and f.data.title:find("卫兵")then row=f;break end end
@@ -200,7 +270,8 @@ function RunWardrobeUISpecs()
     eq(candidate.data.action,"换款","source details return to NPC candidate list")
     local npcBack=FindButton("返回 NPC");npcBack.scripts.OnClick(npcBack)
     assert(row.data.title:find("吉安娜") or row.data.title:find("血色") or row.data.title:find("卫兵") or row.data.title:find("大检察官"))
-    local wear=FindButton("穿到我身上");wear.scripts.OnClick(wear)
+    local original=FindButton("看NPC原貌");original.scripts.OnClick(original)
+    local wear=FindButton("穿我身上");wear.scripts.OnClick(wear)
     local browse=FindButton("外观库");browse.scripts.OnClick(browse)
     for _,f in ipairs(frames)do if f.data and f.data.source and f.data.menu then f.scripts.OnClick(f,"RightButton");break end end
     assert(TEST_MENU and TEST_MENU[1].onClick,"real UIKit callback convention")

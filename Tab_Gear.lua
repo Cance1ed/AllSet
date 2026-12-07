@@ -4,7 +4,7 @@ local _, G = ...
 -- AllSet · Tab 3: 拍卖配装 (AH BoE Gear Upgrade Picker)
 --   * Top glass strip: Role scoring profile, Target Lv stepper, Budget cap,
 --     and 3 smooth sliding switches (本命护甲 / 隐藏低级 / 仅看提升)
---   * Left glass card: "全部升级" overview + 17 compact equipment slots
+--   * Left glass card: character model with all 17 equipment slots
 --   * Right glass card: Search, Sort menu, spacious 48px rows + dual tooltips
 -------------------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ G.Tabs.gear = M
 
 local ROW_H = 48
 local MAX_ROWS = 14
-local NAV_W = 238
+local NAV_W = 292
 
 local BUDGET_STEPS = { 0, 5, 15, 50, 150, 500 }
 local SORT_OPTIONS = {
@@ -42,6 +42,23 @@ local function SortLabel(key)
     return "提升幅度"
 end
 
+local function OpenSlot(slot)
+    selectedSlot, scrollOffset = slot, 0
+    if ui.search then ui.search:ClearFocus(); ui.search:SetText("") end
+    G.RefreshUI()
+end
+
+function M.CheckPlan()
+    local count = 0
+    for _, row in ipairs(G.GetFilteredCandidates(0, ui.search:GetText())) do
+        if not row.retained then
+            G.CheckGearPlanSlot(row.slotIndex, true)
+            count = count + 1
+        end
+    end
+    G.Toast(count > 0 and ("已勾选 %d 件配装推荐"):format(count) or "当前没有可勾选的装备", count > 0 and "ok" or "warn")
+end
+
 function M.Build(page)
     ---------------------------------------------------------------------------
     -- Top 36px Glass Control Strip
@@ -57,9 +74,9 @@ function M.Build(page)
     ui.profBtn.label:SetFontObject(UI.Font(11))
     ui.profBtn:SetScript("OnClick", function(self)
         if G.ShowGearSpecDropdown then
-            G.ShowGearSpecDropdown(self, function() scrollOffset = 0 end)
+            G.ShowGearSpecDropdown(self, function() OpenSlot(0) end)
         else
-            G.ShowRoleProfileDropdown(self, function() scrollOffset = 0 end)
+            G.ShowRoleProfileDropdown(self, function() OpenSlot(0) end)
         end
     end)
 
@@ -123,6 +140,29 @@ function M.Build(page)
         UI.ShowDropdown(self, entries, 168, "TOPLEFT")
     end)
 
+    ui.resetFilterBtn = UI.MakeButton(bar, 68, 24, "清空筛选", "subtle")
+    ui.resetFilterBtn:SetPoint("RIGHT", -8, 0)
+    ui.resetFilterBtn.label:SetFontObject(UI.Font(11))
+    ui.resetFilterBtn._tipTitle = "清空所有筛选与部位过滤"
+    ui.resetFilterBtn._tipBody = "返回全部可升级部位，清除搜索关键词，恢复默认限价与筛选开关。"
+    ui.resetFilterBtn:SetScript("OnClick", function()
+        selectedSlot = 0
+        scrollOffset = 0
+        if ui.search then ui.search:SetText(""); ui.search:ClearFocus() end
+        if AllSetDB then
+            AllSetDB.maxItemGold = 0
+            AllSetDB.sortBy, AllSetDB.sortAsc = "delta", false
+            AllSetDB.onlyUpgrades = true
+            AllSetDB.hideLowLevel = false
+            AllSetDB.blueEpicOnly = false
+            AllSetDB.primaryArmorOnly = true
+            AllSetDB.followLevel = true
+            AllSetDB.previewLevel = UnitLevel("player") or 60
+        end
+        if G.Rank then G.Rank() end
+        G.Toast("已清空配装筛选条件", "ok")
+    end)
+
     -- Right-side smooth switches
     local function AddToggle(rightAnchor, offX, labelText, onToggle, tipTitle, tipBody)
         local sw = UI.MakeSwitch(bar, onToggle)
@@ -135,11 +175,11 @@ function M.Build(page)
         return sw, lbl
     end
 
-    ui.swOnlyUp, ui.lblOnlyUp = AddToggle(bar, -10, "仅看提升", function(on)
+    ui.swOnlyUp, ui.lblOnlyUp = AddToggle(ui.resetFilterBtn, -10, "仅看提升", function(on)
         AllSetDB.onlyUpgrades = on
         scrollOffset = 0
         G.RefreshUI()
-    end, "仅显示正向提升", "单部位查看时，仅保留评分高于当前装备（≥+1%）的候选。")
+    end, "仅显示正向提升", "总览仅列有提升的部位，详情仅列可升级候选。戒指、饰品和武器按组合判断。")
     ui.swHideLow, ui.lblHideLow = AddToggle(ui.lblOnlyUp, -12, "藏低级", function(on)
         AllSetDB.hideLowLevel = on
         scrollOffset = 0
@@ -160,7 +200,7 @@ function M.Build(page)
     end, "仅看本命护甲", "只推荐当前等级最高护甲类型（如 40 级后骑士只看板甲、盗贼只看皮甲）。")
 
     ---------------------------------------------------------------------------
-    -- Left Glass Card (238px): 全部升级 + 17 Equipment Slots
+    -- Character sheet with 17 equipment slots
     ---------------------------------------------------------------------------
     local leftCard = UI.MakeGlassCard(page)
     leftCard:SetPoint("TOPLEFT", 0, -44)
@@ -180,14 +220,10 @@ function M.Build(page)
     ovBtn.bar:SetWidth(2)
     ovBtn.title = UI.MakeLabel(ovBtn, 12, 0.96, 0.98, 1.0, 0.96)
     ovBtn.title:SetPoint("LEFT", 12, 0)
-    ovBtn.title:SetText("全部可升级部位")
+    ovBtn.title:SetText("角色装备面板")
     ovBtn.badge = UI.MakeLabel(ovBtn, 11, 0.34, 0.88, 0.58, 0.94)
     ovBtn.badge:SetPoint("RIGHT", -10, 0)
-    ovBtn:SetScript("OnClick", function()
-        selectedSlot = 0
-        scrollOffset = 0
-        G.RefreshUI()
-    end)
+    ovBtn:SetScript("OnClick", function() OpenSlot(0) end)
     ui.ovBtn = ovBtn
 
     local ovRule = UI.MakeGlowRule(leftCard, 150, 0.72)
@@ -206,18 +242,7 @@ function M.Build(page)
     ui.selectAllGearBtn = UI.MakeButton(leftCard, 108, 24, "全选推荐", "subtle")
     ui.selectAllGearBtn:SetPoint("BOTTOMLEFT", 8, 6)
     ui.selectAllGearBtn.label:SetFontObject(UI.Font(11))
-    ui.selectAllGearBtn:SetScript("OnClick", function()
-        local added = 0
-        for s = 1, 17 do
-            local rec = G.chosen and G.chosen[s]
-            if rec then
-                G.SetItemInCart(rec, s, true, "gear")
-                added = added + 1
-            end
-        end
-        G.RefreshUI()
-        G.Toast(added > 0 and ("已手动勾选 %d 件推荐升级装备加入购物清单"):format(added) or "当前没有可升级的推荐装备", added > 0 and "ok" or "warn")
-    end)
+    ui.selectAllGearBtn:SetScript("OnClick", M.CheckPlan)
 
     ui.clearGearBtn = UI.MakeButton(leftCard, 108, 24, "清空已选", "subtle")
     ui.clearGearBtn:SetPoint("BOTTOMRIGHT", -8, 6)
@@ -228,74 +253,42 @@ function M.Build(page)
         G.Toast(removed > 0 and ("已清空 %d 件已选装备"):format(removed) or "当前没有已勾选的装备", "ok")
     end)
 
+    ui.model = UI.MakePlayerModel(slotHost)
     ui.slotRows = {}
-    for s = 1, 17 do
-        local sr = CreateFrame("Button", nil, slotHost)
-        sr:SetHeight(24)
-        sr.bg = UI.Crisp(sr:CreateTexture(nil, "BACKGROUND"))
-        sr.bg:SetAllPoints()
-        sr.bar = UI.Crisp(sr:CreateTexture(nil, "ARTWORK"))
-        sr.bar:SetPoint("TOPLEFT", 0, -2)
-        sr.bar:SetPoint("BOTTOMLEFT", 0, 2)
-        sr.bar:SetWidth(2)
-        sr.bar:Hide()
-
-        sr.icon = UI.MakeIconBox(sr, 18)
-        sr.icon:SetPoint("LEFT", 9, 0)
-        sr.icon:EnableMouse(false)
-
-        sr.check = UI.MakeCheck(sr, 14, function(_, checked)
+    ui.pdSlots = UI.BuildPaperDollSlots(slotHost, function(parent, spec, size)
+        local s = spec.gearIndex
+        local b = UI.MakePlanSlot(parent, spec, size)
+        b._gearIndex = s
+        b.stBadge.bg:SetColorTexture(0.09, 0.07, 0.04, 0.78)
+        b.stBadge.txt:SetText("★")
+        b.stBadge.txt:SetTextColor(1, 0.82, 0.35, 1)
+        b:SetScript("OnClick", function(_, btn)
+            if not s then return end
+            if btn == "RightButton" then
+                local rec = G.chosen and G.chosen[s]
+                if rec then G.CheckGearPlanSlot(s, not G.IsItemInCart(rec, s)); G.RefreshUI() end
+            else OpenSlot(selectedSlot == s and 0 or s) end
+        end)
+        b:SetScript("OnEnter", function(self)
             local rec = G.chosen and G.chosen[s]
             if rec then
-                G.SetItemInCart(rec, s, checked)
-                G.RefreshUI()
+                G.ShowDualTooltips(self, rec, s, {delta = G.slotGain[s], pct = G.slotPct[s],
+                    score = G.ScoreItemForSlot(rec, G.GetActiveGearSpec(), s, nil, G.slotArmorRef[s])})
+            else
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                if GetInventoryItemLink("player", spec.invSlot) then
+                    GameTooltip:SetInventoryItem("player", spec.invSlot)
+                else GameTooltip:SetText(spec.short .. " · 空位") end
+                GameTooltip:Show()
             end
         end)
-        sr.check:SetPoint("RIGHT", -8, 0)
-
-        sr.delta = UI.MakeLabel(sr, 10, 0.34, 0.88, 0.58, 0.95)
-        sr.delta:SetPoint("RIGHT", sr.check, "LEFT", -6, 0)
-        sr.delta:SetJustifyH("RIGHT")
-
-        sr.name = UI.MakeLabel(sr, 11, 0.90, 0.94, 0.99, 0.94)
-        sr.name:SetPoint("LEFT", sr.icon, "RIGHT", 7, 0)
-        sr.name:SetPoint("RIGHT", sr.delta, "LEFT", -4, 0)
-        sr.name:SetJustifyH("LEFT")
-        sr.name:SetWordWrap(false)
-
-        sr:SetScript("OnClick", function()
-            selectedSlot = (selectedSlot == s) and 0 or s
-            scrollOffset = 0
-            G.RefreshUI()
-        end)
-        sr:SetScript("OnEnter", function(self)
-            if selectedSlot ~= s then
-                local c = UI.P.rowHover
-                self.bg:SetColorTexture(c[1], c[2], c[3], c[4])
-            end
-            local rec = G.chosen and G.chosen[s]
-            if rec then
-                local sp = G.GetActiveGearSpec and G.GetActiveGearSpec() or G.GetActiveProfile()
-                local aref = G.slotArmorRef and G.slotArmorRef[s] or nil
-                local eq = G.equipped and G.equipped[s]
-                G.ShowDualTooltips(self, rec, s, {
-                    score = G.ScoreItemForSlot(rec, sp, s, nil, aref),
-                    delta = G.slotGain[s] or 0,
-                    pct = G.slotPct and G.slotPct[s] or nil,
-                    isEmptySlot = (not eq) or ((eq.score or 0) <= 0),
-                })
-            end
-        end)
-        sr:SetScript("OnLeave", function(self)
-            if selectedSlot ~= s then
-                local z = (s % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
-                self.bg:SetColorTexture(z[1], z[2], z[3], z[4] * 0.40)
-            end
-            G.HideAllTooltips()
-        end)
-        ui.slotRows[s] = sr
-    end
-
+        b:SetScript("OnLeave", G.HideAllTooltips)
+        if s then ui.slotRows[s] = b end
+        return b
+    end)
+    local legend = UI.MakeLabel(slotHost, 10, 0.68, 0.76, 0.86, 1)
+    legend:SetPoint("BOTTOM", 0, 4)
+    legend:SetText("★ 推荐 · 左键查看 · 右键勾选")
     ---------------------------------------------------------------------------
     -- Right Glass Card: Upgrade List + Search + Sort + Dual Tooltips
     ---------------------------------------------------------------------------
@@ -312,30 +305,14 @@ function M.Build(page)
     headBg:SetAllPoints()
     UI.RegisterSurface(head, "bar", { bgTex = headBg, alpha = 0.56 })
 
-    ui.resetFilterBtn = UI.MakeButton(head, 68, 24, "清空筛选", "subtle")
-    ui.resetFilterBtn:SetPoint("RIGHT", -12, 0)
-    ui.resetFilterBtn.label:SetFontObject(UI.Font(11))
-    ui.resetFilterBtn._tipTitle = "清空所有筛选与部位过滤"
-    ui.resetFilterBtn._tipBody = "返回全部可升级部位，清除搜索关键词，恢复默认限价与筛选开关。"
-    ui.resetFilterBtn:SetScript("OnClick", function()
-        selectedSlot = 0
-        scrollOffset = 0
-        if ui.search then ui.search:SetText(""); ui.search:ClearFocus() end
-        if AllSetDB then
-            AllSetDB.maxItemGold = 0
-            AllSetDB.onlyUpgrades = false
-            AllSetDB.hideLowLevel = false
-            AllSetDB.blueEpicOnly = false
-            AllSetDB.primaryArmorOnly = true
-            AllSetDB.followLevel = true
-            AllSetDB.previewLevel = UnitLevel("player") or 60
-        end
-        if G.Rank then G.Rank() end
-        G.Toast("已清空配装筛选条件", "ok")
+    ui.back = UI.MakeButton(head, 78, 24, "查看清单", "subtle")
+    ui.back:SetPoint("RIGHT", -12, 0)
+    ui.back:SetScript("OnClick", function()
+        if selectedSlot > 0 then OpenSlot(0) else G.SelectTab("cart", false) end
     end)
 
     ui.sortBtn = UI.AddChevron(UI.MakeButton(head, 96, 24, "排序:提升", "subtle"))
-    ui.sortBtn:SetPoint("RIGHT", ui.resetFilterBtn, "LEFT", -6, 0)
+    ui.sortBtn:SetPoint("RIGHT", ui.back, "LEFT", -6, 0)
     ui.sortBtn.label:SetFontObject(UI.Font(11))
     ui.sortBtn:SetScript("OnClick", function(self)
         local cur = (AllSetDB and AllSetDB.sortBy) or "delta"
@@ -389,7 +366,7 @@ function M.Build(page)
     hRule:SetPoint("TOPRIGHT", -1, -51)
 
     local listHost = CreateFrame("Frame", nil, rightCard)
-    listHost:SetPoint("TOPLEFT", 1, -53)
+    listHost:SetPoint("TOPLEFT", 1, -73)
     listHost:SetPoint("BOTTOMRIGHT", -1, 26)
     listHost:EnableMouseWheel(true)
     listHost:SetScript("OnMouseWheel", function(_, delta)
@@ -397,6 +374,7 @@ function M.Build(page)
         M.Refresh()
     end)
     ui.listHost = listHost
+    ui.columns = UI.MakePlanHeader(listHost)
 
     ui.emptyLabel = UI.MakeLabel(listHost, 12, 0.65, 0.72, 0.82, 0.88)
     ui.emptyLabel:SetPoint("CENTER", 0, 10)
@@ -419,50 +397,40 @@ function M.Build(page)
         r.bar:Hide()
 
         r.icon = UI.MakeIconBox(r, 32)
-        r.icon:SetPoint("LEFT", 12, 0)
 
         r.buyBtn = UI.MakeButton(r, 46, 24, "单买", "subtle")
-        r.buyBtn:SetPoint("RIGHT", -10, 0)
         r.buyBtn.label:SetFontObject(UI.Font(11))
 
         r.check = UI.MakeCheck(r, 18, function(_, checked)
             local c = r._cand
             if c and c.item then
-                G.SetItemInCart(c.item, c.slotIndex, checked)
+                if c.retained then return end
+                if selectedSlot > 0 and checked then G.PickGearCandidate(c)
+                else G.CheckGearPlanSlot(c.slotIndex, checked) end
                 G.RefreshUI()
             end
         end)
-        r.check:SetPoint("RIGHT", r.buyBtn, "LEFT", -8, 0)
 
         r.price = UI.MakeLabel(r, 12, 1, 0.84, 0.36, 0.96)
-        r.price:SetPoint("RIGHT", r.check, "LEFT", -10, 7)
         r.price:SetWidth(74)
         r.price:SetJustifyH("RIGHT")
 
         r.qty = UI.MakeLabel(r, 10, 0.62, 0.70, 0.80, 0.85)
-        r.qty:SetPoint("RIGHT", r.check, "LEFT", -10, -8)
         r.qty:SetWidth(74)
         r.qty:SetJustifyH("RIGHT")
-
-        r.delta = UI.MakeLabel(r, 12, 0.34, 0.88, 0.58, 0.96)
-        r.delta:SetPoint("RIGHT", r.price, "LEFT", -8, 7)
-        r.delta:SetWidth(66)
-        r.delta:SetJustifyH("RIGHT")
-
-        r.score = UI.MakeLabel(r, 10, 0.70, 0.78, 0.88, 0.86)
-        r.score:SetPoint("RIGHT", r.price, "LEFT", -8, -8)
-        r.score:SetWidth(66)
-        r.score:SetJustifyH("RIGHT")
+        r.quantity = UI.SetupPlanRow(r, r.buyBtn, r.qty, function(qty)
+            G.SetPlanSlotQty(r._cand.slotIndex, r._cand.item, qty)
+        end)
 
         r.line1 = UI.MakeLabel(r, 12, 0.96, 0.98, 1.0, 0.96)
         r.line1:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 10, -2)
-        r.line1:SetPoint("RIGHT", r.delta, "LEFT", -8, 0)
+        r.line1:SetPoint("RIGHT", r.columns.price, "LEFT", -8, 0)
         r.line1:SetJustifyH("LEFT")
         r.line1:SetWordWrap(false)
 
         r.line2 = UI.MakeLabel(r, 11, 0.66, 0.74, 0.84, 0.88)
         r.line2:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 10, 1)
-        r.line2:SetPoint("RIGHT", r.score, "LEFT", -8, 0)
+        r.line2:SetPoint("RIGHT", r.columns.price, "LEFT", -8, 0)
         r.line2:SetJustifyH("LEFT")
         r.line2:SetWordWrap(false)
 
@@ -489,15 +457,19 @@ function M.Build(page)
                 ChatEdit_InsertLink(c.item.link)
                 return
             end
-            if btn == "RightButton" then
-                G.SearchSingleItem(c.item)
-            else
-                G.SetItemInCart(c.item, c.slotIndex, not G.IsItemInCart(c.item))
-                G.RefreshUI()
-            end
+            if selectedSlot > 0 and btn == "RightButton" then
+                local qty = G.GetPlanSlotQty(c.slotIndex, c.item)
+                G.SearchSingleItem(c.item, qty > 1 and qty or nil)
+            elseif not c.retained then r.check:Toggle() end
         end)
         r.buyBtn:SetScript("OnClick", function()
-            if r._cand and r._cand.item then G.SearchSingleItem(r._cand.item) end
+            local c = r._cand
+            if not c then return end
+            if selectedSlot == 0 then OpenSlot(c.slotIndex)
+            else
+                local qty = G.GetPlanSlotQty(c.slotIndex, c.item)
+                G.SearchSingleItem(c.item, qty > 1 and qty or nil)
+            end
         end)
         r:Hide()
         ui.rows[i] = r
@@ -514,10 +486,11 @@ function M.Build(page)
     ui.footLeft:SetPoint("RIGHT", ui.footRight, "LEFT", -8, 0)
     ui.footLeft:SetJustifyH("LEFT")
     ui.footLeft:SetWordWrap(false)
+    page:HookScript("OnShow", function() OpenSlot(0) end)
 end
 
 function M.Refresh()
-    if not ui.bar then return end
+    if not ui.footLeft then return end
     local db = AllSetDB or {}
     local spec = G.GetActiveGearSpec and G.GetActiveGearSpec() or (G.GetActiveProfile and G.GetActiveProfile())
     local lv = G.GetTargetLevel and G.GetTargetLevel() or (UnitLevel("player") or 60)
@@ -529,7 +502,7 @@ function M.Refresh()
 
     local cap = tonumber(db.maxItemGold) or 0
     ui.budgetBtn.label:SetText(cap > 0 and ("限价≤" .. cap .. "g") or "限价:不限")
-    local hasFilter = (selectedSlot > 0) or (cap > 0) or db.onlyUpgrades or db.hideLowLevel or db.blueEpicOnly
+    local hasFilter = (selectedSlot > 0) or (cap > 0) or not db.onlyUpgrades or db.hideLowLevel or db.blueEpicOnly
         or (db.primaryArmorOnly == false) or (not db.followLevel) or ((ui.search and ui.search:GetText() or "") ~= "")
     ui.resetFilterBtn:SetKind(hasFilter and "default" or "subtle")
     ui.swArmor:SetChecked(db.primaryArmorOnly, false)
@@ -539,11 +512,10 @@ function M.Refresh()
     ui.sortBtn.label:SetText("排序:" .. SortLabel(db.sortBy) .. (db.sortAsc and "↑" or "↓"))
 
     -- Left Card Overview & 17 Slots
-    local upCnt, totGain, gearSelCnt = 0, 0, 0
+    local upCnt, gearSelCnt = 0, 0
     for s = 1, 17 do
         if G.chosen and G.chosen[s] then
             upCnt = upCnt + 1
-            totGain = totGain + (G.slotGain and G.slotGain[s] or 0)
         end
     end
     for _, meta in pairs((AllSetDB and AllSetDB.cart) or {}) do
@@ -554,8 +526,8 @@ function M.Refresh()
     end
     if upCnt > 0 then
         ui.ovBtn.badge:SetText(gearSelCnt > 0
-            and ("可升%d · |c%s选%d|r"):format(upCnt, UI.HEX.gold, gearSelCnt)
-            or ("可升 %d · 选 0"):format(upCnt))
+            and ("推荐%d · |c%s选%d|r"):format(upCnt, UI.HEX.gold, gearSelCnt)
+            or ("推荐 %d · 选 0"):format(upCnt))
     else
         ui.ovBtn.badge:SetText(("|c%s无升级|r"):format(UI.HEX.dim))
     end
@@ -575,50 +547,24 @@ function M.Refresh()
         ui.ovBtn.bar:Hide()
     end
 
-    local hostH = (ui.slotHost and ui.slotHost:GetHeight()) or 420
-    local slotH = math.max(19, math.min(25, math.floor(hostH / 17)))
-    for s = 1, 17 do
-        local sr = ui.slotRows[s]
-        local rec = G.chosen and G.chosen[s]
-        local eq = G.equipped and G.equipped[s]
-        local gain = G.slotGain and G.slotGain[s] or 0
-        sr:SetHeight(slotH)
-        sr:ClearAllPoints()
-        sr:SetPoint("TOPLEFT", 0, -(s - 1) * slotH)
-        sr:SetPoint("TOPRIGHT", 0, -(s - 1) * slotH)
-
-        if selectedSlot == s then
-            sr.bg:SetColorTexture(ar, ag, ab, 0.18)
-            sr.bar:SetColorTexture(ar, ag, ab, 0.96)
-            sr.bar:Show()
-        else
-            local z = (s % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
-            sr.bg:SetColorTexture(z[1], z[2], z[3], z[4] * 0.40)
-            sr.bar:Hide()
-        end
-
-        if rec then
-            local spct = G.slotPct and G.slotPct[s]
-            sr.icon:SetItem(rec.id, rec.link, G.ItemTexture(rec), rec.quality, false)
-            if type(spct) == "number" then
-                sr.delta:SetText(("|c%s+%d%%|r"):format(UI.HEX.up, spct))
-            else
-                sr.delta:SetText(("|c%s空位|r"):format(UI.HEX.up))
-            end
-            sr.check:Show()
-            sr.check:SetChecked(G.IsItemInCart(rec))
-        elseif eq then
-            sr.icon:SetItem(eq.id, eq.link, eq.icon, eq.quality, true)
-            sr.delta:SetText(("|c%s—|r"):format(UI.HEX.dim))
-            sr.check:Hide()
-        else
-            sr.icon:SetItem(nil, nil, G.EmptySlotTexture(s), nil, true)
-            sr.delta:SetText(("|c%s—|r"):format(UI.HEX.dim))
-            sr.check:Hide()
-        end
-        sr.name:SetText((G.shortSlots and G.shortSlots[s]) or "")
+    UI.LayoutPaperDollSlots(ui.slotHost, ui.pdSlots)
+    UI.RefreshPlayerModel(ui.model)
+    for _, b in ipairs(ui.pdSlots) do
+        local s = b._gearIndex
+        local rec, eq = (G.chosen or {})[s], (G.equipped or {})[s]
+        b.icon:SetTexture(eq and G.ItemTexture(eq) or GetInventoryItemTexture("player", b._invSlot) or G.EmptyInvSlotTexture(b._invSlot))
+        b.icon:SetDesaturated(not rec)
+        b.icon:SetAlpha(rec and 1 or 0.60)
+        b.selGlow:SetShown(selectedSlot == s)
+        b.chkBadge:SetShown(rec and G.IsItemInCart(rec, s) or false)
+        b.stBadge:SetShown(rec ~= nil)
     end
-
+    ui.ovBtn.title:SetText(selectedSlot > 0 and "← 全部部位" or "角色装备面板")
+    ui.back.label:SetText(selectedSlot == 0 and "查看清单" or "返回总览")
+    ui.back:SetKind(selectedSlot == 0 and "subtle" or "primary")
+    ui.sortBtn:SetShown(selectedSlot > 0)
+    ui.search:ClearAllPoints()
+    ui.search:SetPoint("RIGHT", selectedSlot > 0 and ui.sortBtn or ui.back, "LEFT", -6, 0)
     -- Right Card Filtered Candidates
     local query = ui.search:GetText() or ""
     local items = G.GetFilteredCandidates and G.GetFilteredCandidates(selectedSlot, query) or {}
@@ -629,14 +575,14 @@ function M.Refresh()
     local gearAgeStr = G.ScanAge and G.ScanAge(gearTs) or nil
 
     if selectedSlot == 0 then
-        ui.mainTitle:SetText("全部可升级装备")
+        ui.mainTitle:SetText("全身配装方案 · " .. (spec and spec.name or ""))
         local staleTag = ""
         if gearAgeStr then
             staleTag = (gearAgeSec and gearAgeSec >= 600)
                 and (" · |c%s%s（建议刷新）|r"):format(UI.HEX.warn, gearAgeStr)
                 or (" · " .. gearAgeStr)
         end
-        ui.mainSub:SetText(("%d 件提升 · Lv %d · %s%s"):format(#items, lv, spec and spec.name or "", staleTag))
+        ui.mainSub:SetText(("%d 个部位 · Lv %d · %s%s"):format(#items, lv, spec and spec.name or "", staleTag))
     else
         local eq = G.equipped and G.equipped[selectedSlot]
         ui.mainTitle:SetText((G.slots and G.slots[selectedSlot] or "部位") .. " · 拍卖行候选")
@@ -655,6 +601,7 @@ function M.Refresh()
         ui.emptyLabel:Hide()
     end
 
+    ui.columns.actionLabel:SetText(selectedSlot == 0 and "换选" or "操作")
     local visRows = VisibleRowCount()
     local maxOff = math.max(0, #items - visRows)
     scrollOffset = math.max(0, math.min(maxOff, scrollOffset))
@@ -664,7 +611,8 @@ function M.Refresh()
         local c = (i <= visRows) and items[scrollOffset + i] or nil
         if c and c.item then
             local it = c.item
-            local inCart = G.IsItemInCart(it)
+            local cartItem = not c.retained and G.FindCartItem(it, c.slotIndex)
+            local inCart = cartItem and true or false
             r._cand = c
             r._inCart = inCart
             r:ClearAllPoints()
@@ -705,28 +653,31 @@ function M.Refresh()
                     end
                 end
             end
-            r.line2:SetText(#pieces > 0 and table.concat(pieces, "  ·  ") or "基础属性装备")
-
-            if c.isEmptySlot and c.delta > 0.05 then
-                r.delta:SetText(("|c%s空位提升|r"):format(UI.HEX.up))
+            local gain
+            if c.retained then
+                gain = "保留现装"
+            elseif c.pair then
+                gain = c.pair.pct and ("组合 %+.0f%%"):format(c.pair.pct) or ("组合 %+.1f"):format(c.pair.gain)
+            elseif c.isEmptySlot and c.delta > 0.05 then
+                gain = "空位提升"
             elseif type(c.pct) == "number" then
-                if c.pct >= 1 then
-                    r.delta:SetText(("|c%s+%d%%|r"):format(UI.HEX.up, c.pct))
-                elseif c.pct <= -1 then
-                    r.delta:SetText(("|c%s%d%%|r"):format(UI.HEX.dim, c.pct))
-                else
-                    r.delta:SetText(("|c%s±0%%|r"):format(UI.HEX.dim))
-                end
-            elseif c.delta >= 0.05 then
-                r.delta:SetText(("|c%s+%.1f|r"):format(UI.HEX.up, c.delta))
-            elseif c.delta <= -0.05 then
-                r.delta:SetText(("|c%s%.1f|r"):format(UI.HEX.dim, c.delta))
+                gain = math.abs(c.pct) >= 1 and ("%+d%%"):format(c.pct) or "±0%"
             else
-                r.delta:SetText(("|c%s±0|r"):format(UI.HEX.dim))
+                gain = math.abs(c.delta) >= 0.05 and ("%+.1f"):format(c.delta) or "±0"
             end
-            r.score:SetText(("评分 %.1f"):format(c.score or 0))
-            r.price:SetText(UI.Money(c.price or it.price))
+            r.line2:SetText(("|c%s%s|r · 评分 %.1f  %s"):format(
+                c.delta > 0 and UI.HEX.up or UI.HEX.dim, gain, c.score or 0, table.concat(pieces, " · ")))
+            local qty = G.GetPlanSlotQty(c.slotIndex, it)
+            r.quantity:Bind(not c.retained and (c.slotIndex .. "/" .. (it.key or it.name)) or nil, qty)
+            local subtotal = G.GearShoppingCost(it, qty, (cartItem and cartItem.price) or c.price or it.price, it.second)
+            r.price:SetText(UI.Money(subtotal, true))
             r.qty:SetText(("在售 %d"):format(it.qty or 1))
+            r.check:SetShown(not c.retained)
+            r.buyBtn.label:SetText(selectedSlot == 0 and "换选" or "单买")
+            if c.retained then
+                r.price:SetText("已装备")
+                r.qty:SetText("")
+            end
             r.check:SetChecked(inCart)
             r:Show()
         else
@@ -745,5 +696,5 @@ function M.Refresh()
         end
     end
     ui.footLeft:SetText(pageStr .. ageBadge)
-    ui.footRight:SetText("悬停对比 · 左键选入清单 · 右键搜索单买")
+    ui.footRight:SetText(selectedSlot == 0 and "点击行勾选 · 换选查看候选" or "点击行选用或取消 · 右键单买")
 end
