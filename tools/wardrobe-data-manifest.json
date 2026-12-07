@@ -1,0 +1,43 @@
+{
+  "build": "1.60.1.70959",
+  "tables": {
+    "Item": {
+      "sha256": "32ee11866ddee06477a4830105b084f68e972644fd6b067d77c859168cbf9df3",
+      "url": "https://wago.tools/db2/Item/csv?build=1.60.1.70959",
+      "rows": 32008
+    },
+    "ItemAppearance": {
+      "sha256": "b386ba092757266f028a9598606c5ab6b7f7d6510a566ed370454da84d3f69bb",
+      "url": "https://wago.tools/db2/ItemAppearance/csv?build=1.60.1.70959",
+      "rows": 9127
+    },
+    "ItemModifiedAppearance": {
+      "sha256": "1f39ed415ccd748bd0ecfe9a0fc2748e33bbd2d7bd8c2b497d532bf7c404c488",
+      "url": "https://wago.tools/db2/ItemModifiedAppearance/csv?build=1.60.1.70959",
+      "rows": 16914
+    },
+    "CreatureDisplayInfo": {
+      "sha256": "b6d93c5e2a4e962008aec73e19a25f38fcf49f251e8743f634cd39fe05f2b093",
+      "url": "https://wago.tools/db2/CreatureDisplayInfo/csv?build=1.60.1.70959",
+      "rows": 14227
+    },
+    "NPCModelItemSlotDisplayInfo": {
+      "sha256": "fbed208d9800e23381188d1405f91ccdc3057a79de7317308a40fbdb0468ea4e",
+      "url": "https://wago.tools/db2/NPCModelItemSlotDisplayInfo/csv?build=1.60.1.70959",
+      "rows": 53126
+    },
+    "ItemDisplayInfo": {
+      "sha256": "7ad9e358f93a8d1bed7143110f1ff6db6fa214eb5fb4912387e861a32c6513c5",
+      "url": "https://wago.tools/db2/ItemDisplayInfo/csv?build=1.60.1.70959",
+      "rows": 42697
+    },
+    "ItemDisplayInfoMaterialRes": {
+      "sha256": "88d18b9e46237d1d08f45e8b3a0785d58ea9da5ca96f7db5ee291f2276ba01d8",
+      "url": "https://wago.tools/db2/ItemDisplayInfoMaterialRes/csv?build=1.60.1.70959",
+      "rows": 55811
+    }
+  },
+  "sourceCount": 16700,
+  "npcModelCount": 9064,
+  "similarClothingCount": 9020
+}
