@@ -189,6 +189,11 @@ end
 -------------------------------------------------------------------------------
 -- Item Metadata & Live Inventory / Bank Counts (Native + Syndicator)
 -------------------------------------------------------------------------------
+-- English titles can contain non-ASCII punctuation, including an en dash.
+local function HasHanName(name)
+    return type(name) == "string" and name:find("[\228-\233][\128-\191][\128-\191]") ~= nil
+end
+
 local itemMetaCache = {}
 
 function G.GetPrepItemMeta(itemID)
@@ -199,7 +204,6 @@ function G.GetPrepItemMeta(itemID)
     local fallbackName = (G.PREP_ITEM_NAMES and G.PREP_ITEM_NAMES[itemID])
         or (G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[itemID] and G.RAID_CONSUMABLES[itemID].name)
         or (G.supplyByID and G.supplyByID[itemID] and G.supplyByID[itemID].name)
-        or ("物品 #" .. tostring(itemID))
 
     local name, link, quality, ilvl, minLevel, _, _, _, _, icon = C_Item.GetItemInfo(itemID)
     if not name then
@@ -210,7 +214,7 @@ function G.GetPrepItemMeta(itemID)
         return {
             ready = false,
             id = itemID,
-            name = fallbackName,
+            name = fallbackName or ("物品 #" .. tostring(itemID)),
             link = "item:" .. tostring(itemID),
             quality = 1,
             reqLevel = 0,
@@ -250,10 +254,15 @@ function G.GetPrepItemMeta(itemID)
         end
     end
 
+    local displayName = name
+    if (not GetLocale or GetLocale() == "zhCN") and not HasHanName(name) and HasHanName(fallbackName) then
+        displayName = fallbackName
+    end
     local info = {
         ready = true,
         id = itemID,
-        name = name or fallbackName,
+        name = displayName,
+        baseName = displayName ~= name and name or nil,
         link = link or ("item:" .. tostring(itemID)),
         quality = quality or 1,
         reqLevel = (type(minLevel) == "number" and minLevel > 0) and minLevel or 0,
@@ -266,15 +275,16 @@ end
 
 function G.GetEnchantDisplayName(ench)
     if not ench then return "" end
+    local zhCN = not GetLocale or GetLocale() == "zhCN"
     if ench.kind == "item" and ench.itemID then
         local m = G.GetPrepItemMeta(ench.itemID)
-        if m and m.ready and m.name then return m.name end
+        if m and m.ready and m.name and (not zhCN or HasHanName(m.name)) then return m.name end
     end
     if ench.spell and C_Spell and C_Spell.GetSpellInfo then
         local ok, info = pcall(C_Spell.GetSpellInfo, ench.spell)
         if ok and type(info) == "table" and type(info.name) == "string" and info.name ~= "" then
             -- Prefer concise Chinese name when client is zhCN; keep curated zhCN if spell returns English
-            if info.name:find("[\128-\255]") then
+            if HasHanName(info.name) or (not zhCN and info.name:find("[\128-\255]")) then
                 return info.name
             end
         end
@@ -1097,7 +1107,7 @@ function G.RefreshRaidSupplies()
                     id = id,
                     key = "raid:" .. tostring(id),
                     name = meta.name,
-                    baseName = meta.name,
+                    baseName = meta.baseName or meta.name,
                     link = meta.link,
                     icon = meta.icon,
                     quality = meta.quality,
@@ -1289,7 +1299,7 @@ local function BuildFallbackPackEntry(id, def, catIdxByKey, isEng, grpRes, grpOp
             id = id,
             key = "raid:" .. tostring(id),
             name = meta.name,
-            baseName = meta.name,
+            baseName = meta.baseName or meta.name,
             link = meta.link,
             icon = meta.icon,
             quality = meta.quality,
@@ -1834,7 +1844,7 @@ function G.BuildUnifiedShoppingList()
             row = {
                 id = itemID,
                 name = meta.name,
-                baseName = meta.name,
+                baseName = meta.baseName or meta.name,
                 link = meta.link,
                 icon = meta.icon,
                 quality = meta.quality,

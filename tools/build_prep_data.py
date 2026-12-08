@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 ADDONS_DIR = Path(r"d:\World of Warcraft\_forever_\Interface\AddOns")
-OUT_LUA = ADDONS_DIR / "AllSet" / "Data_Prep.lua"
+OUT_LUA = Path(__file__).resolve().parents[1] / "Data_Prep.lua"
 
 # ---------------------------------------------------------------------------
 # 1. Load DungeonsForeverProf zhCN names + Entities bindType + Enchanting recipes
@@ -28,7 +28,8 @@ def parse_zh_section(text, key):
     if m:
         for line in m.group(1).splitlines():
             m1 = re.match(r'\s*\[(\d+)\] = "([^"]*)"', line)
-            if m1:
+            # Some entries in the zhCN export still contain the enUS title.
+            if m1 and re.search(r"[\u3400-\u9fff]", m1.group(2)):
                 out[int(m1.group(1))] = m1.group(2)
     return out
 
@@ -194,6 +195,8 @@ EXTRA_ZH_ITEMS = {
 }
 
 EXTRA_ZH_SPELLS = {
+    # Forever zh-Hans recipe index, matched by spell ID (formula items 249525, 249526, 249523):
+    # https://wowforevertalent.com/zh-hans/professions/enchanting/
     1248607: "附魔双手武器 - 强效法术能量",
     1248636: "附魔双手武器 - 强效治疗能量",
     1248668: "附魔双手武器 - 力量",
@@ -246,9 +249,6 @@ EXTRA_ZH_SPELLS = {
     1254772: "力效毛皮护甲片",
     1306907: "蛮皮护甲片",
     1307050: "安全型超级精确瞄准镜",
-    1248668: "附魔双手武器 - 力量",
-    1248607: "附魔双手武器 - 强效法术能量",
-    1248636: "附魔双手武器 - 强效治疗能量",
 }
 
 # Arcanum quest materials (tradable + BoP flagged clearly)
@@ -1596,8 +1596,9 @@ for sid in CURATED_SPELLS:
         missing_check.append(sid)
         continue
     eff = row["effect"]
-    en_name = row["en"]
-    zh_nm = zh_spell.get(sid) or EXTRA_ZH_SPELLS.get(sid) or en_name
+    zh_nm = zh_spell.get(sid) or EXTRA_ZH_SPELLS.get(sid)
+    if not zh_nm:
+        raise ValueError(f"Missing verified zhCN enchant name for spell {sid}: {row['en']}")
     stats_cn = format_stats_cn(row["stats"], row["text"])
     phase = 2 if ("p2" in row["notes"]) else 1
 

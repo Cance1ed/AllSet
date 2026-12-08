@@ -19,6 +19,40 @@ C_Item = {}
 G.UI = {}
 for _, file in ipairs({"Gear", "Data_Prep", "Prep", "SupplyPlan", "Scan", "Window"}) do loadAddon(file) end
 
+do
+    local oldSpell, oldLocale, oldItem, oldSearch = C_Spell, GetLocale, C_Item, G.RunAuctionatorSearch
+    GetLocale = function() return "zhCN" end
+    local spellName
+    C_Spell = {GetSpellInfo = function() return {name=spellName} end}
+    for id, suffix in pairs({[1248636]="强效治疗能量", [1248607]="强效法术能量", [1248668]="力量"}) do
+        local ench = G.ENCHANT_DB[id]
+        for _, name in ipairs({"", "Enchant 2H Weapon - Strength", "Enchant 2H Weapon – Strength"}) do
+            spellName = name
+            assert(G.GetEnchantDisplayName(ench) == "附魔双手武器 - " .. suffix)
+        end
+        spellName = "客户端中文名称"
+        assert(G.GetEnchantDisplayName(ench) == spellName)
+    end
+    C_Item = {GetItemInfo = function() return "Sniper Scope", nil, 1, 1, 0, nil, nil, nil, nil, 1 end}
+    local scope = {kind="item",itemID=10548}
+    assert(G.GetEnchantDisplayName(scope) == "狙击瞄准镜")
+    G.RunAuctionatorSearch = function(map)
+        assert(map["狙击瞄准镜"].baseName == "Sniper Scope" and map["狙击瞄准镜"].id == 10548)
+    end
+    G.SearchSingleEnchant(scope, 1)
+    GetLocale = function() return "enUS" end
+    C_Item.GetItemInfo = function() return "Large Brilliant Shard", nil, 1, 1, 0, nil, nil, nil, nil, 1 end
+    assert(G.GetPrepItemMeta(14344).name == "Large Brilliant Shard")
+    for _, catalog in ipairs({G.ENCHANT_DB, G.RAID_CONSUMABLES, G.PREP_ITEM_NAMES}) do
+        for id, entry in pairs(catalog) do
+            local name = type(entry) == "table" and entry.name or entry
+            assert(name:find("[\228-\233][\128-\191][\128-\191]"), "Missing Chinese name for " .. id)
+        end
+    end
+    C_Spell, GetLocale, C_Item, G.RunAuctionatorSearch = oldSpell, oldLocale, oldItem, oldSearch
+    print("PASS: verified Chinese names survive cold caches and English API results; localized names take priority")
+end
+
 AllSetDB = { onlyUpgrades = false, autoProfile = false, gearSpecKey = "ROGUE:combat" }
 G.EnsureDefaults()
 assert(AllSetDB.onlyUpgrades)

@@ -689,7 +689,7 @@ function G.SearchSingleEnchant(ench, qty)
     local map = {}
     if ench.kind == "item" and ench.itemID then
         local m = G.GetPrepItemMeta(ench.itemID)
-        map[m.name] = { id = ench.itemID, baseName = m.name, quantity = qty, exact = true }
+        map[m.name] = { id = ench.itemID, baseName = m.baseName or m.name, quantity = qty, exact = true }
     elseif type(ench.reagents) == "table" then
         for _, rg in ipairs(ench.reagents) do
             if not rg.bop then
@@ -697,7 +697,7 @@ function G.SearchSingleEnchant(ench, qty)
                 local eff = G.GetPrepEffectiveOwned(rg.id)
                 local need = math.max(0, qty * (rg.count or 1) - eff)
                 if need > 0 then
-                    map[m.name] = { id = rg.id, baseName = m.name, quantity = need, exact = true }
+                    map[m.name] = { id = rg.id, baseName = m.baseName or m.name, quantity = need, exact = true }
                 end
             end
         end
@@ -1636,7 +1636,7 @@ local function EnsureWindow()
 
     local tocVer = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("AllSet", "Version"))
         or (GetAddOnMetadata and GetAddOnMetadata("AllSet", "Version"))
-        or "2.3.2"
+        or "2.3.3"
     local verPill = UI.MakePill(header, tocVer, 16)
     verPill:SetPoint("LEFT", title, "RIGHT", 7, 0)
 

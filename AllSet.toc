@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: All Set
 ## Notes: 附魔 · 补给 · 配装。/prep 打开备战助手，/prep settings 设置 3D 人物预览和幻化间 Beta。
-## Version: 2.3.2
+## Version: 2.3.3
 ## X-Curse-Project-ID: 1855608
 ## Dependencies: Auctionator
 ## OptionalDeps: EllesmereUI, Syndicator, HandyNotes

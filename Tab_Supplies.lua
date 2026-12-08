@@ -125,7 +125,7 @@ local function BuyEntry(e)
         local terms = {}
         for _, m in ipairs(e.members) do
             local qty = G.RaidPlanQty(m) - m.effOwned
-            if qty > 0 and not m.def.bop then terms[m.item.name] = { id = m.id, baseName = m.item.name, quantity = qty, exact = true } end
+            if qty > 0 and not m.def.bop then terms[m.item.name] = { id = m.id, baseName = m.item.baseName or m.item.name, quantity = qty, exact = true } end
         end
         if next(terms) then G.RunAuctionatorSearch(terms) else G.Toast("此组合已备齐", "ok") end
     elseif not (e.def and e.def.bop) then
