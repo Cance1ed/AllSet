@@ -132,6 +132,7 @@ AllSetDB.onlyUpgrades = true
 local db = G.EnsurePrepDB()
 db.prepSpecAuto = false
 local prices = {}
+local marketPrice = G.GetSupplyMarketPrice
 G.GetSupplyMarketPrice = function(id) return prices[id] or 1000, 3 end
 G.GetPrepItemMeta = function(id)
     local def = G.RAID_CONSUMABLES[id]
@@ -142,7 +143,28 @@ G.GetPrepEffectiveOwned = function(id)
     return owned, owned, 0
 end
 G.IsPlayerEngineer = function() return false end
-G.DetectPlayerMeleeWeaponKinds = function() return true, false end
+do
+    local oldID, oldInfo = GetInventoryItemID, C_Item.GetItemInfoInstant
+    local gear = {[16]=1,[17]=2}
+    GetInventoryItemID = function(_,slot) return gear[slot] end
+    C_Item.GetItemInfoInstant = function(id)
+        if id==1 then return id,nil,nil,"INVTYPE_WEAPON",nil,2,7 end
+        if id==2 then return id,nil,nil,"INVTYPE_WEAPON",nil,2,4 end
+        if id==3 then return id,nil,nil,"INVTYPE_SHIELD",nil,4,6 end
+        if id==4 then return id,nil,nil,"INVTYPE_2HWEAPON",nil,2,10 end
+    end
+    local main, off = G.RaidWeaponHands()
+    assert(main=="sharp" and off=="blunt")
+    gear[17]=3
+    main,off=G.RaidWeaponHands()
+    assert(main=="sharp" and not off)
+    gear[16],gear[17]=4,nil
+    main,off=G.RaidWeaponHands()
+    assert(main=="blunt" and not off)
+    GetInventoryItemID, C_Item.GetItemInfoInstant = oldID, oldInfo
+end
+local equippedMain, equippedOff = "sharp", nil
+G.RaidWeaponHands = function() return equippedMain, equippedOff end
 
 local function plan(spec, scene)
     db.prepSpecKey, db.raidScene = spec, scene
@@ -184,13 +206,15 @@ for _, spec in ipairs(G.PREP_SPECS) do
 end
 assert(not next(db.prepRaidChecked), "opening the list must be read-only")
 do
-    local spec = "PALADIN:retribution"
-    local picks = db.raidPlanPicks[spec .. "/raid"]
+    local spec = "WARRIOR:arms"
+    db.raidPlanStrategy = "price"
+    plan(spec,"raid")
+    local picks = db.raidPlanPicks[spec .. "/raid/price"]
     prices[12820], prices[246948] = 100, 200
     local p = plan(spec, "raid")
-    assert(#p.bySlot.firewater == 2 and p.bySlot.firewater[1].members[1].id == 12820)
+    assert(#p.bySlot.firewater == 3 and p.bySlot.firewater[1].members[1].id == 12820)
     assert(p.bySlot.firewater[1].current and p.bySlot.firewater[1].automatic)
-    assert(#p.bySlot.stone == 1 and p.bySlot.stone[1].members[1].id == 12404)
+    assert(p.bySlot.weapon[1].members[1].id == 12404 and p.bySlot.weapon[1].current)
     picks.firewater = "winterfall" -- fixed choice saved before deduplication
     p = plan(spec, "raid")
     assert(p.bySlot.firewater[1].current and not p.bySlot.firewater[1].automatic)
@@ -200,12 +224,11 @@ do
     picks.firewater = "auto" -- saved automatic choice follows changes in price
     p = plan(spec, "raid")
     assert(p.bySlot.firewater[1].members[1].id == 246948 and p.bySlot.firewater[1].current)
-    local detect = G.DetectPlayerMeleeWeaponKinds
-    G.DetectPlayerMeleeWeaponKinds = function() return true, true end
+    equippedOff = "blunt"
     local stones = plan(spec, "raid").bySlot.stone
     assert(#stones == 3 and #stones[1].members == 2 and #stones[2].members == 1 and #stones[3].members == 1)
-    G.DetectPlayerMeleeWeaponKinds = detect
-    prices[12820], prices[246948], picks.firewater = nil, nil, nil
+    equippedOff = nil
+    prices[12820], prices[246948], picks.firewater, db.raidPlanStrategy = nil, nil, nil, nil
 end
 local p = plan("WARRIOR:arms", "raid")
 local function rowByKey(p, key)
@@ -243,6 +266,327 @@ G.CheckRaidPlanRow(dungeon, rowByKey(dungeon, "7676"), true)
 assert(db.prepRaidQty[7676] == 5)
 p = plan("ROGUE:combat", "raid")
 assert(G.RaidPlanQty(rowByKey(p,"7676").members[1]) == 10 and db.prepRaidQty[7676] == 5)
+
+-- Compare the planner, per-item subtotals and the actual checkout payload after
+-- choosing every visible recommendation. Prices are in copper; inventory is mocked.
+do
+    local oldOwned, oldPrice = G.GetPrepEffectiveOwned, G.GetSupplyMarketPrice
+    local owned, unit = {}, {}
+    G.GetPrepEffectiveOwned = function(id)
+        local n = owned[id] or 0
+        return n, n, 0
+    end
+    G.GetSupplyMarketPrice = function(id) return unit[id] or 1000, 99 end
+    local function reset()
+        db.raidPlanStrategy = nil
+        db.prepRaidChecked, db.prepRaidQty, db.raidPlanPicks, db.raidPlanQty = {}, {}, {}, {}
+        db.prepShowOptional, db.prepIncludeP2 = false, false
+        equippedMain, equippedOff = "sharp", nil
+    end
+    local function selectID(p, id)
+        for _,row in ipairs(p.candidates) do
+            if #row.members == 1 and row.members[1].id == id then
+                G.CheckRaidPlanRow(p, row, true, true)
+                G.RefreshRaidSupplies()
+                return G.BuildRaidPlan()
+            end
+        end
+        error("Missing candidate "..id)
+    end
+    local function assertCart(want)
+        G.RefreshRaidSupplies()
+        local result = G.BuildUnifiedShoppingList()
+        local expected, count, selfCount = 0, 0, 0
+        local seen = {}
+        for _, row in ipairs(result.rows) do
+            assert(want[row.id], "unexpected item "..row.id)
+            assert(not seen[row.id] and row.totalQty == want[row.id], "wrong target "..row.id)
+            seen[row.id] = true
+            local need = math.max(0, want[row.id] - (owned[row.id] or 0))
+            assert(row.needQty == need)
+            local bop = G.RAID_CONSUMABLES[row.id].bop
+            local subtotal = bop and 0 or need * (unit[row.id] or 1000)
+            assert(row.subtotal == subtotal and (not bop or row.bop))
+            expected = expected + subtotal
+            if bop then selfCount = selfCount+1 elseif need > 0 then count = count+1 end
+        end
+        for id in pairs(want) do assert(seen[id], "missing from cart "..id) end
+        assert(#result.buyable == count and #result.bop == selfCount)
+        for _, row in ipairs(result.buyable) do assert(not G.RAID_CONSUMABLES[row.id].bop and row.needQty > 0) end
+        assert(result.totalCost == expected and G.prepRaidStats.estCost == expected)
+        assert(G.prepRaidStats.needItems == count)
+        return result
+    end
+    for _, strategy in ipairs({"recommended","price"}) do
+        for _, sp in ipairs(G.PREP_SPECS) do
+            for _, scene in ipairs({"dungeon","raid"}) do
+                for _, optional in ipairs({false,true}) do
+                    for _, includeLater in ipairs({false,true}) do
+                        reset()
+                        db.raidPlanStrategy = strategy
+                        db.prepShowOptional, db.prepIncludeP2 = optional, includeLater
+                        local overview = plan(sp.key, scene)
+                        local want, drinkCount = {}, 0
+                        assert(not next(db.prepRaidChecked))
+                        for _, row in ipairs(overview.overview) do
+                            if row.slot == "drink" then drinkCount = drinkCount + 1 end
+                            for _, e in ipairs(row.members) do
+                                assert(not want[e.id])
+                                want[e.id] = G.RaidPlanQty(e)
+                                owned[e.id] = e.id % 4
+                                unit[e.id] = 50 + e.id % 55
+                            end
+                            G.CheckRaidPlanRow(overview, row, true)
+                        end
+                        assert(drinkCount == 1, sp.key .. "/" .. scene .. " alcohol slot")
+                        if sp.key == "PALADIN:holy" then
+                            assert(want[21151] == (scene == "raid" and 10 or 5) and want[249870])
+                        elseif sp.key == "PRIEST:holy" then
+                            assert(want[18284] and not want[21151])
+                        end
+                        assertCart(want)
+                    end
+                end
+            end
+        end
+    end
+    -- Reference fixtures are independent of the generated presets.
+    local guideItems = {
+        ["PALADIN:holy"]={13511,250337,20747,249870}, ["PALADIN:protection"]={3829,12217,21546},
+        ["PALADIN:retribution"]={3824,13512,250937}, ["PRIEST:discipline"]={250348,18284},
+        ["PRIEST:holy"]={250348,18284}, ["PRIEST:shadow"]={9264,13446,20520},
+        ["DRUID:balance"]={250343,250337}, ["DRUID:feralcat"]={7676,250341},
+        ["DRUID:feralbear"]={13510,12217,9088}, ["DRUID:restoration"]={8424,250338,3826},
+        ["SHAMAN:elemental"]={250343,6373,8423}, ["SHAMAN:enhancement"]={3824,13928,12217},
+        ["SHAMAN:restoration"]={8424,18284,3826}, ["MAGE:frost"]={17708,277502,8008},
+        ["MAGE:fire"]={6373,277500,8008}, ["MAGE:arcane"]={277502,8423,8008},
+        ["WARLOCK:affliction"]={13603,20750,9421}, ["WARLOCK:demonology"]={13603,6373,9264},
+        ["WARLOCK:destruction"]={13701,20750,6373}, ["HUNTER:beastmastery"]={274387,20747,12217},
+        ["HUNTER:marksmanship"]={274387,20747,250341}, ["HUNTER:survival"]={9206,12404,250072},
+        ["ROGUE:combat"]={8928,8985,7676}, ["ROGUE:assassination"]={8928,8985,12217},
+        ["ROGUE:subtlety"]={8928,8985,8412}, ["WARRIOR:arms"]={247755,13510,12217},
+        ["WARRIOR:fury"]={247755,11951,8410}, ["WARRIOR:protection"]={9088,8411,247755},
+    }
+    reset()
+    for _, spec in ipairs(G.PREP_SPECS) do
+        local p = plan(spec.key,"raid")
+        local got = included(p)
+        for _, id in ipairs(assert(guideItems[spec.key])) do assert(got[id], spec.key.." guide item "..id) end
+        assert(G.GetActiveRaidPackKey() == spec.key.."/raid")
+        assert(not next(db.prepRaidChecked))
+    end
+    do
+        local oldClass,oldInv,oldInfo = UnitClass,GetInventoryItemID,C_Item.GetItemInfoInstant
+        UnitClass = function() return "猎人","HUNTER" end
+        GetInventoryItemID = function(_,slot) return slot == 18 and 999 end
+        C_Item.GetItemInfoInstant = function() return 999,nil,nil,"INVTYPE_RANGEDRIGHT",nil,2,3 end
+        for _,scene in ipairs({"raid","dungeon"}) do
+            local ammo = included(plan("HUNTER:marksmanship",scene))
+            assert(ammo[274388] and not ammo[274387])
+        end
+        UnitClass,GetInventoryItemID,C_Item.GetItemInfoInstant = oldClass,oldInv,oldInfo
+    end
+    for _, scene in ipairs({"dungeon","raid"}) do
+        reset()
+        owned, unit = {}, {[12404]=320}
+        local p = plan("ROGUE:combat",scene)
+        local coat, main, off = rowByKey(p,"sharp"), rowByKey(p,"8928"), rowByKey(p,"8985")
+        assert(main.current and off.current and main.slot ~= off.slot and main.purpose ~= coat.purpose)
+        assert(G.RaidRowHint(main,p):find("主手毒药",1,true) and G.RaidRowHint(off,p):find("副手毒药",1,true))
+        for _,row in ipairs({coat,main,off}) do G.CheckRaidPlanRow(p,row,true) end
+        local q = scene=="raid" and 5 or 3
+        local v = scene=="raid" and 20 or 10
+        local c = assertCart({[12404]=q,[8928]=v,[8985]=v})
+        assert(#c.bop==2 and #c.buyable==1 and c.totalCost==q*320)
+        local search,previous = {}, Auctionator
+        Auctionator = {API={v1={
+            ConvertToSearchString=function(_,term) search[#search+1]=term; return term.searchString end,
+            CreateShoppingList=function() end,
+        }}}
+        assert(G.SavePrepAuctionatorList(c))
+        assert(#search==1 and search[1].searchString==G.RAID_CONSUMABLES[12404].name and search[1].quantity==q)
+        Auctionator=previous
+    end
+    do
+        reset()
+        local p = plan("WARLOCK:demonology","raid")
+        local imbue, oil = rowByKey(p,"13603"), rowByKey(p,"20750")
+        assert(imbue.purpose ~= oil.purpose and imbue.current and oil.current)
+        selectID(p,13603)
+        selectID(G.BuildRaidPlan(),13701)
+        assertCart({[13701]=1})
+        reset()
+        local mage = plan("MAGE:fire","raid")
+        mage=selectID(mage,250937)
+        mage=selectID(mage,250954)
+        mage=selectID(mage,13444)
+        assertCart({[250937]=10,[250954]=5,[13444]=15})
+        assert(G.RaidUsageHint(rowByKey(mage,"8008").members[1].def):find("符文组",1,true))
+        assert(G.RaidUsageHint(rowByKey(mage,"277499").members[1].def):find("1分钟",1,true))
+        assert(G.RaidUsageHint(G.RAID_CONSUMABLES[7676]):find("5分钟",1,true))
+        reset()
+    end
+    print("PASS: 28 independent guide fixtures, hunter ammo, weapon imbues and both rogue poison exports")
+    reset()
+    db.raidPlanStrategy = "price"
+    owned, unit = {[13452]=2}, {[13452]=12,[250351]=15,[9187]=200,[9206]=300,[12460]=999}
+    local w = plan("WARRIOR:fury","raid")
+    local pair = rowByKey(w,"mongoose_grizzly")
+    assert(pair.current and G.RaidRowHint(pair,w):find("只计一次",1,true))
+    G.CheckRaidPlanRow(w,pair,true,true)
+    assertCart({[13452]=5,[250351]=5})
+    -- 3 Mongoose at 12 copper + 5 Grizzly at 15 copper.
+    assert(G.BuildUnifiedShoppingList().totalCost == 111)
+    unit[13452] = 22
+    local simulatedPrice = G.GetSupplyMarketPrice
+    G.GetSupplyMarketPrice = marketPrice
+    G.shoppingQuotes[13452], G.shoppingQuotes[250351] = {price=22,qty=9}, {price=15,qty=9}
+    local quoted = assertCart({[13452]=5,[250351]=5})
+    assert(quoted.totalCost == 141 and quoted.buyable[1].livePrice and quoted.buyable[2].livePrice)
+    G.shoppingQuotes[13452], G.shoppingQuotes[250351] = nil,nil
+    G.GetSupplyMarketPrice = simulatedPrice
+    w = selectID(w,12820)
+    w = selectID(w,12460)
+    local cart = assertCart({[13452]=5,[250351]=5,[12460]=5})
+    assert(cart.bop[1].id == 12460)
+    local search = {}
+    local previous = Auctionator
+    Auctionator = {API={v1={
+        ConvertToSearchString=function(_,t) search[t.searchString] = t.quantity; return t.searchString end,
+        CreateShoppingList=function() end,
+    }}}
+    assert(G.SavePrepAuctionatorList(cart))
+    assert(search[G.RAID_CONSUMABLES[13452].name]==3 and search[G.RAID_CONSUMABLES[250351].name]==5)
+    assert(not search[G.RAID_CONSUMABLES[12460].name])
+    Auctionator = previous
+    reset()
+    local w = plan("WARRIOR:fury","raid")
+    G.CheckRaidPlanRow(w,rowByKey(w,"mongoose_str"),true,true)
+    w = selectID(w,12451)
+    assertCart({[12451]=5,[13452]=5})
+    assert(included(w)[13452] and not included(w)[9206])
+    reset()
+    local h = plan("PALADIN:holy","dungeon")
+    h = selectID(h,13452)
+    local grey = rowByKey(h,"250351")
+    assert(G.RaidRowHint(grey,h):find("暴击已覆盖",1,true))
+    h = selectID(h,250351)
+    assertCart({[13452]=3,[250351]=3})
+    for _,id in ipairs({8410,8411,8412,8423,8424}) do
+        h=selectID(h,id)
+        G.SetRaidPlanQty(rowByKey(h,tostring(id)),99)
+        assertCart({[13452]=3,[250351]=3,[id]=1})
+    end
+    reset()
+    h=plan("PALADIN:holy","raid")
+    h=selectID(h,13452)
+    h=selectID(h,250351)
+    assertCart({[13452]=5,[250351]=5})
+    assert(included(h)[13452] and included(h)[250351])
+    local priest = included(plan("PRIEST:holy","raid"))
+    assert(priest[250348] and not priest[13452] and not priest[250351])
+    assert(db.prepRaidChecked[13452] and db.prepRaidChecked[250351])
+    -- The recommendation is for the selected rogue. When a paladin previews it,
+    -- neither the equipped mace nor the shield determines the rogue's weapons.
+    local oldClass = UnitClass
+    UnitClass = function() return "圣骑士", "PALADIN" end
+    for _, scene in ipairs({"raid", "dungeon"}) do
+        reset()
+        equippedMain, equippedOff = "blunt", nil
+        local preview = plan("ROGUE:combat",scene)
+        assert(preview.previewWeapons and not included(preview)[12643] and not included(preview)[12404])
+        assert(not next(db.prepRaidChecked))
+        for _, key in ipairs({"sharp","blunt","mixed"}) do
+            assert(G.RaidRowHint(rowByKey(preview,key),preview):find("涂毒",1,true))
+        end
+        G.CheckRaidPlanRow(preview,rowByKey(preview,"mixed"),true,true)
+        assert(db.prepRaidChecked[12404] and db.prepRaidChecked[12643])
+        local q = scene == "raid" and 5 or 3
+        assertCart({[12404]=q,[12643]=q})
+    end
+    UnitClass = oldClass
+    reset()
+    equippedMain, equippedOff = "blunt", "blunt"
+    local rogue = plan("ROGUE:combat","raid")
+    assert(not rogue.previewWeapons)
+    assert(G.RaidRowHint(rowByKey(rogue,"blunt"),rogue):find("主副手各可用一份",1,true))
+    equippedOff = "sharp"
+    rogue = plan("ROGUE:combat","raid")
+    local mixedHint = G.RaidRowHint(rogue.bySlot.stone[1],rogue)
+    assert(mixedHint:find("主手：致密平衡石",1,true) and mixedHint:find("副手：致密磨刀石",1,true))
+    assert(mixedHint:find("同时涂毒",1,true))
+    equippedOff = nil
+    rogue = plan("ROGUE:combat","raid")
+    assert(G.RaidRowHint(rowByKey(rogue,"blunt"),rogue) == "主手可用，可同时涂毒")
+    print("PASS: rogue hand-specific coating hints, real dual wield, and cross-class shopping preview")
+    reset()
+    local ret = plan("PALADIN:retribution","raid")
+    local ids = included(ret)
+    assert(ids[3824] and ids[13512] and ids[250937] and ids[12217] and (ids[13933] or ids[13935]))
+    ret = selectID(ret,3824)
+    ret = selectID(ret,12404)
+    assertCart({[12404]=5})
+    equippedMain, equippedOff = "sharp","blunt"
+    local dual = plan("ROGUE:combat","raid")
+    dual = selectID(dual,3829)
+    dual = selectID(dual,12643)
+    dual = selectID(dual,8928)
+    assertCart({[3829]=5,[12643]=5,[8928]=20})
+    dual = selectID(dual,12404)
+    assertCart({[12404]=5,[8928]=20})
+    for _, key in ipairs({"DRUID:feralcat","DRUID:feralbear"}) do
+        for _, sc in ipairs({"raid","dungeon"}) do
+            reset()
+            equippedMain = "blunt"
+            local feral = plan(key,sc)
+            assert(included(feral)[12643] and rowByKey(feral,"13442"))
+        end
+    end
+    reset()
+    db.prepIncludeP2 = true
+    h=plan("PALADIN:holy","raid")
+    assert(not G.RaidClassAllowed(G.RAID_CONSUMABLES[13442],"PALADIN"))
+    for _,id in ipairs({250949,13444,20520}) do h=selectID(h,id) end
+    assertCart({[250949]=10,[13444]=15,[20520]=10})
+    assert(G.RaidUsageHint(G.RAID_CONSUMABLES[250949])==G.RaidUsageHint(G.RAID_CONSUMABLES[13444]))
+    assert(G.RaidUsageHint(G.RAID_CONSUMABLES[20520])~=G.RaidUsageHint(G.RAID_CONSUMABLES[13444]))
+    assert(not G.RaidUsageHint(G.RAID_CONSUMABLES[19440]))
+    for _,id in ipairs({274273,274274,274275,274276}) do
+        assert(G.RaidRowHint(rowByKey(h,tostring(id)),h):find("海加尔山、海加尔峰和深穴",1,true))
+    end
+    reset()
+    db.prepRaidChecked = {[12820]=true,[12460]=true,[8410]=true,[8423]=true,[13452]=true,[250351]=true}
+    db.prepRaidQty, db.raidPlanQty = {[8410]=7}, {raid={[8410]=7},dungeon={[8410]=2}}
+    db.raidStackRulesVersion = nil
+    G.EnsurePrepDB()
+    assert(db.prepRaidChecked[8410] and not db.prepRaidChecked[8423] and not db.prepRaidChecked[12460])
+    assert(db.prepRaidQty[8410]==1 and db.raidPlanQty.dungeon[8410]==1)
+    assertCart({[8410]=1,[12820]=5,[13452]=5,[250351]=5})
+    reset()
+    plan("PALADIN:holy","raid")
+    local oldPack = db.activeRaidPackKey
+    G.SetRaidItemChecked(13452,true)
+    local key = assert(G.CreateCustomRaidPack("回归测试",true))
+    for _,id in ipairs({12820,12460,8410,8423,13452,250351}) do
+        assert(G.AddItemToActiveRaidPack(id,false))
+    end
+    local pack = G.ResolveRaidPack(key)
+    assert(pack.totalCount==4 and pack.itemSet[12460] and pack.itemSet[8423])
+    assert(not pack.itemSet[12820] and not pack.itemSet[8410])
+    G.ApplyActiveRaidPack()
+    assertCart({[12460]=5,[8423]=1,[13452]=5,[250351]=5})
+    G.ResetOrDeleteActiveRaidPack()
+    db.activeRaidPackKey=oldPack
+    reset()
+    h=plan("PRIEST:shadow","dungeon")
+    for _,id in ipairs({13454,9264,21151,12217}) do h=selectID(h,id) end
+    local food=(included(h)[13933] and 13933) or 13935
+    h=selectID(h,food)
+    assertCart({[13454]=3,[9264]=3,[21151]=5,[12217]=5,[food]=10})
+    reset()
+    G.GetPrepEffectiveOwned, G.GetSupplyMarketPrice = oldOwned, oldPrice
+    print("PASS: 448 strategy/spec/scene/optional/phase cart totals, effect stacking, both hands, zone caps, cooldowns, migration and Auctionator export")
+end
 
 local spec = {key="fixture"}
 G.GetActiveGearSpec = function() return spec end
@@ -312,6 +656,11 @@ function methods:HookScript(event, fn)
     local previous = self.scripts[event]
     self.scripts[event] = previous and function(...) previous(...); fn(...) end or fn
 end
+function methods:SetPoint(point,relative,relativePoint)
+    self.anchors = self.anchors or {}
+    self.anchors[point] = {relative,relativePoint}
+end
+function methods:ClearAllPoints() self.anchors = nil end
 function methods:SetSize(w,h) self.width,self.height=w,h end
 function methods:GetWidth() return self.width or 500 end
 function methods:GetHeight() return self.height or 490 end
@@ -325,6 +674,8 @@ function methods:Show() self.shown=true end
 function methods:Hide() self.shown=false end
 function methods:IsShown() return self.shown end
 methods.IsVisible = methods.IsShown
+methods.Play = noop
+function methods:IsPlaying() return false end
 function methods:SetText(t) self.text=t end
 function methods:GetText() return self.text or "" end
 function methods:SetFocus() self.focus = true; if self.scripts.OnEditFocusGained then self.scripts.OnEditFocusGained(self) end end
@@ -433,6 +784,27 @@ do
     G.ResetOrDeleteActiveRaidPack()
     assert(not next(db.prepRaidChecked))
 end
+do
+    local oldClass = UnitClass
+    UnitClass = function() return "圣骑士","PALADIN" end
+    equippedMain,equippedOff = "blunt",nil
+    plan("ROGUE:combat","raid")
+    G.Tabs.supply.Refresh()
+    assert(sup.mainSub.text:find("跨职业预览",1,true))
+    click(sup.catBtns[8])
+    local visible = {}
+    for _,r in ipairs(sup.rows) do
+        if r.shown and r._entry and (r._entry.hint or ""):find("涂毒",1,true) and r.line2.text==r._entry.def.desc then visible[r._entry.id]=true end
+    end
+    assert(visible[12404] and visible[12643])
+    assert(not next(db.prepRaidChecked))
+    click(sup.catBtns[8])
+    UnitClass = oldClass
+    equippedMain,equippedOff = "sharp",nil
+    plan("ROGUE:combat","raid")
+    G.Tabs.supply.Refresh()
+    assert(not sup.mainSub.text:find("跨职业预览",1,true))
+end
 local first=sup.rows[1]._entry
 click(sup.rows[1].buyBtn)
 assert(sup.headSubBtn.label.text=="返回总览" and sup.rows[1]._entry.planRow.slot==first.planRow.slot)
@@ -441,9 +813,115 @@ click(sup.headSubBtn)
 assert(sup.rows[1]._entry.checked)
 click(sup.catBtns[4]); click(sup.catBtns[4])
 assert(sup.headSubBtn.label.text=="查看清单")
+local beforeTitle, beforeCount, beforeItem = sup.mainTitle.text, sup.ovBtn.badge.text, sup.rows[1]._entry.id
+click(sup.packBtn)
+assert(sup.packBar.shown and sup.mainTitle.text==beforeTitle and sup.ovBtn.badge.text==beforeCount)
+assert(sup.packBtn.right.text:find(beforeCount,1,true) and sup.rows[1]._entry.id==beforeItem)
+assert(sup.packBtn.bar.shown and not sup.roleHeal)
+click(sup.packBtn); assert(not sup.packBar.shown and sup.mainTitle.text==beforeTitle)
 click(sup.packBtn); assert(sup.packBar.shown)
 spage.scripts.OnShow(spage); assert(not sup.packBar.shown)
-click(sup.presetDung); assert(db.raidScene=="dungeon" and sup.headSubBtn.label.text=="查看清单")
+local function chooseScene(index)
+    click(sup.sceneFilter)
+    local menu=upvalue(G.UI.ShowDropdown,"activeDropdown")
+    assert(menu.anchor==sup.sceneFilter and #menu.entries==2 and menu.blocker:IsShown())
+    for i, entry in ipairs(menu.entries) do
+        assert(menu.rows[i].check:IsShown()==(entry.text==sup.sceneFilter.label.text))
+    end
+    local label=menu.entries[index].text
+    click(menu.rows[index])
+    assert(not menu.blocker:IsShown() and sup.sceneFilter.label.text==label)
+end
+assert(sup.strategy:IsShown() and sup.strategy._kind=="primary")
+assert(sup.strategy.anchors.RIGHT[1]==sup.headSubBtn and sup.strategy.anchors.RIGHT[2]=="LEFT")
+assert(sup.sceneFilter.anchors.LEFT[1]==sup.specBtn and sup.sceneFilter.anchors.LEFT[2]=="RIGHT")
+assert(sup.mainTitle.anchors.RIGHT[1]==sup.strategy and sup.mainSub.anchors.RIGHT[1]==sup.strategy)
+chooseScene(1)
+assert(db.raidScene=="dungeon" and sup.headSubBtn.label.text=="查看清单")
+chooseScene(2)
+assert(db.raidScene=="raid" and sup.mainTitle.text==beforeTitle)
+-- Follow the visible overview button, including both directions of an actual swap.
+do
+    local oldPrice, oldDrop = G.GetSupplyMarketPrice, G.UI.ShowDropdown
+    local price = {[13452]=120, [250337]=840, [250348]=620, [250351]=480}
+    G.GetSupplyMarketPrice = function(id) return price[id], 20 end
+    local menu
+    G.UI.ShowDropdown = function(_, entries) menu=entries end
+    db.prepRaidChecked, db.prepRaidQty, db.raidPlanPicks, db.raidPlanQty = {},{},{},{}
+    local function visible(id)
+        for _,r in ipairs(sup.rows) do if r.shown and r._entry.id==id then return r end end
+        error("missing visible supply row "..id)
+    end
+    local function strategy(label)
+        click(sup.strategy)
+        for _, option in ipairs(menu) do
+            if option.text == label then option.onClick(); return end
+        end
+        error("missing strategy " .. label)
+    end
+    plan("PALADIN:holy","raid")
+    G.Tabs.supply.Refresh()
+    assert(sup.strategy.label.text=="按推荐" and not visible(250333).buyBtn.shown)
+    assert(visible(250333).line2.text:find("40",1,true))
+    assert(visible(250337).buyBtn.shown and visible(250337).buyBtn.label.text=="换选")
+    strategy("按价格")
+    assert(visible(13452) and not next(db.prepRaidChecked))
+    click(visible(13452).buyBtn)
+    assert(sup.rows[1]._entry.id==13452 and visible(250338)._entry.planRow.cost == nil)
+    assert(visible(13452).line2.text:find("敏捷",1,true) and visible(250337).line2.text:find("智力",1,true))
+    strategy("按推荐")
+    local owl = visible(250337)
+    edit(owl.quantity,"8")
+    click(owl)
+    local c = G.BuildUnifiedShoppingList()
+    assert(#c.buyable==1 and c.buyable[1].id==250337 and c.totalCost==6720)
+    strategy("按价格")
+    c=G.BuildUnifiedShoppingList()
+    assert(visible(13452) and c.buyable[1].id==250337 and c.totalCost==6720 and not db.prepRaidChecked[13452])
+    strategy("按推荐")
+    click(visible(250337).buyBtn)
+    assert(visible(250337).packActBtn.label.text=="已选用" and visible(13452).packActBtn.label.text=="选用")
+    click(visible(13452).packActBtn)
+    c=G.BuildUnifiedShoppingList()
+    assert(#c.buyable==1 and c.buyable[1].id==13452 and c.buyable[1].needQty==8 and c.totalCost==960)
+    assert(visible(13452).quantity.value==8 and not db.prepRaidChecked[250337])
+    assert(not included(plan("PALADIN:holy","dungeon"))[13452])
+    assert(included(plan("PRIEST:holy","raid"))[250348])
+    assert(included(plan("PALADIN:holy","raid"))[13452])
+    price[250337]=10
+    strategy("按价格")
+    assert(visible(250337))
+    for id in pairs(price) do price[id]=nil end
+    strategy("按价格")
+    assert(visible(250337))
+    -- Unquoted stock that already covers the target is a known zero subtotal.
+    local stock = G.GetPrepEffectiveOwned
+    G.GetPrepEffectiveOwned = function(id)
+        if id == 250351 then return 5,5,0 end
+        return stock(id)
+    end
+    strategy("按价格")
+    assert(visible(250351)._entry.planRow.cost == 0)
+    assert(db.prepRaidChecked[13452] and not db.prepRaidChecked[250351])
+    G.GetPrepEffectiveOwned = stock
+    strategy("按推荐")
+    assert(visible(13452))
+    click(sup.catBtns[6])
+    for id, value in pairs({[20520]="900", [12662]="900",[9421]="1440",[11951]="700",[11952]="394",[15723]="1050"}) do
+        local rune=visible(id)
+        assert(rune.line2.text:find(value,1,true) and not rune.line2.text:find("冷却",1,true))
+        assert(rune._entry.hint:find("冷却",1,true))
+    end
+    click(sup.headSubBtn)
+    db.prepRaidChecked, db.prepRaidQty, db.raidPlanPicks, db.raidPlanQty = {},{},{},{}
+    local warrior=plan("WARRIOR:arms","raid")
+    local old, new = rowByKey(warrior,"mongoose_str"), rowByKey(warrior,"grizzly_agi")
+    assert(old.current and G.ReplaceRaidPlanRow(warrior, old, new))
+    assert(not next(db.prepRaidChecked) and rowByKey(G.BuildRaidPlan(),"grizzly_agi").current)
+    db.raidPlanPicks={}
+    G.GetSupplyMarketPrice, G.UI.ShowDropdown = oldPrice,oldDrop
+    print("PASS: holy paladin recommendation/price plans, singleton actions, item effects, manual swaps and cart preservation")
+end
 -- Holy paladin's five-player supplies are all on the raid list, at different quantities.
 plan("PALADIN:holy","raid")
 db.prepRaidChecked = {}
@@ -451,12 +929,12 @@ G.RefreshRaidSupplies()
 G.Tabs.supply.Refresh()
 G.Tabs.supply.CheckPlan()
 local raidCount = G.prepRaidStats.checked
-click(sup.presetDung)
+chooseScene(1)
 assert(raidCount > 5 and G.prepRaidStats.checked == raidCount)
-assert(sup.ovBtn.badge.text == "五人本已选 5/5" and sup.mainSub.text:find(sup.ovBtn.badge.text, 1, true))
+assert(sup.ovBtn.badge.text == "五人本已选 6/6" and sup.mainSub.text:find(sup.ovBtn.badge.text, 1, true))
 assert(sup.packBtn.sub.text == "管理套餐")
 local smaller = sup.rows[1]._entry
-assert(smaller.checked and smaller.desc:find("清单", 1, true))
+assert(smaller.checked and smaller.desc == smaller.def.desc)
 assert(sup.catBtns[smaller.purpose].chkBadge.shown)
 assert(db.prepRaidQty[smaller.id] > G.RaidPlanQty(smaller.members[1]))
 edit(sup.rows[1].quantity, "14")
@@ -464,13 +942,15 @@ assert(db.prepRaidQty[smaller.id] == 14 and sup.rows[1]._entry.targetQty == 14)
 click(sup.rows[1])
 assert(sup.headSubBtn.label.text == "查看清单")
 assert(not sup.catBtns[smaller.purpose].chkBadge.shown and sup.catBtns[smaller.purpose].stBadge.shown)
-assert(sup.ovBtn.badge.text == "五人本已选 4/5" and sup.mainSub.text:find(sup.ovBtn.badge.text, 1, true))
+assert(sup.ovBtn.badge.text == "五人本已选 5/6" and sup.mainSub.text:find(sup.ovBtn.badge.text, 1, true))
 click(sup.catBtns[smaller.purpose], "RightButton")
 assert(sup.catBtns[smaller.purpose].chkBadge.shown and not sup.catBtns[smaller.purpose].stBadge.shown)
 C_Item.GetItemInfo, C_Item.GetItemInfoInstant, C_Item.RequestLoadItemDataByID = noop, noop, noop
 G.RankSupplies = rankLevel
 G.RankSupplies()
 click(sup.btnModeLevel)
+assert(not sup.strategy:IsShown())
+assert(sup.mainTitle.anchors.RIGHT[1]==sup.headSubBtn and sup.mainSub.anchors.RIGHT[1]==sup.headSubBtn)
 assert(sup.headSubBtn.label.text=="查看清单" and not sup.catBtns[10].shown)
 local level = sup.rows[1]._entry
 click(sup.rows[1]); assert(sup.headSubBtn.label.text == "查看清单")

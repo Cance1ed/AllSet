@@ -60,6 +60,7 @@ function G.EnsurePrepDB()
         for id, qty in pairs(db.prepRaidQty) do raidQty[id] = qty end
         db.raidPlanQty = { raid = raidQty }
     end
+    if not db.raidStackRulesVersion then G.MigrateRaidSelections(db) end
     if db.supplySubMode == nil then
         local lv = UnitLevel("player") or 1
         db.supplySubMode = (lv >= 55) and "raid" or "level"
@@ -741,67 +742,203 @@ function G.IsPlayerEngineer()
     return false
 end
 
-function G.DetectPlayerMeleeWeaponKinds()
-    local hasBladed, hasBlunt = false, false
-    for _, slot in ipairs({ 16, 17 }) do
-        local iid = GetInventoryItemID and GetInventoryItemID("player", slot)
-        if iid and C_Item and C_Item.GetItemInfoInstant then
-            local _, _, _, _, _, classID, subClassID = C_Item.GetItemInfoInstant(iid)
-            if classID == 2 and subClassID then
-                if BLADED_WEAPONS[subClassID] then hasBladed = true end
-                if BLUNT_WEAPONS[subClassID] then hasBlunt = true end
+local function WeaponKind(slot)
+    local id = GetInventoryItemID and GetInventoryItemID("player", slot)
+    local info = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+    if not (id and info) then return end
+    local _, _, _, loc, _, class, subclass = info(id)
+    if class ~= 2 or loc == "INVTYPE_RANGED" or loc == "INVTYPE_RANGEDRIGHT" then return end
+    if BLADED_WEAPONS[subclass] then return "sharp" end
+    if BLUNT_WEAPONS[subclass] then return "blunt" end
+end
+
+function G.RaidWeaponHands()
+    return WeaponKind(16), WeaponKind(17)
+end
+
+-- A rogue template on another class has two possible hands, but their weapon
+-- types cannot be inferred from the logged-in character's equipment.
+function G.RaidPlanWeaponHands(spec)
+    if spec and spec.class == "ROGUE" then
+        local _, playerClass = UnitClass("player")
+        if playerClass and playerClass ~= "ROGUE" then return "unknown", "unknown", true end
+    end
+    return G.RaidWeaponHands()
+end
+
+function G.DetectPlayerMeleeWeaponKinds(spec)
+    local main, off = G.RaidPlanWeaponHands(spec)
+    return main == "sharp" or off == "sharp", main == "blunt" or off == "blunt"
+end
+
+local stones = { [12404]="sharp", [12643]="blunt", [18262]="any", [23122]="any" }
+local function WeaponKindFor(def)
+    return stones[def.id] or (def.tags and def.tags.weapon_oil and "oil")
+end
+
+function G.RaidWeaponSlots(def, main, off)
+    local kind = WeaponKindFor(def)
+    if not kind then return end
+    return main ~= nil and (kind == "oil" or kind == "any" or main == kind or main == "unknown"),
+        off ~= nil and kind ~= "oil" and (kind == "any" or off == kind or off == "unknown")
+end
+
+function G.RaidClassAllowed(def, class)
+    return (not def.class or def.class == class) and (not def.classes or def.classes[class])
+end
+
+function G.RaidTargetQty(def, qty)
+    return math.max(1, math.min(def and def.maxQty or 200, math.floor(tonumber(qty) or (def and def.defaultQty) or 5)))
+end
+
+-- Earlier items have priority for mutually exclusive slots. Elixirs instead
+-- contribute the maximum of each stat. Drop a bottle only if every effect is covered.
+function G.ResolveRaidItems(order, main, off)
+    local keep, effects, claimed = {}, {}, {}
+    local firstMain, firstOff, numWeapons = false, false, 0
+    for _, id in ipairs(order) do
+        local def = G.RAID_CONSUMABLES[id]
+        if def and not keep[id] then
+            local mh, oh = G.RaidWeaponSlots(def, main, off)
+            local ok = true
+            if mh ~= nil then
+                ok = (numWeapons == 0 and (mh or oh)) or
+                    (numWeapons == 1 and ((mh and firstOff) or (oh and firstMain)))
+            end
+            for tag in pairs(def.tags or {}) do if claimed[tag] then ok = false end end
+            if ok then
+                keep[id] = true
+                for tag in pairs(def.tags or {}) do claimed[tag] = true end
+                if mh ~= nil then
+                    if numWeapons == 0 then firstMain, firstOff = mh, oh end
+                    numWeapons = numWeapons + 1
+                end
+                if def.effects then effects[#effects+1] = def end
             end
         end
     end
-    if not hasBladed and not hasBlunt then
-        hasBladed = true
+    for i = #effects, 1, -1 do
+        local def = effects[i]
+        local useful = false
+        for stat, value in pairs(def.effects) do
+            local best = 0
+            for _, other in ipairs(effects) do
+                if other ~= def and keep[other.id] then best = math.max(best, other.effects[stat] or 0) end
+            end
+            if value > best then useful = true; break end
+        end
+        if not useful then keep[def.id] = nil end
     end
-    return hasBladed, hasBlunt
+    return keep
 end
 
-local function SharesMutexTag(defA, defB)
-    if not (defA and defB and defA.tags and defB.tags) then return false end
-    for tag in pairs(defA.tags) do
-        if defB.tags[tag] then return true end
+-- Old shopping lists allowed multiple firewaters, zone buffs and main-hand coatings.
+-- Keep existing choices only. Delay weapon reconciliation until equipment is available.
+function G.MigrateRaidSelections(db)
+    local order, weapons = {}, {}
+    local main, off = G.RaidWeaponHands()
+    local picks = (db.raidPlanPicks or {})[(db.prepSpecKey or "") .. "/" .. (db.raidScene or "raid")] or {}
+    local function priority(id)
+        local key = picks.firewater
+        if (key == "winterfall" and id == 12820) or (key == "purified" and id == 246948)
+            or picks[tostring(id)] == tostring(id) then return 0 end
+        if id == 12460 then return 2 end
+        return 1
     end
-    return false
+    for id, on in pairs(db.prepRaidChecked) do
+        local def = G.RAID_CONSUMABLES[id]
+        if on and def then
+            if WeaponKindFor(def) then weapons[#weapons+1] = id end
+            if def.effects or (def.tags and (def.tags.blasted or def.tags.firewater)) then
+                order[#order+1] = id
+            end
+        end
+    end
+    if main and #weapons > 1 then
+        for _, id in ipairs(weapons) do order[#order+1] = id end
+    end
+    table.sort(order, function(a,b)
+        local x, y = priority(a), priority(b)
+        if x ~= y then return x < y end
+        return a < b
+    end)
+    local keep = G.ResolveRaidItems(order, main, off)
+    for _, id in ipairs(order) do if not keep[id] then db.prepRaidChecked[id] = nil end end
+    for _, id in ipairs({8410,8411,8412,8423,8424}) do
+        if db.prepRaidQty[id] then db.prepRaidQty[id] = 1 end
+        for _, quantities in pairs(db.raidPlanQty or {}) do
+            if type(quantities) == "table" and quantities[id] then quantities[id] = 1 end
+        end
+    end
+    if #weapons < 2 or main then db.raidStackRulesVersion = 1 end
 end
 
-function G.GetConflictingCheckedRaidItems(itemID)
-    local db = G.EnsurePrepDB()
-    local def = G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[itemID]
+local function RaidItemConflicts(selection, itemID, spec)
+    local def = G.RAID_CONSUMABLES[itemID]
+    if not def then return {}, false end
+    local order = {}
+    -- Only reconcile the family being edited. Looking at a potion must not
+    -- discard a weapon choice saved for another loadout.
+    for other, on in pairs(selection) do
+        local old = G.RAID_CONSUMABLES[other]
+        if on and other ~= itemID and old then
+            local related = (def.effects and old.effects) or (WeaponKindFor(def) and WeaponKindFor(old))
+            for tag in pairs(def.tags or {}) do
+                if old.tags and old.tags[tag] then related = true end
+            end
+            if related then order[#order+1] = other end
+        end
+    end
+    table.sort(order)
+    table.insert(order, 1, itemID)
+    local keep = G.ResolveRaidItems(order, G.RaidPlanWeaponHands(spec))
     local conflicts = {}
-    if not (def and def.tags) then return conflicts end
-    for otherID, isOn in pairs(db.prepRaidChecked or {}) do
-        if isOn and otherID ~= itemID then
-            local oDef = G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[otherID]
-            if SharesMutexTag(def, oDef) then
-                conflicts[#conflicts + 1] = otherID
-            end
-        end
+    if keep[itemID] then
+        for i = 2, #order do if not keep[order[i]] then conflicts[#conflicts+1] = order[i] end end
     end
-    table.sort(conflicts)
-    return conflicts
+    return conflicts, keep[itemID] == true
+end
+
+function G.GetConflictingCheckedRaidItems(itemID, spec)
+    return RaidItemConflicts(G.EnsurePrepDB().prepRaidChecked, itemID, spec)
+end
+
+function G.RaidStrategyKey(packKey)
+    return AllSetDB.raidPlanStrategy == "price" and (packKey .. "/price") or packKey
 end
 
 function G.GetRaidPackGroupChoice(packKey, groupKey)
     if not (packKey and groupKey and AllSetGlobalDB and AllSetGlobalDB.raidPackChoices) then return nil end
-    local m = AllSetGlobalDB.raidPackChoices[packKey]
+    local m = AllSetGlobalDB.raidPackChoices[G.RaidStrategyKey(packKey)]
     return m and m[groupKey] or nil
 end
 
-function G.ResolveRaidChoiceGroup(groupKey, overrideKey)
+-- A fully stocked option costs zero. A missing quote or an unowned
+-- self-provided ingredient cannot be treated as a free purchase.
+function G.RaidSupplyCost(entry, owned, price)
+    local need = math.max(0, G.RaidPlanQty(entry) - owned)
+    if need == 0 then return 0 end
+    if entry.def.bop or not price or price <= 0 then return nil end
+    return need * price
+end
+
+function G.ResolveRaidChoiceGroup(groupKey, overrideKey, spec)
     local group = G.RAID_CHOICE_GROUPS and G.RAID_CHOICE_GROUPS[groupKey]
     if not group or not group.options or #group.options == 0 then return nil end
 
+    local byPrice = AllSetDB.raidPlanStrategy == "price" and not group.matchWeapon
     local evaluated = {}
     local manualOpt = nil
     for idx, opt in ipairs(group.options) do
         local total, allPriced, anyPriced = 0, true, false
         for _, iid in ipairs(opt.items or {}) do
-            local p = G.GetSupplyMarketPrice and G.GetSupplyMarketPrice(iid)
-            if p and p > 0 then
-                total = total + p
+            local cost
+            if byPrice then
+                cost = G.RaidSupplyCost({id = iid, def = G.RAID_CONSUMABLES[iid]},
+                    G.GetPrepEffectiveOwned(iid), G.GetSupplyMarketPrice(iid))
+            end
+            if cost then
+                total = total + cost
                 anyPriced = true
             else
                 allPriced = false
@@ -824,7 +961,7 @@ function G.ResolveRaidChoiceGroup(groupKey, overrideKey)
     end
 
     if group.matchWeapon then
-        local hasBladed, hasBlunt = G.DetectPlayerMeleeWeaponKinds()
+        local hasBladed, hasBlunt = G.DetectPlayerMeleeWeaponKinds(spec)
         local winnerItems, winnerSet, winnerLabels = {}, {}, {}
         local optByItem = {}
         local isManual = (manualOpt ~= nil)
@@ -966,7 +1103,7 @@ function G.RefreshRaidSupplies()
 
         local activePackKey = G.GetActiveRaidPackKey()
         for _, gKey in ipairs(preset.raidGroups or {}) do
-            local res = G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(activePackKey, gKey))
+            local res = G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(activePackKey, gKey), spec)
             if res then
                 choiceResults[gKey] = res
                 for iid, opt in pairs(res.optByItem) do
@@ -984,7 +1121,7 @@ function G.RefreshRaidSupplies()
         end
 
         for _, gKey in ipairs(preset.dungeonGroups or {}) do
-            local res = choiceResults[gKey] or G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(activePackKey, gKey))
+            local res = choiceResults[gKey] or G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(activePackKey, gKey), spec)
             if res then
                 choiceResults[gKey] = res
                 for _, iid in ipairs(res.winnerItems or {}) do
@@ -1007,7 +1144,7 @@ function G.RefreshRaidSupplies()
     for id, def in pairs(G.RAID_CONSUMABLES or {}) do
         local isChecked = (db.prepRaidChecked[id] == true)
         local isP2 = (def.phase or 1) > 1
-        local wrongClass = (def.class ~= nil and specClass ~= nil and def.class ~= specClass)
+        local wrongClass = specClass and not G.RaidClassAllowed(def, specClass)
 
         if isP2 and not includeP2 and not isChecked then
             if coreSet[id] or altSet[id] or dungSet[id] or extraSet[id] then
@@ -1019,9 +1156,10 @@ function G.RefreshRaidSupplies()
             local tier = coreSet[id] and 1 or (altSet[id] and 2 or (dungSet[id] and 2 or (extraSet[id] and 3 or 4)))
             local cIdx = catIdxByKey[def.cat] or 6
             local meta = G.GetPrepItemMeta(id)
-            local price, ahQty = G.GetSupplyMarketPrice(id)
+            local price, ahQty
+            if not def.bop then price, ahQty = G.GetSupplyMarketPrice(id) end
             local effOwned, bagCnt, bankCnt = G.GetPrepEffectiveOwned(id)
-            local targetQty = tonumber(db.prepRaidQty[id]) or def.defaultQty or 5
+            local targetQty = G.RaidTargetQty(def, db.prepRaidQty[id])
             local needQty = math.max(0, targetQty - effOwned)
 
             local grpInfo = itemGroupMap[id]
@@ -1142,7 +1280,7 @@ function G.RefreshRaidSupplies()
 
             if isChecked then
                 checkedCnt = checkedCnt + 1
-                if needQty > 0 then
+                if needQty > 0 and not def.bop then
                     needCnt = needCnt + 1
                     estCost = estCost + entry.subtotal
                 end
@@ -1181,8 +1319,7 @@ end
 -- Role Combo Packs & Customizable Raid Packs (2-Way Synced with Category Checks)
 -------------------------------------------------------------------------------
 function G.GetDefaultRaidPackKey()
-    local specKey = G.GetActivePrepSpecKey()
-    return (G.SPEC_DEFAULT_PACK and G.SPEC_DEFAULT_PACK[specKey]) or "str_melee"
+    return G.GetActivePrepSpecKey() .. "/" .. (G.EnsurePrepDB().raidScene or "raid")
 end
 
 function G.GetCustomRaidPacks()
@@ -1201,8 +1338,24 @@ end
 
 function G.GetActiveRaidPackKey()
     local db = G.EnsurePrepDB()
+    local specKey = G.GetActivePrepSpecKey()
     local k = db.activeRaidPackKey
-    if k and ((G.RAID_ROLE_PACK_BY_KEY and G.RAID_ROLE_PACK_BY_KEY[k]) or FindCustomRaidPack(k)) then
+    if not db.activeRaidPackSpec and k and not FindCustomRaidPack(k) then
+        -- Carry explicit edits from the last active legacy role to this spec only.
+        local target = G.GetDefaultRaidPackKey()
+        for _, saved in ipairs({AllSetGlobalDB.raidPackMods, AllSetGlobalDB.raidPackChoices}) do
+            if k ~= target and saved[k] and not saved[target] then
+                saved[target] = CopyTable(saved[k])
+            end
+        end
+    end
+    if db.activeRaidPackSpec ~= specKey then
+        -- Older character saves did not record which spec selected a role pack.
+        -- Keep an explicitly saved custom pack on upgrade; roles follow the spec.
+        if db.activeRaidPackSpec or not FindCustomRaidPack(k) then k = nil end
+        db.activeRaidPackSpec = specKey
+    end
+    if k and (k == G.GetDefaultRaidPackKey() or FindCustomRaidPack(k)) then
         return k
     end
     local defKey = G.GetDefaultRaidPackKey()
@@ -1212,21 +1365,21 @@ end
 
 function G.GetRaidPackMeta(packKey)
     packKey = packKey or G.GetActiveRaidPackKey()
-    local builtin = G.RAID_ROLE_PACK_BY_KEY and G.RAID_ROLE_PACK_BY_KEY[packKey]
-    if builtin then
+    if packKey == G.GetDefaultRaidPackKey() then
+        local spec = G.GetActivePrepSpec()
         local mods = AllSetGlobalDB and AllSetGlobalDB.raidPackMods and AllSetGlobalDB.raidPackMods[packKey]
-        local ch = AllSetGlobalDB and AllSetGlobalDB.raidPackChoices and AllSetGlobalDB.raidPackChoices[packKey]
+        local key = G.RaidStrategyKey(packKey)
+        local ch = AllSetGlobalDB and AllSetGlobalDB.raidPackChoices and AllSetGlobalDB.raidPackChoices[key]
+        local picks = AllSetDB.raidPlanPicks and AllSetDB.raidPlanPicks[key]
         local isMod = ((mods and ((mods.added and next(mods.added) ~= nil) or (mods.removed and next(mods.removed) ~= nil)))
-            or (ch and next(ch) ~= nil)) and true or false
+            or (ch and next(ch) ~= nil) or (picks and next(picks) ~= nil)) and true or false
         return {
-            key = builtin.key,
-            name = builtin.name,
-            short = builtin.short or builtin.name,
-            group = builtin.group or "melee",
-            desc = builtin.desc or "",
+            key = packKey,
+            name = spec.name,
+            short = spec.name,
+            group = "spec",
             isCustom = false,
             isModified = isMod,
-            def = builtin,
         }
     end
     local cp = FindCustomRaidPack(packKey)
@@ -1236,7 +1389,7 @@ function G.GetRaidPackMeta(packKey)
             name = cp.name or "自定义套餐",
             short = cp.name or "自定义",
             group = "custom",
-            desc = "玩家自定义组合套餐（与下方 7 大分类勾选实时双向联动）",
+            desc = "玩家自定义组合套餐（与补给分类勾选实时双向联动）",
             isCustom = true,
             isModified = false,
             customObj = cp,
@@ -1245,256 +1398,43 @@ function G.GetRaidPackMeta(packKey)
     return nil
 end
 
-local function BuildFallbackPackEntry(id, def, catIdxByKey, isEng, grpRes, grpOpt)
-    local db = G.EnsurePrepDB()
-    local meta = G.GetPrepItemMeta(id)
-    local price, ahQty = G.GetSupplyMarketPrice(id)
-    local effOwned, bagCnt, bankCnt = G.GetPrepEffectiveOwned(id)
-    local targetQty = tonumber(db.prepRaidQty[id]) or def.defaultQty or 5
-    local needQty = math.max(0, targetQty - effOwned)
-    local isChecked = (db.prepRaidChecked[id] == true)
-    local cIdx = catIdxByKey[def.cat] or 7
-
-    local choiceTag, choiceKind = nil, nil
-    local fitLabel = "★ 套餐核心"
-    if grpRes then
-        if grpRes.matchWeapon then
-            fitLabel = grpRes.isManual and "★ 自选武器石" or "★ 匹配武器"
-            choiceKind = "win"
-        else
-            choiceKind = "win"
-            if grpRes.isManual then
-                choiceTag = "自选方案"
-            elseif grpRes.hasPrice and (grpRes.saveCopper or 0) > 0 then
-                choiceTag = "比价优选 · 省" .. (G.UI and G.UI.Money and G.UI.Money(grpRes.saveCopper) or "")
-            elseif grpRes.hasPrice then
-                choiceTag = "比价优选"
-            else
-                choiceTag = "互斥优选"
-            end
-        end
-    elseif def.eng then
-        fitLabel = isEng and "工程专享" or "需工程学"
-    elseif def.noEng then
-        fitLabel = "免工程可用"
-    end
-
-    return {
-        isRaidSupply = true,
-        id = id,
-        catIndex = cIdx,
-        catKey = def.cat,
-        def = def,
-        tier = 1,
-        engRank = 0,
-        isP2 = (def.phase or 1) > 1,
-        fitLabel = fitLabel,
-        choiceGroup = grpRes,
-        choiceOpt = grpOpt,
-        choiceWinner = grpRes ~= nil,
-        choiceTag = choiceTag,
-        choiceKind = choiceKind,
-        inActivePack = true,
-        item = {
-            id = id,
-            key = "raid:" .. tostring(id),
-            name = meta.name,
-            baseName = meta.baseName or meta.name,
-            link = meta.link,
-            icon = meta.icon,
-            quality = meta.quality,
-            reqLevel = meta.reqLevel,
-            price = price or 0,
-            qty = ahQty or 0,
-        },
-        desc = (meta.desc ~= "" and meta.desc) or def.desc or "",
-        price = price or 0,
-        hasPrice = (price ~= nil and price > 0),
-        livePrice = G.shoppingQuotes[id] ~= nil,
-        bagCount = bagCnt,
-        bankCount = bankCnt,
-        effOwned = effOwned,
-        targetQty = targetQty,
-        needQty = needQty,
-        subtotal = (price or 0) * needQty,
-        checked = isChecked,
-    }
-end
-
-function G.ResolveRaidPack(packKey)
-    local db = G.EnsurePrepDB()
+-- The summary and management controls describe the same rows as the supply tab.
+function G.ResolveRaidPack(packKey, ignoreMods)
     packKey = packKey or G.GetActiveRaidPackKey()
     local meta = G.GetRaidPackMeta(packKey)
-    if not meta then return nil end
-
-    local includeP2 = db.prepIncludeP2 and true or false
-    local isEng = G.IsPlayerEngineer()
-    local _, playerClass = UnitClass("player")
-    local catIdxByKey = {}
-    for _, c in ipairs(G.RAID_SUPPLY_CATS or {}) do catIdxByKey[c.key] = c.index end
-
-    local itemOrder = {}
-    local itemSet = {}
-    local itemGrpRes = {}
-    local itemGrpOpt = {}
-    local savedCopper, groupCnt = 0, 0
-
-    local function PushItem(id, grpRes, grpOpt, allowP2)
-        local def = G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[id]
-        if not def then return end
-        if not allowP2 and (def.phase or 1) > 1 and not includeP2 and not db.prepRaidChecked[id] then
-            return
+    if not meta then return end
+    local plan = G.BuildRaidPlan(packKey, ignoreMods)
+    local entries, itemSet = {}, {}
+    local checked, need, cost, groupCnt, savedCopper = 0, 0, 0, 0, 0
+    local groups = {}
+    for _, row in ipairs(plan.overview) do
+        if row.group and not groups[row.group.key] then
+            groups[row.group.key] = true
+            groupCnt = groupCnt + 1
+            if row.recommended then savedCopper = savedCopper + (row.group.saveCopper or 0) end
         end
-        if not itemSet[id] then
-            itemSet[id] = true
-            itemOrder[#itemOrder + 1] = id
-        end
-        if grpRes and not itemGrpRes[id] then
-            itemGrpRes[id] = grpRes
-            itemGrpOpt[id] = grpOpt
-        end
-    end
-
-    if meta.isCustom and meta.customObj then
-        local ids = {}
-        for id, on in pairs(meta.customObj.items or {}) do
-            if on and G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[id] then
-                ids[#ids + 1] = id
-            end
-        end
-        table.sort(ids)
-        for _, id in ipairs(ids) do
-            PushItem(id, nil, nil, true)
-        end
-    elseif meta.def then
-        local pk = meta.def
-        local mod = AllSetGlobalDB and AllSetGlobalDB.raidPackMods and AllSetGlobalDB.raidPackMods[packKey]
-        local added = (mod and mod.added) or {}
-        local removed = (mod and mod.removed) or {}
-
-        local function ConflictsWithAdded(id)
-            local def = G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[id]
-            if not (def and def.tags) then return false end
-            for aid, on in pairs(added) do
-                if on and aid ~= id then
-                    local aDef = G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[aid]
-                    if SharesMutexTag(def, aDef) then return true end
+        for _, e in ipairs(row.members) do
+            entries[#entries+1] = e
+            itemSet[e.id] = true
+            if e.checked then
+                checked = checked + 1
+                if e.needQty > 0 and not e.def.bop then
+                    need = need + 1
+                    cost = cost + e.subtotal
                 end
-            end
-            return false
-        end
-
-        for _, id in ipairs(pk.items or {}) do
-            if not removed[id] and not ConflictsWithAdded(id) then
-                PushItem(id, nil, nil, false)
-            end
-        end
-        if pk.classItems and playerClass and pk.classItems[playerClass] then
-            for _, id in ipairs(pk.classItems[playerClass]) do
-                if not removed[id] and not ConflictsWithAdded(id) then
-                    PushItem(id, nil, nil, false)
-                end
-            end
-        end
-        for _, gKey in ipairs(pk.groups or {}) do
-            local res = G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(packKey, gKey))
-            if res then
-                groupCnt = groupCnt + 1
-                if (res.saveCopper or 0) > 0 then savedCopper = savedCopper + res.saveCopper end
-                for _, iid in ipairs(res.winnerItems or {}) do
-                    if not removed[iid] and not ConflictsWithAdded(iid) then
-                        PushItem(iid, res, res.optByItem and res.optByItem[iid], false)
-                    end
-                end
-            end
-        end
-        local addedIDs = {}
-        for id, on in pairs(added) do
-            if on then addedIDs[#addedIDs + 1] = id end
-        end
-        table.sort(addedIDs)
-        for _, id in ipairs(addedIDs) do
-            PushItem(id, nil, nil, true)
-        end
-    end
-
-    local entries = {}
-    local checkedCnt, needCnt, estCost = 0, 0, 0
-    for _, id in ipairs(itemOrder) do
-        local def = G.RAID_CONSUMABLES[id]
-        local existing = G.prepRaidByID and G.prepRaidByID[id]
-        local entry
-        if existing then
-            existing.inActivePack = true
-            -- Sync active pack's choice-group comparison metadata onto the entry
-            if itemGrpRes[id] then
-                local res = itemGrpRes[id]
-                existing.choiceGroup = res
-                existing.choiceOpt = itemGrpOpt[id]
-                existing.choiceWinner = true
-                existing.choiceKind = "win"
-                if res.matchWeapon then
-                    existing.fitLabel = res.isManual and "★ 自选武器石" or "★ 匹配武器"
-                    existing.choiceTag = nil
-                else
-                    existing.fitLabel = "★ 团本核心"
-                    if res.isManual then
-                        existing.choiceTag = "自选方案"
-                    elseif res.hasPrice and (res.saveCopper or 0) > 0 then
-                        existing.choiceTag = "比价优选 · 省" .. (G.UI and G.UI.Money and G.UI.Money(res.saveCopper) or "")
-                    elseif res.hasPrice then
-                        existing.choiceTag = "比价优选"
-                    else
-                        existing.choiceTag = "互斥优选"
-                    end
-                end
-            end
-            entry = existing
-        else
-            entry = BuildFallbackPackEntry(id, def, catIdxByKey, isEng, itemGrpRes[id], itemGrpOpt[id])
-        end
-        entries[#entries + 1] = entry
-        if entry.checked then
-            checkedCnt = checkedCnt + 1
-            if (entry.needQty or 0) > 0 and not (def and def.bop) then
-                needCnt = needCnt + 1
-                estCost = estCost + (entry.subtotal or 0)
             end
         end
     end
-
-    -- Stable fixed sort in Combo Pack: toggling checkboxes NEVER moves rows!
-    table.sort(entries, function(a, b)
-        if a.catIndex ~= b.catIndex then return a.catIndex < b.catIndex end
-        local ag = (a.choiceGroup and a.choiceGroup.key) or ""
-        local bg = (b.choiceGroup and b.choiceGroup.key) or ""
-        if ag ~= bg then return ag < bg end
-        return (a.id or 0) < (b.id or 0)
-    end)
-
-    return {
-        key = packKey,
-        meta = meta,
-        entries = entries,
-        itemSet = itemSet,
-        totalCount = #entries,
-        checkedCount = checkedCnt,
-        needItems = needCnt,
-        estCost = estCost,
-        savedCopper = savedCopper,
-        groupCnt = groupCnt,
-        isCustom = meta.isCustom,
-        isModified = meta.isModified,
-    }
+    return {key=packKey, meta=meta, entries=entries, itemSet=itemSet,
+        totalCount=#entries, checkedCount=checked, needItems=need, estCost=cost,
+        isCustom=meta.isCustom, isModified=meta.isModified, groupCnt=groupCnt, savedCopper=savedCopper}
 end
 
 function G.RefreshActiveRaidPackState()
-    if G.prepRaidByID then
-        for _, e in pairs(G.prepRaidByID) do
-            e.inActivePack = false
-        end
+    local pack = G.ResolveRaidPack()
+    for id, e in pairs(G.prepRaidByID or {}) do
+        e.inActivePack = pack and pack.itemSet[id] or false
     end
-    local pack = G.ResolveRaidPack(G.GetActiveRaidPackKey())
     G.prepActivePack = pack
     return pack
 end
@@ -1506,18 +1446,10 @@ function G.ApplyActiveRaidPack()
 
     db.prepRaidChecked = {}
     local count = 0
-    for _, e in ipairs(pack.entries or {}) do
-        local def = e.def
-        if def and not def.bop then
-            local conflicts = G.GetConflictingCheckedRaidItems(e.id)
-            if #conflicts == 0 then
-                db.prepRaidChecked[e.id] = true
-                if not db.prepRaidQty[e.id] then
-                    db.prepRaidQty[e.id] = def.defaultQty or 5
-                end
-                count = count + 1
-            end
-        end
+    for _, e in ipairs(pack.entries) do
+        db.prepRaidChecked[e.id] = true
+        db.prepRaidQty[e.id] = G.RaidPlanQty(e)
+        count = count + 1
     end
     G.RefreshRaidSupplies()
     return count, pack.savedCopper or 0, pack.groupCnt or 0, pack.meta
@@ -1527,6 +1459,7 @@ function G.SelectRaidPack(packKey, applyChecks)
     local db = G.EnsurePrepDB()
     if not G.GetRaidPackMeta(packKey) then return 0, 0, 0, nil end
     db.activeRaidPackKey = packKey
+    db.activeRaidPackSpec = G.GetActivePrepSpecKey()
     if applyChecks == true then
         return G.ApplyActiveRaidPack()
     end
@@ -1541,17 +1474,22 @@ function G.AddItemToActiveRaidPack(itemID, alsoCheck)
     local meta = G.GetRaidPackMeta(packKey)
     if not meta or not (G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[itemID]) then return nil, nil end
 
+    local added
     if meta.isCustom and meta.customObj then
         meta.customObj.items = meta.customObj.items or {}
-        meta.customObj.items[itemID] = true
+        added = meta.customObj.items
     else
         AllSetGlobalDB.raidPackMods[packKey] = AllSetGlobalDB.raidPackMods[packKey] or { added = {}, removed = {} }
         local mod = AllSetGlobalDB.raidPackMods[packKey]
         mod.added = mod.added or {}
         mod.removed = mod.removed or {}
         mod.removed[itemID] = nil
-        mod.added[itemID] = true
+        added = mod.added
     end
+    local conflicts, accepted = RaidItemConflicts(added, itemID, G.GetActivePrepSpec())
+    if not accepted then return nil, {} end
+    for _, id in ipairs(conflicts) do added[id] = nil end
+    added[itemID] = true
 
     local removedConflicts = nil
     if alsoCheck == true then
@@ -1577,11 +1515,8 @@ function G.RemoveItemFromActiveRaidPack(itemID, alsoUncheck)
         local mod = AllSetGlobalDB.raidPackMods[packKey]
         mod.added = mod.added or {}
         mod.removed = mod.removed or {}
-        if mod.added[itemID] then
-            mod.added[itemID] = nil
-        else
-            mod.removed[itemID] = true
-        end
+        mod.added[itemID] = nil
+        mod.removed[itemID] = true
     end
 
     if alsoUncheck then
@@ -1611,9 +1546,7 @@ function G.SyncCheckedToActiveRaidPack()
         meta.customObj.items = checkedMap
     else
         -- Compute exact delta against built-in default resolution
-        local savedMod = AllSetGlobalDB.raidPackMods[packKey]
-        AllSetGlobalDB.raidPackMods[packKey] = nil
-        local basePack = G.ResolveRaidPack(packKey)
+        local basePack = G.ResolveRaidPack(packKey, true)
         local baseSet = (basePack and basePack.itemSet) or {}
         local newAdded, newRemoved = {}, {}
         for id in pairs(checkedMap) do
@@ -1627,7 +1560,6 @@ function G.SyncCheckedToActiveRaidPack()
         else
             AllSetGlobalDB.raidPackMods[packKey] = nil
         end
-        local _ = savedMod
     end
     G.RefreshRaidSupplies()
     return cnt, meta.name
@@ -1679,17 +1611,26 @@ function G.SetRaidPackGroupChoice(packKey, groupKey, optKey)
         end
     end
 
-    AllSetGlobalDB.raidPackChoices[packKey] = AllSetGlobalDB.raidPackChoices[packKey] or {}
+    local choiceKey = G.RaidStrategyKey(packKey)
+    AllSetGlobalDB.raidPackChoices[choiceKey] = AllSetGlobalDB.raidPackChoices[choiceKey] or {}
     if optKey == nil or optKey == "auto" then
-        AllSetGlobalDB.raidPackChoices[packKey][groupKey] = nil
-        if next(AllSetGlobalDB.raidPackChoices[packKey]) == nil then
-            AllSetGlobalDB.raidPackChoices[packKey] = nil
+        AllSetGlobalDB.raidPackChoices[choiceKey][groupKey] = nil
+        if next(AllSetGlobalDB.raidPackChoices[choiceKey]) == nil then
+            AllSetGlobalDB.raidPackChoices[choiceKey] = nil
         end
     else
-        AllSetGlobalDB.raidPackChoices[packKey][groupKey] = optKey
+        AllSetGlobalDB.raidPackChoices[choiceKey][groupKey] = optKey
     end
 
-    local newRes = G.ResolveRaidChoiceGroup(groupKey, G.GetRaidPackGroupChoice(packKey, groupKey))
+    -- Group management and candidate rows edit the same recommendation.
+    local db = G.EnsurePrepDB()
+    local picks = db.raidPlanPicks and db.raidPlanPicks[choiceKey]
+    if picks and G.prepRaidByID then
+        for _, row in ipairs(G.BuildRaidPlan(packKey).candidates) do
+            if row.group and row.group.key == groupKey then picks[row.slot] = nil end
+        end
+    end
+    local newRes = G.ResolveRaidChoiceGroup(groupKey, G.GetRaidPackGroupChoice(packKey, groupKey), G.GetActivePrepSpec())
     G.RefreshRaidSupplies()
     return newRes
 end
@@ -1705,15 +1646,18 @@ function G.ResetOrDeleteActiveRaidPack()
         if idx then
             table.remove(AllSetGlobalDB.customRaidPacks, idx)
         end
-        AllSetGlobalDB.raidPackChoices[packKey] = nil
+        AllSetGlobalDB.raidPackChoices[packKey], AllSetGlobalDB.raidPackChoices[packKey .. "/price"] = nil, nil
         db.activeRaidPackKey = G.GetDefaultRaidPackKey()
         G.RefreshRaidSupplies()
         return true, "已删除自定义套餐「" .. meta.name .. "」，切回默认角色套餐"
     else
+        if db.raidPlanPicks then
+            db.raidPlanPicks[packKey], db.raidPlanPicks[packKey .. "/price"] = nil, nil
+        end
         AllSetGlobalDB.raidPackMods[packKey] = nil
-        AllSetGlobalDB.raidPackChoices[packKey] = nil
+        AllSetGlobalDB.raidPackChoices[packKey], AllSetGlobalDB.raidPackChoices[packKey .. "/price"] = nil, nil
         G.RefreshRaidSupplies()
-        return true, "已恢复【" .. meta.name .. "】默认套餐配置（全部互斥组恢复自动最省）"
+        return true, "已恢复【" .. meta.name .. "】默认套餐配置（恢复当前筛选的默认选择）"
     end
 end
 
@@ -1721,7 +1665,8 @@ function G.SetRaidItemChecked(itemID, checked)
     local db = G.EnsurePrepDB()
     local removedNames = {}
     if checked then
-        local conflicts = G.GetConflictingCheckedRaidItems(itemID)
+        local conflicts, accepted = G.GetConflictingCheckedRaidItems(itemID)
+        if not accepted then return removedNames end
         for _, cid in ipairs(conflicts) do
             db.prepRaidChecked[cid] = nil
             local m = G.GetPrepItemMeta(cid)
@@ -1740,13 +1685,14 @@ function G.StepRaidItemQty(itemID, delta)
     local def = G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[itemID]
     local cur = tonumber(db.prepRaidQty[itemID]) or (def and def.defaultQty) or 5
     local step = (cur >= 20 and math.abs(delta) == 1) and (delta * 5) or delta
-    local nextVal = math.max(1, math.min(200, cur + step))
+    local nextVal = G.RaidTargetQty(def, cur + step)
     db.prepRaidQty[itemID] = nextVal
     G.RefreshRaidSupplies()
 end
 
 function G.ApplyRaidPreset(presetMode)
     local db = G.EnsurePrepDB()
+    local spec = G.GetActivePrepSpec()
     local specKey = G.GetActivePrepSpecKey()
     local preset = G.SPEC_CONSUMABLES and G.SPEC_CONSUMABLES[specKey]
     if not preset then return 0, 0, 0 end
@@ -1758,7 +1704,7 @@ function G.ApplyRaidPreset(presetMode)
     local pickedOrder = {}
     local function AddItem(id)
         local def = G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[id]
-        if not def or def.bop then return end
+        if not def then return end
         if (def.phase or 1) > 1 and not includeP2 then return end
         if not picked[id] then
             picked[id] = true
@@ -1775,7 +1721,7 @@ function G.ApplyRaidPreset(presetMode)
     local groupList = (presetMode == "dungeon") and preset.dungeonGroups or preset.raidGroups
     local savedCopper, groupCnt = 0, 0
     for _, gKey in ipairs(groupList or {}) do
-        local res = G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(activePackKey, gKey))
+        local res = G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(activePackKey, gKey), spec)
         if res then
             groupCnt = groupCnt + 1
             if (res.saveCopper or 0) > 0 then
@@ -1788,21 +1734,13 @@ function G.ApplyRaidPreset(presetMode)
     end
 
     local count = 0
-    for _, id in ipairs(pickedOrder) do
-        local def = G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[id]
-        if def then
-            -- Guard against accidental tag conflict inside preset
-            local conflicts = G.GetConflictingCheckedRaidItems(id)
-            if #conflicts == 0 then
-                db.prepRaidChecked[id] = true
-                if presetMode == "dungeon" then
-                    db.prepRaidQty[id] = math.max(1, math.floor((def.defaultQty or 5) * 0.5 + 0.5))
-                else
-                    db.prepRaidQty[id] = def.defaultQty or 5
-                end
-                count = count + 1
-            end
-        end
+    db.prepRaidChecked = G.ResolveRaidItems(pickedOrder, G.RaidPlanWeaponHands(spec))
+    for id in pairs(db.prepRaidChecked) do
+        local def = G.RAID_CONSUMABLES[id]
+        local qty = def.defaultQty or 5
+        if presetMode == "dungeon" then qty = math.floor(qty * 0.5 + 0.5) end
+        db.prepRaidQty[id] = G.RaidTargetQty(def, qty)
+        count = count + 1
     end
 
     G.RefreshRaidSupplies()
@@ -1836,6 +1774,8 @@ function G.BuildUnifiedShoppingList()
 
     local function AddItemNeed(itemID, qty, kind, sourceLabel, bop)
         if not itemID or (qty or 0) <= 0 then return end
+        local def = G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[itemID]
+        bop = bop or (def and def.bop)
         local row = byID[itemID]
         if not row then
             local meta = G.GetPrepItemMeta(itemID)
@@ -1865,6 +1805,7 @@ function G.BuildUnifiedShoppingList()
             byID[itemID] = row
         end
         row.totalQty = row.totalQty + qty
+        if def and def.maxQty then row.totalQty = math.min(row.totalQty, def.maxQty) end
         if bop then row.bop = true end
         if sourceLabel and not row.sourceMap[sourceLabel] then
             row.sourceMap[sourceLabel] = qty
@@ -1904,7 +1845,7 @@ function G.BuildUnifiedShoppingList()
     for id, isChecked in pairs(db.prepRaidChecked or {}) do
         if isChecked then
             local def = G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[id]
-            local qty = tonumber(db.prepRaidQty[id]) or (def and def.defaultQty) or 5
+            local qty = G.RaidTargetQty(def, db.prepRaidQty[id])
             AddItemNeed(id, qty, "raid", "团本补给", def and def.bop or false)
         end
     end
