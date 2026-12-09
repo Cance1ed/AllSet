@@ -1906,6 +1906,175 @@ local paperDollColumns = {
     {16, 17, 18},
 }
 
+-- The character sheet shares this flyout. Dress only All Set's sessions and
+-- restore the stock regions (including any pre-existing skin opacity) on close.
+local quickEquipSkinInstalled = false
+local function InstallQuickEquipSkin(flyout)
+    if quickEquipSkinInstalled then return end
+    quickEquipSkinInstalled = true
+    local grid, nav = flyout.buttonFrame, flyout.NavigationFrame
+    local muted, tiles = {}, {}
+    local panel
+
+    local function Mute(texture)
+        if not texture then return end
+        if muted[texture] == nil then muted[texture] = texture:GetAlpha() end
+        texture:SetAlpha(0)
+    end
+
+    local function PaintTile(button, glyph)
+        local tile = tiles[button]
+        if not tile then
+            tile = CreateFrame("Frame", nil, button)
+            tile:EnableMouse(false)
+            tile:SetAllPoints(button)
+            for _, edge in ipairs(UI.AddBorder(tile)) do UI.PaintAccent(edge, 0.42) end
+            tile.hover = button:CreateTexture(nil, "HIGHLIGHT")
+            tile.hover:SetAllPoints()
+            UI.PaintAccent(tile.hover, 0.20)
+            if glyph then
+                tile.label = UI.MakeLabel(tile, 15)
+                tile.label:SetPoint("CENTER")
+                tile.label:SetText(glyph)
+                UI.RegisterTitle(tile.label)
+            end
+            tiles[button] = tile
+        end
+        Mute(button:GetNormalTexture())
+        Mute(button:GetPushedTexture())
+        Mute(button:GetHighlightTexture())
+        if glyph then
+            Mute(button:GetDisabledTexture())
+            tile:SetAlpha(button:IsEnabled() and 1 or 0.35)
+        end
+        tile:Show()
+        tile.hover:Show()
+    end
+
+    hooksecurefunc("EquipmentFlyout_UpdateItems", function()
+        if not (flyout.button and flyout.button._allSetQuickEquip) then return end
+        if not panel then
+            panel = CreateFrame("Frame", nil, grid)
+            panel:EnableMouse(false)
+            panel.bg = UI.Crisp(panel:CreateTexture(nil, "BACKGROUND"))
+            panel.bg:SetAllPoints()
+            UI.AddBorder(panel)
+            UI.RegisterSurface(panel, "compact", { usePop = true, alpha = 0.98 })
+        end
+        panel:SetFrameLevel(math.max(0, grid:GetFrameLevel() - 1))
+        panel:ClearAllPoints()
+        panel:SetPoint("TOPLEFT", grid, "TOPLEFT", -3, 2)
+        panel:SetPoint("BOTTOMRIGHT", nav:IsShown() and nav or grid, "BOTTOMRIGHT", 3, -2)
+        panel:Show()
+        for i = 1, grid.numBGs do Mute(grid["bg" .. i]) end
+        for _, button in ipairs(flyout.buttons) do
+            if button:IsShown() then PaintTile(button) end
+        end
+        if nav:IsShown() then
+            Mute(nav.BottomBackground)
+            PaintTile(nav.PrevButton, "‹")
+            PaintTile(nav.NextButton, "›")
+        end
+    end)
+
+    flyout:HookScript("OnHide", function()
+        if not panel or not panel:IsShown() then return end
+        panel:Hide()
+        for _, tile in pairs(tiles) do
+            tile:Hide()
+            tile.hover:Hide()
+        end
+        for texture, alpha in pairs(muted) do
+            texture:SetAlpha(alpha)
+            muted[texture] = nil
+        end
+    end)
+end
+
+-- Share one pull tab per paper doll and let the Forever client enumerate,
+-- compare and equip the actual item at its inventory location.
+local function AttachQuickEquip(stage, slots)
+    local flyout = EquipmentFlyoutFrame
+    if not (flyout and EquipmentFlyout_Show and PaperDollFrameItemFlyoutButton_OnClick) then return end
+
+    local arrow = UI.MakeButton(stage, 14, 30, "", "subtle")
+    arrow._allSetQuickEquip = true
+    arrow.label:SetFontObject(UI.Font(10))
+    arrow._tipAnchor = "ANCHOR_RIGHT"
+    arrow._tooltipFn = function(tip) tip:SetText(arrow.slot._short .. " · 快速换装") end
+    arrow:SetFrameLevel(stage:GetFrameLevel() + 16)
+    arrow:Hide()
+
+    stage.flyoutSettings = {
+        parent = stage, anchorX = 0, anchorY = 0, verticalAnchorX = 0, verticalAnchorY = 0,
+        hideFlyoutHighlight = true, alwaysHideOnClick = true,
+        getItemsFunc = GetInventoryItemsForSlot,
+        onClickFunc = PaperDollFrameItemFlyoutButton_OnClick,
+        postGetItemsFunc = function(button, locations, count)
+            if GetInventoryItemTexture("player", button:GetID()) then
+                table.insert(locations, 1, EQUIPMENTFLYOUT_PLACEINBAGS_LOCATION)
+                return count + 1
+            end
+            return count
+        end,
+        -- A click opens this flyout until the next selection or outside click.
+        -- Inventory events already update it; the native hover poll isn't needed.
+        customFlyoutOnUpdate = function(frame) frame:SetScript("OnUpdate", nil) end,
+    }
+
+    arrow:SetScript("OnClick", function(self)
+        G.HideAllTooltips()
+        if flyout:IsShown() and flyout.button == self then
+            flyout:Hide()
+            return
+        end
+        InstallQuickEquipSkin(flyout)
+        EquipmentFlyout_Show(self)
+        if flyout:IsShown() and flyout.button == self then
+            self:SetKind("primary")
+            self:RegisterEvent("GLOBAL_MOUSE_DOWN")
+        else
+            G.Toast(self.slot._short .. "没有可换装备")
+        end
+    end)
+    arrow:SetScript("OnEvent", function(self)
+        if flyout.button == self and not self:IsMouseOver() and not flyout.buttonFrame:IsMouseOver()
+            and not (flyout.NavigationFrame:IsVisible() and flyout.NavigationFrame:IsMouseOver()) then
+            flyout:Hide()
+        end
+    end)
+    flyout:HookScript("OnHide", function()
+        arrow:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+        if arrow._kind == "primary" then arrow:SetKind("subtle") end
+    end)
+    stage:HookScript("OnHide", function()
+        if flyout.button == arrow or flyout:GetParent() == stage then flyout:Hide() end
+        arrow.slot = nil
+        arrow:Hide()
+    end)
+
+    local function ShowArrow(slot)
+        if arrow.slot == slot then return end
+        if flyout.button == arrow and flyout:IsShown() then flyout:Hide() end
+        arrow.slot = slot
+        arrow:SetID(slot._invSlot)
+        arrow.backgroundTextureName = G.EmptyInvSlotTexture(slot._invSlot)
+        local side = slot._col
+        arrow.flyoutDirection = side == 3 and "UP" or (side == 1 and "RIGHT" or "LEFT")
+        arrow.label:SetText(side == 3 and "▲" or (side == 1 and "▶" or "◀"))
+        arrow:ClearAllPoints()
+        if side == 3 then
+            arrow:SetSize(30, 14)
+            arrow:SetPoint("BOTTOM", slot, "TOP")
+        else
+            arrow:SetSize(14, 30)
+            arrow:SetPoint(side == 1 and "LEFT" or "RIGHT", slot, arrow.flyoutDirection)
+        end
+        arrow:Show()
+    end
+    for _, slot in ipairs(slots) do slot:HookScript("OnEnter", ShowArrow) end
+end
+
 function UI.BuildPaperDollSlots(stage, createSlot)
     local gear, enchant, buttons = {}, {}, {}
     for i, inv in ipairs(G.inventorySlots) do gear[inv] = i end
@@ -1919,6 +2088,7 @@ function UI.BuildPaperDollSlots(stage, createSlot)
             buttons[#buttons + 1] = b
         end
     end
+    AttachQuickEquip(stage, buttons)
     return buttons
 end
 

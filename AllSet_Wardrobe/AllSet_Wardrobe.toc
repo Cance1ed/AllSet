@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: All Set - Wardrobe Data
 ## Notes: All Set 幻化间 Beta 的外观索引，开启幻化间时自动加载。
-## Version: 2.3.8
+## Version: 2.3.9
 ## Dependencies: AllSet
 ## LoadOnDemand: 1
 Data_Wardrobe.lua

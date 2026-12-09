@@ -288,7 +288,7 @@ function M.Build(page)
     end)
     local legend = UI.MakeLabel(slotHost, 10, 0.68, 0.76, 0.86, 1)
     legend:SetPoint("BOTTOM", 0, 4)
-    legend:SetText("★ 推荐 · 左键查看 · 右键勾选")
+    legend:SetText("★ 推荐 · 左键查看 / 右键勾选 / 箭头换装")
     ---------------------------------------------------------------------------
     -- Right Glass Card: Upgrade List + Search + Sort + Dual Tooltips
     ---------------------------------------------------------------------------

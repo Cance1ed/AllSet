@@ -1,3 +1,19 @@
+# All Set 2.3.9
+
+## 中文
+
+- 附魔体检和拍卖配装现在可以直接换装。将鼠标移到装备栏位，点旁边的小箭头，即可查看可换装备并穿到该栏位。主副手、戒指和饰品都可以分别选择。换装后，附魔状态和拍卖装备的提升幅度会自动重算。
+- 换装弹层、小箭头、悬停高亮和翻页按钮跟随当前皮肤，支持现代玻璃、暴雪现代和暴雪经典。点击装备栏位仍可查看方案，右键仍可勾选购物清单。
+
+适用版本为魔兽世界无限服 1.60.1，需要 Auctionator。
+
+## English
+
+- Swap gear directly from Enchant Audit and Auction Gear. Hover over an equipment slot and click its arrow to see what you can equip there. You can target either hand, ring slot, or trinket slot individually. Enchant status and auction upgrade estimates update after the swap.
+- The equipment flyout, slot arrows, hover highlights, and paging controls now follow the active skin in Modern Glass, Blizzard Modern, and Blizzard Classic. Left-clicking a slot still opens its plan, and right-clicking still toggles its shopping list selection.
+
+For WoW Forever 1.60.1. Requires Auctionator.
+
 # All Set 2.3.8
 
 ## 中文

@@ -189,6 +189,16 @@ do
     assert(#timers == 1)
     timers[1]()
     assert(ranks == 2 and preps == 2 and draws == 1)
+    local oldGearRank, gearRanks = G.Rank, 0
+    G.Rank = function() gearRanks = gearRanks + 1 end
+    scanEvent(nil, "PLAYER_EQUIPMENT_CHANGED", 16, true)
+    scanEvent(nil, "PLAYER_EQUIPMENT_CHANGED", 17, false)
+    scanEvent(nil, "BAG_UPDATE_DELAYED")
+    assert(#timers == 2)
+    timers[2]()
+    assert(gearRanks == 1 and preps == 3 and draws == 2)
+    G.Rank = oldGearRank
+    print("PASS: changing equipped hands refreshes gear ranking, preparation data and visible UI once")
     G.RankSupplies, G.RefreshPrepData, G.RefreshUI = oldRank, oldPrep, oldUI
     AllSetWindow, C_Timer = nil, nil
     print("PASS: hidden and combat bag events defer work; demand and combat exit each rebuild once")

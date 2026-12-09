@@ -304,7 +304,7 @@ function M.Build(page)
     -- Micro legend line at bottom of PaperDoll stage
     ui.pdLegend = UI.MakeLabel(stage, 10, 0.58, 0.66, 0.78, 0.88)
     ui.pdLegend:SetPoint("BOTTOM", 0, 4)
-    ui.pdLegend:SetText(("|c%s缺|r 未附  |c%s升|r 可升  |c%s绿|r 达标 · 左键切换 / 右键勾选"):format(
+    ui.pdLegend:SetText(("|c%s缺|r未附 |c%s升|r可升 |c%s绿|r达标 · 左键查看 / 右键勾选 / 箭头换装"):format(
         UI.HEX.bad, UI.HEX.warn, UI.HEX.up))
 
     ---------------------------------------------------------------------------
