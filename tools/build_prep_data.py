@@ -54,6 +54,32 @@ for m in re.finditer(r'\[(\d+)\] = \{(.*?)\n      \},', ench_text, re.S):
             rgs.append((iid, cnt, bind_map.get(iid, 0) == 1))
     df_reagents[sid] = rgs
 
+# WoW Forever hotfix (2026-12-08) reduced these reagent counts; DungeonsForeverProf may
+# still export the old values. Source: https://www.wowhead.com/forever/news/massive-crafting-cost-nerfs-in-wow-forever-384156
+# spell -> {itemID: (old, new)}. Drop an entry once the upstream export carries the new count.
+REAGENT_HOTFIX = {
+    1249019: {11178: (4, 2)},                               # 附魔项链 - 力量
+    1249059: {11178: (8, 2), 249430: (4, 2)},               # 附魔项链 - 敏捷
+    1249057: {11178: (3, 2), 249409: (4, 2), 249430: (4, 2)},  # 附魔项链 - 法术强度
+    1249058: {11178: (5, 2)},                               # 附魔项链 - 治疗强度
+    1249060: {249409: (4, 2), 249430: (4, 2)},              # 附魔项链 - 偏斜
+    1248640: {7076: (4, 2)},                                # 附魔手套 - 超强力量
+    1213622: {12735: (2, 1), 13180: (5, 2)},                # 附魔手套 - 神圣能量
+    1213626: {12753: (2, 1)},                               # 附魔手套 - 奥术强化
+    1248607: {20725: (4, 2), 248819: (4, 2)},               # Enchant 2H Weapon - Mighty Spell Power
+    1248805: {249409: (4, 2)},                              # 附魔武器 - 启示
+}
+for sid, fixes in REAGENT_HOTFIX.items():
+    rgs = df_reagents.get(sid)
+    if rgs is None:
+        continue
+    for idx, (iid, cnt, bop) in enumerate(rgs):
+        if iid in fixes:
+            old, new = fixes[iid]
+            if cnt not in (old, new):
+                raise SystemExit(f"REAGENT_HOTFIX {sid}/{iid}: upstream count {cnt}, expected {old} or {new}")
+            rgs[idx] = (iid, new, bop)
+
 # Parse FojjiCore_BiS EnchantRows flexibly (5 to 9 fields)
 def parse_lua_row_fields(line):
     line = line.strip()

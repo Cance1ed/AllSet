@@ -53,6 +53,39 @@ do
     print("PASS: verified Chinese names survive cold caches and English API results; localized names take priority")
 end
 
+do
+    -- WoW Forever hotfix 2026-12-08 (Wowhead "Massive Crafting Cost Nerfs"): full reagent lists after the change.
+    local expected = {
+        [1249019] = {{11175,4}, {11176,10}, {11178,2}, {249410,4}, {249425,4}},      -- 附魔项链 - 力量
+        [1249059] = {{11175,2}, {11176,6}, {11178,2}, {249410,4}, {249430,2}},       -- 附魔项链 - 敏捷
+        [1249057] = {{11175,5}, {11176,8}, {11178,2}, {249409,2}, {249430,2}},       -- 附魔项链 - 法术强度
+        [1249058] = {{11175,3}, {11176,4}, {11178,2}, {249391,4}, {249424,4}},       -- 附魔项链 - 治疗强度
+        [1249060] = {{11175,8}, {11176,2}, {11178,2}, {249409,2}, {249430,2}},       -- 附魔项链 - 偏斜
+        [1248640] = {{7076,2}, {16203,8}, {20725,4}},                                -- 附魔手套 - 超强力量
+        [1213622] = {{12735,1,true}, {13180,2,true}, {14344,5}, {20725,2}},          -- 附魔手套 - 神圣能量
+        [1213626] = {{12753,1,true}, {14344,5}, {20725,2}},                          -- 附魔手套 - 奥术强化
+        [1248607] = {{7076,4}, {12808,4}, {16203,6}, {20725,2}, {248819,2}, {248820,2}}, -- Mighty Spell Power
+        [1248805] = {{11082,2}, {11083,8}, {11084,6}, {249409,2}, {249410,4}},       -- 附魔武器 - 启示
+    }
+    for spell, list in pairs(expected) do
+        local got = G.ENCHANT_DB[spell].reagents
+        assert(#got == #list, "reagent list length changed for " .. spell)
+        for i, want in ipairs(list) do
+            local rg = got[i]
+            assert(rg.id == want[1] and rg.count == want[2] and (rg.bop or false) == (want[3] or false),
+                ("hotfix reagent %d/%d: got %d x%d"):format(spell, want[1], rg.id, rg.count))
+        end
+    end
+    -- Cost estimates multiply these counts: 2 Large Radiant Shards + 2 Magenta Dye now, BoP mats excluded.
+    local oldPrice = G.GetSupplyMarketPrice
+    G.GetSupplyMarketPrice = function(id) return ({[11178]=1000, [249430]=100})[id] end
+    assert(G.GetEnchantCost(G.ENCHANT_DB[1249059]) == 2 * 1000 + 2 * 100)
+    local holyCost, _, holyBop = G.GetEnchantCost(G.ENCHANT_DB[1213622])
+    assert(holyCost == 0 and holyBop)
+    G.GetSupplyMarketPrice = oldPrice
+    print("PASS: 2026-12-08 hotfix enchant reagent counts and cost estimates")
+end
+
 AllSetDB = { onlyUpgrades = false, autoProfile = false, gearSpecKey = "ROGUE:combat" }
 G.EnsureDefaults()
 assert(AllSetDB.onlyUpgrades)
