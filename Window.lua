@@ -43,11 +43,28 @@ local lastScanLabel, lastScanAge = nil, nil
 local TAB_DEFS = {
     { key = "enchant", label = "附魔体检" },
     { key = "supply",  label = "打本补给" },
-    { key = "gear",    label = "拍卖配装" },
+    { key = "gear",    label = "拍卖配装", setting = "gearTabEnabled", defaultOn = true, fallback = "supply" },
     { key = "cart",    label = "购物清单" },
-    { key = "wardrobe", label = "幻化间 Beta" },
+    { key = "wardrobe", label = "幻化间 Beta", setting = "wardrobeBeta", fallback = "settings" },
     { key = "settings", label = "设置" },
 }
+local TAB_BY_KEY = {}
+for _, def in ipairs(TAB_DEFS) do TAB_BY_KEY[def.key] = def end
+
+function G.IsTabVisible(key)
+    local def = TAB_BY_KEY[key]
+    if not def then return false end
+    if not def.setting then return true end
+    local value = AllSetDB and AllSetDB[def.setting]
+    if value == nil then return def.defaultOn == true end
+    return value == true
+end
+
+local function ResolveTab(key)
+    local def = TAB_BY_KEY[key]
+    if def and not G.IsTabVisible(key) then return def.fallback end
+    return key
+end
 
 local CLASS_ORDER = {
     "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID",
@@ -1361,16 +1378,19 @@ local function RefreshTabStyles(instant)
     local buyN = #plan.buyable
     local ar, ag, ab = UI.Accent()
 
-    local activeBtn = nil
+    local activeBtn, tabX = nil, 0
     for _, def in ipairs(TAB_DEFS) do
         local b = tabButtons[def.key]
-        if b then
-            if def.key == "wardrobe" then b:SetShown(AllSetDB.wardrobeBeta == true) end
-            if def.key == "settings" then
-                b._tabX = AllSetDB.wardrobeBeta and 500 or 400
+        local visible = G.IsTabVisible(def.key)
+        if b then b:SetShown(visible) end
+        if b and not visible then b._over = nil end
+        if b and visible then
+            if b._tabX ~= tabX then
+                b._tabX = tabX
                 b:ClearAllPoints()
-                b:SetPoint("BOTTOMLEFT", b._tabX, 0)
+                b:SetPoint("BOTTOMLEFT", tabX, 0)
             end
+            tabX = tabX + b:GetWidth() + 2
             local badge = ""
             if def.key == "enchant" then
                 if miss > 0 then
@@ -1536,7 +1556,7 @@ local function OnQuickButtonClick()
 end
 
 function G.SelectTab(key, instant)
-    if key == "wardrobe" and not AllSetDB.wardrobeBeta then key = "settings" end
+    key = ResolveTab(key)
     if not key or not tabPages[key] then return end
     UI.HideDropdown()
     G.HideAllTooltips()
@@ -1640,7 +1660,7 @@ local function EnsureWindow()
 
     local tocVer = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("AllSet", "Version"))
         or (GetAddOnMetadata and GetAddOnMetadata("AllSet", "Version"))
-        or "2.3.6"
+        or "2.3.7"
     local verPill = UI.MakePill(header, tocVer, 16)
     verPill:SetPoint("LEFT", title, "RIGHT", 7, 0)
 
@@ -1825,7 +1845,7 @@ local function EnsureWindow()
     end
 
     -- Default tab: Endgame players (Lv >= 55) land on 附魔体检; leveling players land on 拍卖配装
-    local defaultTab = ((UnitLevel("player") or 1) >= 55) and "enchant" or "gear"
+    local defaultTab = ResolveTab(((UnitLevel("player") or 1) >= 55) and "enchant" or "gear")
     activeTab = defaultTab
 
     win:SetScript("OnShow", function()
@@ -1898,6 +1918,11 @@ function G.RefreshUI()
     if G.RefreshPrepData and not G.prepEnchantSlots then G.RefreshPrepData() end
 
     G.GetUnifiedPlan(true)
+    local visibleTab = ResolveTab(activeTab)
+    if visibleTab ~= activeTab then
+        G.SelectTab(visibleTab, true)
+        return
+    end
     RefreshTabStyles(true)
     RefreshHeaderAndFooter()
 
@@ -1909,10 +1934,11 @@ end
 G.draw = G.RefreshUI
 
 function G.ToggleWindow(targetTab)
-    if targetTab == "wardrobe" and not AllSetDB.wardrobeBeta then targetTab = "settings" end
+    local requestedTab = targetTab
+    targetTab = ResolveTab(targetTab)
     local f = EnsureWindow()
     if targetTab and tabPages[targetTab] then
-        if f:IsShown() and activeTab == targetTab then
+        if f:IsShown() and activeTab == targetTab and requestedTab == targetTab then
             if OpenAuctionHouse() and AllSetDB then AllSetDB.ahPanelOpen = false end
             f:Hide()
             return

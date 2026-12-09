@@ -604,11 +604,13 @@ function M.Build(page)
     ui.packSyncBtn:SetPoint("RIGHT", ui.packResetBtn, "LEFT", -4, 0)
     ui.packSyncBtn.label:SetFontObject(UI.Font(11))
     ui.packSyncBtn._tipTitle = "同步当前勾选为套餐"
-    ui.packSyncBtn._tipBody = "将你在各分类里当前勾选的全部补给固化保存到当前套餐（新增勾选的加入套餐，取消勾选的移出套餐）。"
+    ui.packSyncBtn._tipBody = "将当前勾选的补给保存到套餐（新增勾选的加入，取消勾选的移出）。自定义套餐同时保存每项的目标数量；未同步的修改不会在切换后保留。"
     ui.packSyncBtn:SetScript("OnClick", function()
         local cnt, nm = G.SyncCheckedToActiveRaidPack()
         if (cnt or 0) > 0 then
-            G.Toast(("已将当前勾选的 %d 项补给同步保存至【%s】套餐"):format(cnt, nm or ""), "ok")
+            local meta = G.GetRaidPackMeta()
+            local saved = meta and meta.isCustom and "补给及数量" or "补给"
+            G.Toast(("已将当前勾选的 %d 项%s保存至【%s】套餐"):format(cnt, saved, nm or ""), "ok")
         else
             G.Toast("当前未勾选任何补给，请先在下方分类勾选后再同步", "warn")
         end
@@ -737,9 +739,7 @@ function M.Build(page)
         r.quantity = UI.SetupPlanRow(r, r.buyBtn, r.inv, function(qty)
             local e = r._entry
             if e.planRow then G.SetRaidPlanQty(e.planRow, qty)
-            elseif e.isRaidSupply then
-                AllSetDB.prepRaidQty[e.id] = G.RaidTargetQty(e.def, qty)
-                G.RefreshRaidSupplies()
+            elseif e.isRaidSupply then G.SetRaidItemQty(e.id, qty)
             else G.SetPlanSlotQty(20 + e.catIndex, e.item, qty) end
         end)
 

@@ -304,8 +304,10 @@ function G.BuildRaidPlan(packKey, ignoreMods)
     return plan
 end
 
-function G.RaidPlanQty(entry)
+function G.RaidPlanQty(entry, packKey)
     local db = AllSetDB
+    local customQty = G.GetCustomRaidQuantity(entry.id, packKey)
+    if customQty ~= nil then return G.RaidTargetQty(entry.def, customQty) end
     local qty = entry.def.defaultQty or 5
     if db.raidScene == "dungeon" then qty = math.max(1, math.floor(qty / 2 + 0.5)) end
     local saved = db.raidPlanQty and db.raidPlanQty[db.raidScene or "raid"]
@@ -318,7 +320,7 @@ local function UpdateRaidPlanQty(row, value, relative)
     db.raidPlanQty[scene] = db.raidPlanQty[scene] or {}
     for _, e in ipairs(row.members) do
         local qty = G.RaidTargetQty(e.def, (relative and G.RaidPlanQty(e) or 0) + value)
-        db.raidPlanQty[scene][e.id] = qty
+        if not G.SetCustomRaidWorkingQty(e.id, qty) then db.raidPlanQty[scene][e.id] = qty end
         if db.prepRaidChecked[e.id] then db.prepRaidQty[e.id] = qty end
     end
     G.RefreshRaidSupplies()

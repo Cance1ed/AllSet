@@ -1,3 +1,19 @@
+# All Set 2.3.7
+
+## 中文
+
+- 设置新增「拍卖配装」页签开关，默认开启。隐藏后导航自动重新排列，购物清单和拍卖扫描缓存不受影响。
+- 自定义团本套餐可以独立保存补给勾选和目标数量。使用「同步已勾」或「另存当前为新套餐」保存，切换套餐时恢复已保存的勾选和数量。旧套餐与默认职业套餐保持兼容。
+
+适用版本为魔兽世界无限服 1.60.1，需要 Auctionator。
+
+## English
+
+- Added a per-character setting to hide the Auction Gear tab. It is enabled by default. Hiding the tab reflows navigation without changing shopping-list items or cached auction scans.
+- Custom raid packs now save selected consumables and their target quantities per pack. Sync the current selection or save it as a new pack; switching to a custom pack restores its saved selections and quantities. Existing packs and default spec presets remain compatible.
+
+For WoW Forever 1.60.1. Requires Auctionator.
+
 # All Set 2.3.6
 
 ## 中文

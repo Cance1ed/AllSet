@@ -1086,6 +1086,8 @@ function G.RefreshRaidSupplies()
     local db = G.EnsurePrepDB()
     local specKey = G.GetActivePrepSpecKey()
     local spec = G.GetActivePrepSpec()
+    local activePackKey = G.GetActiveRaidPackKey()
+    local customPack = G.GetRaidPackMeta(activePackKey)
     local specClass = spec and spec.class or nil
     local preset = G.SPEC_CONSUMABLES and G.SPEC_CONSUMABLES[specKey]
     local includeP2 = db.prepIncludeP2 and true or false
@@ -1101,7 +1103,6 @@ function G.RefreshRaidSupplies()
         for _, id in ipairs(preset.dungeon or {}) do dungSet[id] = true end
         for _, id in ipairs(preset.extra or {}) do extraSet[id] = true end
 
-        local activePackKey = G.GetActiveRaidPackKey()
         for _, gKey in ipairs(preset.raidGroups or {}) do
             local res = G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(activePackKey, gKey), spec)
             if res then
@@ -1159,7 +1160,11 @@ function G.RefreshRaidSupplies()
             local price, ahQty
             if not def.bop then price, ahQty = G.GetSupplyMarketPrice(id) end
             local effOwned, bagCnt, bankCnt = G.GetPrepEffectiveOwned(id)
-            local targetQty = G.RaidTargetQty(def, db.prepRaidQty[id])
+            local savedQty = db.prepRaidQty[id]
+            if customPack and customPack.isCustom and (not isChecked or savedQty == nil) then
+                savedQty = G.RaidPlanQty({id = id, def = def})
+            end
+            local targetQty = G.RaidTargetQty(def, savedQty)
             local needQty = math.max(0, targetQty - effOwned)
 
             local grpInfo = itemGroupMap[id]
@@ -1329,11 +1334,59 @@ end
 
 local function FindCustomRaidPack(packKey)
     if not packKey then return nil, nil end
-    local list = G.GetCustomRaidPacks()
+    local list = AllSetGlobalDB and AllSetGlobalDB.customRaidPacks or {}
     for i, cp in ipairs(list) do
         if cp and cp.key == packKey then return cp, i end
     end
     return nil, nil
+end
+
+-- Keep custom-pack edits in the current character's working list until they
+-- are saved. Switching back to a built-in plan restores its original cart.
+local function LeaveCustomRaidPack(db)
+    local work = db.raidPackWorking
+    if not work then return end
+    db.prepRaidChecked, db.prepRaidQty = work.baseChecked, work.baseQty
+    db.raidPackWorking = nil
+end
+
+local function BeginCustomRaidPack(db, packKey)
+    local work = db.raidPackWorking
+    if work and work.key == packKey then return work, false end
+    if not work then
+        work = {baseChecked = db.prepRaidChecked, baseQty = db.prepRaidQty}
+        db.raidPackWorking = work
+    end
+    work.key, work.qty = packKey, {}
+    db.prepRaidChecked, db.prepRaidQty = {}, {}
+    return work, true
+end
+
+function G.GetCustomRaidQuantity(itemID, packKey)
+    local db = AllSetDB
+    packKey = packKey or db.activeRaidPackKey
+    if not packKey then return end
+    local work = db.raidPackWorking
+    if work and work.key == packKey and work.qty[itemID] ~= nil then return work.qty[itemID] end
+    local pack = FindCustomRaidPack(packKey)
+    if pack and pack.items and pack.items[itemID] and type(pack.qty) == "table" then return pack.qty[itemID] end
+end
+
+function G.SetCustomRaidWorkingQty(itemID, qty)
+    local db = G.EnsurePrepDB()
+    local key = G.GetActiveRaidPackKey()
+    if not FindCustomRaidPack(key) then return false end
+    local work = db.raidPackWorking
+    if not work then
+        -- An old character may log in with a custom pack already selected.
+        -- Keep its existing selections but isolate later custom edits.
+        local checked, quantities = db.prepRaidChecked, db.prepRaidQty
+        work = BeginCustomRaidPack(db, key)
+        for id, value in pairs(checked) do db.prepRaidChecked[id] = value end
+        for id, value in pairs(quantities) do db.prepRaidQty[id] = value end
+    end
+    work.qty[itemID] = qty
+    return true
 end
 
 function G.GetActiveRaidPackKey()
@@ -1355,9 +1408,10 @@ function G.GetActiveRaidPackKey()
         if db.activeRaidPackSpec or not FindCustomRaidPack(k) then k = nil end
         db.activeRaidPackSpec = specKey
     end
-    if k and (k == G.GetDefaultRaidPackKey() or FindCustomRaidPack(k)) then
+    if k and FindCustomRaidPack(k) then
         return k
     end
+    LeaveCustomRaidPack(db)
     local defKey = G.GetDefaultRaidPackKey()
     db.activeRaidPackKey = defKey
     return defKey
@@ -1457,10 +1511,22 @@ end
 
 function G.SelectRaidPack(packKey, applyChecks)
     local db = G.EnsurePrepDB()
-    if not G.GetRaidPackMeta(packKey) then return 0, 0, 0, nil end
+    local meta = G.GetRaidPackMeta(packKey)
+    if not meta then return 0, 0, 0, nil end
+    local changed
+    if meta.isCustom then
+        local _
+        _, changed = BeginCustomRaidPack(db, packKey)
+    else
+        LeaveCustomRaidPack(db)
+    end
     db.activeRaidPackKey = packKey
     db.activeRaidPackSpec = G.GetActivePrepSpecKey()
-    if applyChecks == true then
+    if meta.isCustom and changed then
+        -- Resolve against current eligibility, not the previous pack's rows.
+        G.RefreshRaidSupplies()
+        return G.ApplyActiveRaidPack()
+    elseif applyChecks == true then
         return G.ApplyActiveRaidPack()
     end
     G.RefreshRaidSupplies()
@@ -1488,8 +1554,16 @@ function G.AddItemToActiveRaidPack(itemID, alsoCheck)
     end
     local conflicts, accepted = RaidItemConflicts(added, itemID, G.GetActivePrepSpec())
     if not accepted then return nil, {} end
-    for _, id in ipairs(conflicts) do added[id] = nil end
+    local packQty = meta.isCustom and type(meta.customObj.qty) == "table" and meta.customObj.qty
+    for _, id in ipairs(conflicts) do
+        added[id] = nil
+        if packQty then packQty[id] = nil end
+    end
     added[itemID] = true
+    if packQty and packQty[itemID] == nil then
+        local def = G.RAID_CONSUMABLES[itemID]
+        packQty[itemID] = G.RaidPlanQty({id = itemID, def = def})
+    end
 
     local removedConflicts = nil
     if alsoCheck == true then
@@ -1510,6 +1584,7 @@ function G.RemoveItemFromActiveRaidPack(itemID, alsoUncheck)
         if meta.customObj.items then
             meta.customObj.items[itemID] = nil
         end
+        if type(meta.customObj.qty) == "table" then meta.customObj.qty[itemID] = nil end
     else
         AllSetGlobalDB.raidPackMods[packKey] = AllSetGlobalDB.raidPackMods[packKey] or { added = {}, removed = {} }
         local mod = AllSetGlobalDB.raidPackMods[packKey]
@@ -1524,6 +1599,18 @@ function G.RemoveItemFromActiveRaidPack(itemID, alsoUncheck)
     end
     G.RefreshRaidSupplies()
     return meta.name
+end
+
+local function SnapshotRaidPackQty(db, items)
+    local quantities = {}
+    for id in pairs(items) do
+        local def = G.RAID_CONSUMABLES[id]
+        if def then
+            local qty = db.prepRaidChecked[id] and db.prepRaidQty[id]
+            quantities[id] = G.RaidTargetQty(def, qty or G.RaidPlanQty({id = id, def = def}))
+        end
+    end
+    return quantities
 end
 
 function G.SyncCheckedToActiveRaidPack()
@@ -1544,6 +1631,7 @@ function G.SyncCheckedToActiveRaidPack()
 
     if meta.isCustom and meta.customObj then
         meta.customObj.items = checkedMap
+        meta.customObj.qty = SnapshotRaidPackQty(db, checkedMap)
     else
         -- Compute exact delta against built-in default resolution
         local basePack = G.ResolveRaidPack(packKey, true)
@@ -1588,10 +1676,14 @@ function G.CreateCustomRaidPack(name, fromCurrentChecked)
     end
 
     local list = AllSetGlobalDB.customRaidPacks
-    local key = ("custom_%d_%d"):format(time(), #list + 1)
-    list[#list + 1] = { key = key, name = name, items = items }
-    db.activeRaidPackKey = key
-    G.RefreshRaidSupplies()
+    local stamp, suffix = time(), #list + 1
+    local key = ("custom_%d_%d"):format(stamp, suffix)
+    while FindCustomRaidPack(key) do
+        suffix = suffix + 1
+        key = ("custom_%d_%d"):format(stamp, suffix)
+    end
+    list[#list + 1] = { key = key, name = name, items = items, qty = SnapshotRaidPackQty(db, items) }
+    G.SelectRaidPack(key, true)
     return key, cnt
 end
 
@@ -1647,8 +1739,7 @@ function G.ResetOrDeleteActiveRaidPack()
             table.remove(AllSetGlobalDB.customRaidPacks, idx)
         end
         AllSetGlobalDB.raidPackChoices[packKey], AllSetGlobalDB.raidPackChoices[packKey .. "/price"] = nil, nil
-        db.activeRaidPackKey = G.GetDefaultRaidPackKey()
-        G.RefreshRaidSupplies()
+        G.SelectRaidPack(G.GetDefaultRaidPackKey(), false)
         return true, "已删除自定义套餐「" .. meta.name .. "」，切回默认角色套餐"
     else
         if db.raidPlanPicks then
@@ -1673,6 +1764,10 @@ function G.SetRaidItemChecked(itemID, checked)
             removedNames[#removedNames + 1] = (m and m.name) or ("#" .. tostring(cid))
         end
         db.prepRaidChecked[itemID] = true
+        if FindCustomRaidPack(G.GetActiveRaidPackKey()) then
+            local def = G.RAID_CONSUMABLES[itemID]
+            db.prepRaidQty[itemID] = G.RaidPlanQty({id = itemID, def = def})
+        end
     else
         db.prepRaidChecked[itemID] = nil
     end
@@ -1680,14 +1775,21 @@ function G.SetRaidItemChecked(itemID, checked)
     return removedNames
 end
 
+function G.SetRaidItemQty(itemID, qty)
+    local db = G.EnsurePrepDB()
+    local def = G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[itemID]
+    qty = G.RaidTargetQty(def, qty)
+    G.SetCustomRaidWorkingQty(itemID, qty)
+    db.prepRaidQty[itemID] = qty
+    G.RefreshRaidSupplies()
+end
+
 function G.StepRaidItemQty(itemID, delta)
     local db = G.EnsurePrepDB()
     local def = G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[itemID]
     local cur = tonumber(db.prepRaidQty[itemID]) or (def and def.defaultQty) or 5
     local step = (cur >= 20 and math.abs(delta) == 1) and (delta * 5) or delta
-    local nextVal = G.RaidTargetQty(def, cur + step)
-    db.prepRaidQty[itemID] = nextVal
-    G.RefreshRaidSupplies()
+    G.SetRaidItemQty(itemID, cur + step)
 end
 
 function G.ApplyRaidPreset(presetMode)

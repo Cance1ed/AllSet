@@ -5,7 +5,8 @@ G.Tabs.settings = M
 
 local options = {
     { key = "showPlayerModels", name = "3D 人物预览", description = "在附魔体检、拍卖配装和幻化试衣镜中显示角色模型。" },
-    { key = "wardrobeBeta", name = "幻化间 Beta", description = "启用外观库、NPC 穿搭、玩家收藏和地图追踪。" },
+    { key = "wardrobeBeta", tab = "wardrobe", name = "幻化间 Beta", description = "启用外观库、NPC 穿搭、玩家收藏和地图追踪。" },
+    { key = "gearTabEnabled", tab = "gear", name = "拍卖配装", description = "显示拍卖配装入口，不影响购物清单或扫描缓存。" },
 }
 
 local function SetOption(key, value)
@@ -13,7 +14,9 @@ local function SetOption(key, value)
     local studio = G.Tabs.wardrobe
     if key == "wardrobeBeta" then G.Wardrobe.ApplyEnabled() end
     if key == "showPlayerModels" then UI.ApplyPlayerModelSetting() end
-    if not value and studio and studio.ReleasePreview then studio.ReleasePreview() end
+    if not value and (key == "wardrobeBeta" or key == "showPlayerModels") and studio and studio.ReleasePreview then
+        studio.ReleasePreview()
+    end
     G.RefreshUI()
 end
 
@@ -44,5 +47,12 @@ function M.Build(page)
 end
 
 function M.Refresh()
-    for key, switch in pairs(switches) do switch:SetChecked(AllSetDB[key] == true, false) end
+    for _, option in ipairs(options) do
+        local switch = switches[option.key]
+        if switch then
+            local enabled = (option.tab and G.IsTabVisible(option.tab))
+                or (not option.tab and AllSetDB[option.key] == true)
+            switch:SetChecked(enabled, false)
+        end
+    end
 end
