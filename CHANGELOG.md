@@ -1,3 +1,23 @@
+# All Set 2.3.8
+
+## 中文
+
+- 附魔体检按 Wowhead 无限服指南更新了 28 个专精的方案，区分单手、双手和副手。神圣骑士双手首选强效治疗能量（+100 治疗、+34 法伤），单手首选启示。指南未列出适用附魔时，总览会显示「换选」中的第一项可用附魔，标为「部位备选」。
+- 附魔总览新增「按推荐 / 按价格」。按价格只比较首选和合适的次选，报价不全时沿用首选。切换模式会保留手动勾选的购物清单。补给和附魔页的下拉菜单会完整显示选项名称。
+- 当前装备的附魔已满足目标时，附魔总览和换选页会显示「已满足」，单买、购物清单和代工喊话都会扣除已完成的那一份。目标设为 2 时，只需再准备 1 份。
+- 核对了无限服附魔的效果数值、配方材料和任务兑换费用，修正了部分治疗加成显示及秘药名称。
+
+适用版本为魔兽世界无限服 1.60.1，需要 Auctionator。
+
+## English
+
+- Updated enchant plans for all 28 specializations using Wowhead’s WoW Forever guides, with separate choices for one-handers, two-handers and off-hands. Holy Paladins now get Mighty Healing Power (+100 healing, +34 spell damage) on two-handers and Revelation on one-handers. When a guide has no applicable entry, the overview shows the first available alternative from the slot picker.
+- Added recommended and price-based enchant plans. Price mode compares the first choice with a suitable runner-up and keeps the first choice when quotes are incomplete. Switching modes preserves items already checked for purchase. Dropdowns on the enchant and consumable pages now show their full option names.
+- An enchant already on the equipped item counts toward the target. The overview and slot picker show when the target is met. Single-item searches, the shopping list and enchanter requests all use the remaining quantity. A target of two requires just one more application when one is already in place.
+- Reviewed Forever enchant effects, reagents and quest turn-in fees. Corrected several healing totals and arcanum names.
+
+For WoW Forever 1.60.1. Requires Auctionator.
+
 # All Set 2.3.7
 
 ## 中文

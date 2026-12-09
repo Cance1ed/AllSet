@@ -507,9 +507,9 @@ function M.Build(page)
             OpenPurpose(0)
         end
         UI.ShowDropdown(self, {
-            {text = "按推荐", sub = "优先使用当前专精的推荐补给", checked = db.raidPlanStrategy ~= "price",
+            {text = "按推荐", sub = "优先选用当前专精的推荐补给", checked = db.raidPlanStrategy ~= "price",
                 onClick = function() selectMode(nil) end},
-            {text = "按价格", sub = "同一用途按补齐小计选，缺报价时优先推荐", checked = db.raidPlanStrategy == "price",
+            {text = "按价格", sub = "按补齐小计比较，缺价沿用推荐", checked = db.raidPlanStrategy == "price",
                 onClick = function() selectMode("price") end},
         }, 260)
     end)

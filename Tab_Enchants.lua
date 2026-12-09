@@ -41,6 +41,7 @@ local function FormatReagentsFull(ench, qty)
             local nm = m and m.name or ("#" .. tostring(rg.id))
             parts[#parts + 1] = ("%s×%d%s"):format(nm, (rg.count or 1) * qty, rg.bop and "[拾绑]" or "")
         end
+        if ench.questFee then table.insert(parts, 1, "任务费用 " .. UI.Money(ench.questFee * qty, true)) end
         return "材料：" .. table.concat(parts, " · ")
     end
     return ench.hint or "声望/任务兑换"
@@ -184,16 +185,18 @@ function M.Build(page)
     resetBtn:SetPoint("RIGHT", -8, 0)
     resetBtn.label:SetFontObject(UI.Font(11))
     resetBtn._tipTitle = "清空所有筛选"
-    resetBtn._tipBody = "返回全部位默认最优附魔总览，关闭「仅缺附魔」「含P2+」，恢复默认扣减库存。"
+    resetBtn._tipBody = "恢复当前专精的推荐附魔，关闭「仅缺附魔」「含P2+」，恢复默认扣减库存。"
     resetBtn:SetScript("OnClick", function()
         local db = G.EnsurePrepDB()
         selectedSlot = 0
         scrollOffset = 0
         db.prepHideOkEnchants = false
         db.prepIncludeP2 = false
+        db.enchantPlanStrategy = nil
         db.prepDeductOwned = true
         G.RefreshPrepData()
-        G.Toast("已清空筛选，恢复全部位默认最优总览", "ok")
+        G.RefreshUI()
+        G.Toast("已清空筛选，恢复专精推荐", "ok")
     end)
     ui.resetBtn = resetBtn
 
@@ -326,10 +329,29 @@ function M.Build(page)
     ui.headActRight:SetScript("OnClick", function()
         if selectedSlot > 0 then
             local row = G.prepEnchantSlots and G.prepEnchantSlots[selectedSlot]
-            if row and row.selected then G.SearchSingleEnchant(row.selected.ench, G.GetPlanSlotQty(row.key, row.selected.spell)) end
+            if row and row.selected then G.SearchSingleEnchant(row.selected.ench, nil, row) end
         else
             G.SelectTab("cart", false)
         end
+    end)
+
+    ui.strategy = UI.AddChevron(UI.MakeButton(head, 76, 24, "按推荐", "primary"))
+    ui.strategy:SetPoint("RIGHT", ui.headActRight, "LEFT", -6, 0)
+    ui.strategy.label:SetFontObject(UI.Font(11))
+    ui.strategy:SetScript("OnClick", function(self)
+        local db = G.EnsurePrepDB()
+        local function selectMode(mode)
+            db.enchantPlanStrategy = mode
+            scrollOffset = 0
+            G.RefreshEnchantAudit()
+            G.RefreshUI()
+        end
+        UI.ShowDropdown(self, {
+            {text = "按推荐", sub = "优先选用专精指南首选", checked = db.enchantPlanStrategy ~= "price",
+                onClick = function() selectMode(nil) end},
+            {text = "按价格", sub = "在首选与次选之间比较完整报价", checked = db.enchantPlanStrategy == "price",
+                onClick = function() selectMode("price") end},
+        }, 275)
     end)
 
     ui.headBackBtn = UI.MakeButton(head, 86, 24, "← 返回全局", "primary")
@@ -449,7 +471,7 @@ function M.Build(page)
         end)
         r:SetScript("OnClick", function(self, btn)
             if self._mode == "detail" and btn == "RightButton" and self._cand then
-                G.SearchSingleEnchant(self._cand.ench, G.GetPlanSlotQty(self._slotRow.key, self._cand.spell))
+                G.SearchSingleEnchant(self._cand.ench, nil, self._slotRow)
             elseif self.check:IsShown() then self.check:Toggle() end
         end)
         r.actBtn:SetScript("OnClick", function()
@@ -458,7 +480,7 @@ function M.Build(page)
                 scrollOffset = 0
                 G.RefreshUI()
             elseif r._mode == "detail" and r._cand then
-                G.SearchSingleEnchant(r._cand.ench, G.GetPlanSlotQty(r._slotRow.key, r._cand.spell))
+                G.SearchSingleEnchant(r._cand.ench, nil, r._slotRow)
             end
         end)
         r:Hide()
@@ -505,7 +527,7 @@ function M.Refresh()
     ui.swP2:SetChecked(db.prepIncludeP2, false)
     ui.swHideOk:SetChecked(db.prepHideOkEnchants, false)
 
-    local hasFilter = (selectedSlot > 0) or db.prepHideOkEnchants or db.prepIncludeP2 or (not db.prepDeductOwned)
+    local hasFilter = (selectedSlot > 0) or db.prepHideOkEnchants or db.prepIncludeP2 or (not db.prepDeductOwned) or db.enchantPlanStrategy == "price"
     ui.resetBtn:SetKind(hasFilter and "default" or "subtle")
 
     -- Left Card Header & PaperDoll Layout
@@ -594,6 +616,8 @@ function M.Refresh()
     local items = {}
     local slotRow = (selectedSlot > 0) and (G.prepEnchantSlots and G.prepEnchantSlots[selectedSlot]) or nil
 
+    ui.strategy:SetShown(not slotRow)
+    ui.strategy.label:SetText(db.enchantPlanStrategy == "price" and "按价格" or "按推荐")
     if slotRow then
         ui.mainTitle:ClearAllPoints()
         ui.mainTitle:SetPoint("TOPLEFT", 14, -9)
@@ -608,19 +632,19 @@ function M.Refresh()
             slotRow.curEnchName and (" (" .. slotRow.curEnchName .. ")") or ""))
         ui.headBackBtn:Show()
         ui.headActRight.label:SetText("单买此附魔")
-        ui.headActRight:SetEnabled(slotRow.selected ~= nil)
+        ui.headActRight:SetEnabled(slotRow.selected ~= nil and G.GetEnchantNeedQty(slotRow, slotRow.selected.ench) > 0)
         for _, cand in ipairs(slotRow.candidates or {}) do
             items[#items + 1] = { mode = "detail", slotRow = slotRow, cand = cand }
         end
     else
         ui.mainTitle:ClearAllPoints()
         ui.mainTitle:SetPoint("TOPLEFT", 14, -9)
-        ui.mainTitle:SetPoint("RIGHT", ui.headActRight, "LEFT", -8, 0)
+        ui.mainTitle:SetPoint("RIGHT", ui.strategy, "LEFT", -8, 0)
         ui.mainSub:ClearAllPoints()
         ui.mainSub:SetPoint("TOPLEFT", ui.mainTitle, "BOTTOMLEFT", 0, -4)
-        ui.mainSub:SetPoint("RIGHT", ui.headActRight, "LEFT", -8, 0)
-        ui.mainTitle:SetText(("全局最优附魔方案 · %s"):format(spec and spec.name or ""))
-        ui.mainSub:SetText(("|c%s达标 %d|r · |c%s可升级 %d|r · |c%s未附魔 %d|r · 已勾选 %d 项（已列出最优附魔与所需材料）"):format(
+        ui.mainSub:SetPoint("RIGHT", ui.strategy, "LEFT", -8, 0)
+        ui.mainTitle:SetText(("全身附魔方案 · %s"):format(spec and spec.name or ""))
+        ui.mainSub:SetText(("|c%s达标 %d|r · |c%s可升级 %d|r · |c%s未附魔 %d|r · 已勾选 %d 项"):format(
             UI.HEX.up, stats.ok, UI.HEX.warn, stats.alt, UI.HEX.bad, stats.missing, stats.checked))
         ui.headBackBtn:Hide()
         ui.headActRight.label:SetText("合并清单/喊话")
@@ -651,6 +675,8 @@ function M.Refresh()
             r._slotRow = entry.slotRow
             local candidate = entry.cand or r._slotRow.selected
             local qty = candidate and G.GetPlanSlotQty(r._slotRow.key, candidate.spell) or 1
+            local need = candidate and G.GetEnchantNeedQty(r._slotRow, candidate.ench, qty) or 0
+            r.actBtn:SetEnabled(entry.mode == "overview" or need > 0)
             local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
             r.bg:SetColorTexture(z[1], z[2], z[3], z[4])
 
@@ -670,12 +696,11 @@ function M.Refresh()
                     r.icon:SetItem(sel.ench.itemID, sel.ench.itemID and ("item:" .. sel.ench.itemID) or nil, sel.icon, sr.enchantable and 2 or 0, not sr.enchantable)
                     local p2Tag = (sel.ench.phase or 1) >= 2 and (" |c%s[P2]|r"):format(UI.HEX.warn) or ""
                     local statBadge = (sel.stats ~= "" and (" |c%s(%s)|r"):format(UI.HEX.up, sel.stats)) or ""
-                    local customTag = (sel.rank and sel.rank > 1) and (" |c%s自选|r"):format(UI.AccentHex(0.24)) or ""
+                    local choice = sr.manualPick and "自选" or (sel.tier == "fallback" and "部位备选")
+                        or (sel.rank == 2 and "次选")
+                    local customTag = choice and (" |c%s%s|r"):format(UI.AccentHex(0.24), choice) or ""
                     r.line1:SetText(("|c%s[%s]|r %s%s%s%s  %s"):format(
                         UI.HEX.dim, sr.slotShort, sel.name, statBadge, customTag, p2Tag, StatusTag(sr.status)))
-                    r.line2:SetText(FormatReagentsFull(sel.ench, qty))
-                    r.price:SetText(sel.hasPrice and UI.Money(sel.cost * qty, true) or ("|c%s—|r"):format(UI.HEX.dim))
-                    r.kind:SetText(KindBadge(sel.ench) .. (sel.hasBop and (" |c%s拾绑|r"):format(UI.HEX.warn) or ""))
                     r.check:SetShown(sr.enchantable)
                     r.check:SetChecked(sr.checked)
                     r.actBtn:Show()
@@ -687,7 +712,8 @@ function M.Refresh()
                     r.price:SetText("")
                     r.kind:SetText("")
                     r.check:Hide()
-                    r.actBtn:Hide()
+                    r.actBtn:SetShown(sr.enchantable and #(sr.candidates or {}) > 0)
+                    r.actBtn.label:SetText("换选")
                 end
             else
                 local sr = entry.slotRow
@@ -703,17 +729,29 @@ function M.Refresh()
                     r.bar:Hide()
                 end
                 r.icon:SetItem(c.ench.itemID, c.ench.itemID and ("item:" .. c.ench.itemID) or nil, c.icon, isPicked and 3 or 2, false)
-                local rankTag = c.rank == 1 and (" |c%s★ 最优|r"):format(UI.HEX.gold) or (c.isGuide and (" |c%s备选|r"):format(UI.AccentHex(0.22)) or "")
+                local tag = c.isGuide and (c.rank == 1 and "★ 指南首选" or "指南备选")
+                    or (c.tier == "fallback" and "部位备选")
+                    or (c.tier == "budget" and "同效果次选" or "手动备选")
+                local rankTag = (" |c%s%s|r"):format(c.isGuide and c.rank == 1 and UI.HEX.gold or UI.AccentHex(0.22), tag)
                 local p2Tag = (c.ench.phase or 1) >= 2 and (" |c%s[P2]|r"):format(UI.HEX.warn) or ""
                 local statBadge = (c.stats ~= "" and (" |c%s(%s)|r"):format(UI.HEX.up, c.stats)) or ""
                 r.line1:SetText(c.name .. statBadge .. rankTag .. p2Tag)
-                r.line2:SetText(FormatReagentsFull(c.ench, qty))
-                r.price:SetText(c.hasPrice and UI.Money(c.cost * qty, true) or ("|c%s—|r"):format(UI.HEX.dim))
-                r.kind:SetText(KindBadge(c.ench) .. (c.hasBop and (" |c%s拾绑|r"):format(UI.HEX.warn) or ""))
                 r.check:SetShown(sr.enchantable)
-                r.check:SetChecked(isPicked and sr.checked)
+                r.check:SetChecked(c == sr.cartCandidate)
                 r.actBtn:Show()
-                r.actBtn.label:SetText("单买")
+                r.actBtn.label:SetText(need > 0 and "单买" or "已满足")
+            end
+            if candidate then
+                if need == 0 then
+                    r.price:SetText(("|c%s已满足|r"):format(UI.HEX.up))
+                    r.kind:SetText("无需采购")
+                    r.line2:SetText("当前附魔：" .. (r._slotRow.curEnchName or candidate.name))
+                else
+                    local applied = need < qty and ("已满足 1 · 待附 %d · "):format(need) or ""
+                    r.line2:SetText(applied .. FormatReagentsFull(candidate.ench, need))
+                    r.price:SetText(candidate.hasPrice and UI.Money(candidate.cost * need, true) or ("|c%s—|r"):format(UI.HEX.dim))
+                    r.kind:SetText(KindBadge(candidate.ench) .. (candidate.hasBop and (" |c%s拾绑|r"):format(UI.HEX.warn) or ""))
+                end
             end
             r.quantity:Bind(r._cand and r._slotRow.enchantable and (r._slotRow.key .. "/" .. r._cand.spell) or nil, qty)
             r:Show()

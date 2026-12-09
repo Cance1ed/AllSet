@@ -700,13 +700,20 @@ function G.SearchSingleItem(item, qty)
     })
 end
 
-function G.SearchSingleEnchant(ench, qty)
+function G.SearchSingleEnchant(ench, qty, slotRow)
     if not ench then return end
-    qty = qty or 1
+    qty = slotRow and G.GetEnchantNeedQty(slotRow, ench, qty) or qty or 1
+    if qty <= 0 then
+        G.Toast("当前装备的附魔已满足目标，无需采购", "ok")
+        return
+    end
     local map = {}
     if ench.kind == "item" and ench.itemID then
         local m = G.GetPrepItemMeta(ench.itemID)
-        map[m.name] = { id = ench.itemID, baseName = m.baseName or m.name, quantity = qty, exact = true }
+        local need = qty - G.GetPrepEffectiveOwned(ench.itemID)
+        if need > 0 then
+            map[m.name] = { id = ench.itemID, baseName = m.baseName or m.name, quantity = need, exact = true }
+        end
     elseif type(ench.reagents) == "table" then
         for _, rg in ipairs(ench.reagents) do
             if not rg.bop then
@@ -981,17 +988,21 @@ function G.ShowEnchantTooltip(owner, ench, slotRow)
         end
     end
 
-    if type(ench.reagents) == "table" and #ench.reagents > 0 then
+    local qty = slotRow and G.GetEnchantNeedQty(slotRow, ench) or 1
+    if qty == 0 then
+        GameTooltip:AddLine("已满足 · 无需采购", 0.34, 0.90, 0.58)
+    elseif type(ench.reagents) == "table" and #ench.reagents > 0 then
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("所需原材料明细：", 0.50, 0.78, 1.0)
         for _, rg in ipairs(ench.reagents) do
             local m = G.GetPrepItemMeta(rg.id)
             local eff = G.GetPrepEffectiveOwned(rg.id)
             local p = (not rg.bop and G.GetSupplyMarketPrice and G.GetSupplyMarketPrice(rg.id)) or 0
-            local leftStr = ("  %s ×%d%s"):format(m.name, rg.count or 1, rg.bop and " |cffffb857[拾绑]|r" or "")
+            local count = qty * (rg.count or 1)
+            local leftStr = ("  %s ×%d%s"):format(m.name, count, rg.bop and " |cffffb857[拾绑]|r" or "")
             local rightStr = rg.bop
                 and ("有 %d"):format(eff)
-                or (p > 0 and ("%s (有%d)"):format(UI.Money(p * (rg.count or 1)), eff) or ("有 %d"):format(eff))
+                or (p > 0 and ("%s (有%d)"):format(UI.Money(p * count), eff) or ("有 %d"):format(eff))
             GameTooltip:AddDoubleLine(leftStr, rightStr, 0.90, 0.93, 0.98, 0.82, 0.86, 0.92)
         end
     elseif ench.hint and ench.hint ~= "" then
@@ -1660,7 +1671,7 @@ local function EnsureWindow()
 
     local tocVer = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("AllSet", "Version"))
         or (GetAddOnMetadata and GetAddOnMetadata("AllSet", "Version"))
-        or "2.3.7"
+        or "2.3.8"
     local verPill = UI.MakePill(header, tocVer, 16)
     verPill:SetPoint("LEFT", title, "RIGHT", 7, 0)
 

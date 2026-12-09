@@ -277,9 +277,11 @@ end
 function G.GetEnchantDisplayName(ench)
     if not ench then return "" end
     local zhCN = not GetLocale or GetLocale() == "zhCN"
-    if ench.kind == "item" and ench.itemID then
+    if ench.itemID then
         local m = G.GetPrepItemMeta(ench.itemID)
         if m and m.ready and m.name and (not zhCN or HasHanName(m.name)) then return m.name end
+        -- Several different arcanums share the same generic use-spell name.
+        if ench.name then return ench.name end
     end
     if ench.spell and C_Spell and C_Spell.GetSpellInfo then
         local ok, info = pcall(C_Spell.GetSpellInfo, ench.spell)
@@ -350,26 +352,34 @@ end
 -------------------------------------------------------------------------------
 -- Enchant Cost & Weapon-Shape Compatibility
 -------------------------------------------------------------------------------
-function G.GetEnchantCost(ench)
+function G.GetEnchantCost(ench, compare)
     if not ench then return 0, false, false end
     if ench.kind == "item" and ench.itemID then
         local p = G.GetSupplyMarketPrice and G.GetSupplyMarketPrice(ench.itemID)
-        return p or 0, (p ~= nil and p > 0), false
+        return p or 0, (p ~= nil and p > 0), false, (p and p > 0) and p or nil
     end
     if type(ench.reagents) == "table" and #ench.reagents > 0 then
         local total, pricedAny, hasBop = 0, false, false
+        local comparable = compare
         for _, rg in ipairs(ench.reagents) do
             if rg.bop then
                 hasBop = true
+                if comparable then
+                    local bags, bank = G.GetPrepOwnedCount(rg.id)
+                    if bags + (AllSetDB.prepIncludeBank and bank or 0) < rg.count then comparable = false end
+                end
             else
                 local p = G.GetSupplyMarketPrice and G.GetSupplyMarketPrice(rg.id)
                 if p and p > 0 then
                     total = total + p * (rg.count or 1)
                     pricedAny = true
+                else
+                    comparable = false
                 end
             end
         end
-        return total, pricedAny, hasBop
+        total = total + (ench.questFee or 0)
+        return total, pricedAny, hasBop, comparable and pricedAny and total or nil
     end
     return 0, false, true
 end
@@ -443,6 +453,11 @@ local function DoesEnchantFitSlotAndItem(ench, slotKey, eq, mhEq)
     if slotKey == "mainhand" then
         if not eq then return true end
         local is2H = (eq.equipLoc == "INVTYPE_2HWEAPON")
+        if ench.spell == 7218 and eq.subClassID then
+            -- Iron Counterweight accepts two-handed axes, maces, swords and polearms.
+            local sub = eq.subClassID
+            return is2H and (sub == 1 or sub == 5 or sub == 6 or sub == 8)
+        end
         if ench.wkind == "twohand" then return is2H end
         if ench.wkind == "weapon" then return true end
         return false
@@ -453,7 +468,8 @@ local function DoesEnchantFitSlotAndItem(ench, slotKey, eq, mhEq)
             return true
         end
         if eq.equipLoc == "INVTYPE_SHIELD" or (eq.classID == 4 and eq.subClassID == 6) then
-            return ench.wkind == "shield"
+            -- The Holy Paladin guide lists Wisdom for off-hand frills and shields.
+            return ench.wkind == "shield" or ench.spell == 1219579
         elseif eq.equipLoc == "INVTYPE_HOLDABLE" then
             return ench.wkind == "held"
         elseif eq.classID == 2 then
@@ -475,11 +491,62 @@ G.prepEnchantSlots = {}   -- ordered array 1..12 with audit info & candidate enc
 G.prepEnchantByKey = {}   -- slotKey -> audit row
 G.prepEnchantStats = { missing = 0, alt = 0, ok = 0, checked = 0 }
 
+-- Preserve the guide order after phase/equipment filtering. Manual choices never enter price comparison.
+local function BuildEnchantCandidates(guide, key, eq, mhEq, db)
+    local includeP2, byPrice = db.prepIncludeP2, db.enchantPlanStrategy == "price"
+    local slots = guide and guide.slots or {}
+    local order = slots[key]
+    if key == "mainhand" and eq.equipLoc == "INVTYPE_2HWEAPON" and slots.mainhand2h then
+        order = slots.mainhand2h
+    end
+    local result, seen = {}, {}
+    local function add(id, tier)
+        local ench = G.ENCHANT_DB[id]
+        if seen[id] or not ench or (not includeP2 and (ench.phase or 1) > 1)
+            or not DoesEnchantFitSlotAndItem(ench, key, eq, mhEq) then return end
+        seen[id] = true
+        local cost, hasPrice, hasBop, quote = G.GetEnchantCost(ench, byPrice and tier and #result < 2)
+        result[#result + 1] = {
+            ench = ench, spell = id, name = G.GetEnchantDisplayName(ench), icon = G.GetEnchantIcon(ench),
+            stats = ench.stats or "", cost = cost, hasPrice = hasPrice, hasBop = hasBop, quote = quote,
+            isGuide = tier == "guide", rank = #result + 1, tier = tier,
+        }
+    end
+    for _, id in ipairs(order or {}) do add(id, "guide") end
+    local first = result[1]
+    if first and #result == 1 then
+        local nextRank = G.ENCHANT_NEXT_RANK[first.spell]
+        if nextRank then add(nextRank, "budget") end
+    end
+    local runnerUp = result[2]
+    local automatic = first
+    if byPrice and first and first.quote and runnerUp and runnerUp.quote and runnerUp.quote < first.quote then
+        automatic = runnerUp
+    end
+    for _, id in ipairs(guide and guide.manual and guide.manual[key] or {}) do add(id) end
+    if #result == 0 then
+        -- Keep the picker order deterministic when only the general catalog has matches.
+        for id in pairs(G.ENCHANT_DB) do add(id) end
+        table.sort(result, function(a, b)
+            if a.name == b.name then return a.spell < b.spell end
+            return a.name < b.name
+        end)
+    else
+        -- Keep compatible choices from older versions' unrestricted slot pickers.
+        if db.prepEnchantPicks[key] then add(db.prepEnchantPicks[key]) end
+        if type(db.prepEnchantChecked[key]) == "number" then add(db.prepEnchantChecked[key]) end
+    end
+    if not automatic and result[1] then
+        automatic = result[1]
+        automatic.tier = "fallback"
+    end
+    return result, automatic, order and #order > 0
+end
+
 function G.RefreshEnchantAudit()
     local db = G.EnsurePrepDB()
     local specKey = G.GetActivePrepSpecKey()
     local guide = G.SPEC_ENCHANTS and G.SPEC_ENCHANTS[specKey]
-    local includeP2 = db.prepIncludeP2 and true or false
 
     local mhEq = InspectEquippedSlotMeta(16)
     local out = {}
@@ -488,7 +555,6 @@ function G.RefreshEnchantAudit()
 
     for _, sDef in ipairs(G.ENCHANT_SLOTS) do
         local eq = (sDef.invSlot == 16) and mhEq or InspectEquippedSlotMeta(sDef.invSlot)
-        local slotGuide = guide and guide.slots and guide.slots[sDef.key] or {}
 
         -- Determine whether the equipped item in this slot can be enchanted
         local enchantable = true
@@ -508,86 +574,30 @@ function G.RefreshEnchantAudit()
             end
         end
 
-        -- Gather fitting recommended enchants from spec guide
-        local candidates = {}
-        local seenSpell = {}
-        local recEffects = {}
-
-        for rank, sid in ipairs(slotGuide) do
-            local ench = G.ENCHANT_DB and G.ENCHANT_DB[sid]
-            if ench then
-                recEffects[ench.effect] = true
-                if (includeP2 or (ench.phase or 1) <= 1) and DoesEnchantFitSlotAndItem(ench, sDef.key, eq, mhEq) then
-                    seenSpell[sid] = true
-                    local cost, hasPrice, hasBop = G.GetEnchantCost(ench)
-                    candidates[#candidates + 1] = {
-                        ench = ench,
-                        spell = sid,
-                        name = G.GetEnchantDisplayName(ench),
-                        icon = G.GetEnchantIcon(ench),
-                        stats = ench.stats or "",
-                        cost = cost,
-                        hasPrice = hasPrice,
-                        hasBop = hasBop,
-                        isGuide = true,
-                        rank = rank,
-                    }
-                end
-            end
+        local candidates, automatic, hasGuide = {}, nil, false
+        if enchantable then
+            candidates, automatic, hasGuide = BuildEnchantCandidates(guide, sDef.key, eq, mhEq, db)
         end
-
-        -- For 2H caster/melee weapons: sort matching 2H-specific enchants ahead if guide listed 1H first
-        if sDef.key == "mainhand" and eq and eq.equipLoc == "INVTYPE_2HWEAPON" and #candidates > 1 then
-            -- Keep guide priority order as authored (e.g. Retribution puts Crusader before Spellblasting!)
-        end
-
-        -- If slot is enchantable but spec guide had no fitting entries (e.g. caster wearing a Shield on Shaman/Pala),
-        -- offer general fitting P1 enchants from ENCHANT_DB as fallback alternatives
-        if enchantable and #candidates == 0 then
-            for sid, ench in pairs(G.ENCHANT_DB or {}) do
-                if not seenSpell[sid] and (includeP2 or (ench.phase or 1) <= 1)
-                    and DoesEnchantFitSlotAndItem(ench, sDef.key, eq, mhEq)
-                then
-                    seenSpell[sid] = true
-                    local cost, hasPrice, hasBop = G.GetEnchantCost(ench)
-                    candidates[#candidates + 1] = {
-                        ench = ench,
-                        spell = sid,
-                        name = G.GetEnchantDisplayName(ench),
-                        icon = G.GetEnchantIcon(ench),
-                        stats = ench.stats or "",
-                        cost = cost,
-                        hasPrice = hasPrice,
-                        hasBop = hasBop,
-                        isGuide = false,
-                        rank = 99,
-                    }
-                end
-            end
-            table.sort(candidates, function(a, b) return a.name < b.name end)
-        end
-
-        if #candidates == 0 and enchantable then
-            enchantable = false
-            naReason = "该部位当前无推荐附魔"
-        end
-
-        -- Resolve selected enchant for this slot
         local pickedSpell = db.prepEnchantPicks[sDef.key]
-        local selectedCand = nil
-        if pickedSpell then
-            for _, c in ipairs(candidates) do
-                if c.spell == pickedSpell then selectedCand = c break end
-            end
+        local selectedCand = automatic
+        local checkedSpell = db.prepEnchantChecked[sDef.key]
+        local cartCandidate
+        for _, cand in ipairs(candidates) do
+            if cand.spell == pickedSpell then selectedCand = cand end
+            if cand.spell == checkedSpell then cartCandidate = cand end
         end
-        if not selectedCand then
-            selectedCand = candidates[1]
+        -- Older saves used a slot checkbox without a spell ID. Resolve it once.
+        if checkedSpell == true then cartCandidate = selectedCand end
+        if checkedSpell then db.prepEnchantChecked[sDef.key] = cartCandidate and cartCandidate.spell end
+        if enchantable and not selectedCand then
+            naReason = hasGuide and "指南推荐受阶段或装备限制" or "该部位暂无可用附魔"
         end
+        if #candidates == 0 then enchantable = false end
 
         -- Determine enchant audit status
         local status = "na"
         local curEnchName = nil
-        if enchantable and eq then
+        if enchantable and selectedCand then
             if eq.enchantID == 0 then
                 status = "missing"
                 missing = missing + 1
@@ -605,7 +615,10 @@ function G.RefreshEnchantAudit()
                 end
                 curEnchName = curEnchName or eq.currentEnchantText or ("附魔 #" .. tostring(eq.enchantID))
 
-                if recEffects[eq.enchantID] then
+                -- An installed first choice stays valid when the budget plan would buy a cheaper one.
+                if selectedCand.ench.effect == eq.enchantID or
+                    (db.enchantPlanStrategy == "price" and selectedCand.spell ~= pickedSpell and
+                     candidates[1].isGuide and candidates[1].ench.effect == eq.enchantID) then
                     status = "ok"
                     okCnt = okCnt + 1
                 else
@@ -615,12 +628,7 @@ function G.RefreshEnchantAudit()
             end
         end
 
-        local isChecked = (enchantable and selectedCand ~= nil and db.prepEnchantChecked[sDef.key] == true) or false
-        if not enchantable and db.prepEnchantChecked[sDef.key] then
-            db.prepEnchantChecked[sDef.key] = nil
-            isChecked = false
-        end
-        if isChecked then checked = checked + 1 end
+        if cartCandidate then checked = checked + 1 end
 
         local row = {
             index = sDef.index,
@@ -635,7 +643,9 @@ function G.RefreshEnchantAudit()
             curEnchName = curEnchName,
             candidates = candidates,
             selected = selectedCand,
-            checked = isChecked,
+            manualPick = selectedCand and selectedCand.spell == pickedSpell or false,
+            checked = cartCandidate ~= nil and cartCandidate == selectedCand,
+            cartCandidate = cartCandidate,
         }
         out[#out + 1] = row
         byKey[sDef.key] = row
@@ -646,11 +656,22 @@ function G.RefreshEnchantAudit()
     G.prepEnchantStats = { missing = missing, alt = alt, ok = okCnt, checked = checked }
 end
 
+-- Count the enchant already on this slot once, independently of bag and bank deductions.
+function G.GetEnchantNeedQty(row, ench, target)
+    target = target or G.GetPlanSlotQty(row.key, ench.spell)
+    local current = row.equipped and row.equipped.enchantID
+    local meetsPlan = row.status == "ok" and row.selected and row.selected.ench == ench
+    if current and current > 0 and (ench.effect == current or meetsPlan) then
+        return math.max(0, target - 1)
+    end
+    return target
+end
+
 function G.SetEnchantChecked(slotKey, checked)
     local db = G.EnsurePrepDB()
     local row = G.prepEnchantByKey and G.prepEnchantByKey[slotKey]
-    if not row or not row.enchantable or not row.selected then return end
-    db.prepEnchantChecked[slotKey] = checked and true or nil
+    if checked and (not row or not row.selected) then return end
+    db.prepEnchantChecked[slotKey] = checked and row.selected.spell or nil
     G.RefreshEnchantAudit()
 end
 
@@ -658,7 +679,7 @@ function G.SetEnchantPick(slotKey, spellID, autoCheck)
     local db = G.EnsurePrepDB()
     db.prepEnchantPicks[slotKey] = spellID
     if autoCheck then
-        db.prepEnchantChecked[slotKey] = true
+        db.prepEnchantChecked[slotKey] = spellID
     end
     G.RefreshEnchantAudit()
 end
@@ -674,7 +695,7 @@ function G.CheckAllMissingEnchants(includeAlt)
                 local buyable = (e.kind == "item" and e.itemID ~= nil)
                     or (type(e.reagents) == "table" and #e.reagents > 0)
                 if buyable then
-                    db.prepEnchantChecked[row.key] = true
+                    db.prepEnchantChecked[row.key] = row.selected.spell
                     added = added + 1
                 end
             end
@@ -1922,10 +1943,11 @@ function G.BuildUnifiedShoppingList()
 
     -- 1. Checked Enchants -> Expand into raw reagents / direct items
     for _, slotRow in ipairs(G.prepEnchantSlots or {}) do
-        if slotRow.checked and slotRow.selected then
-            local qty = G.GetPlanSlotQty(slotRow.key, slotRow.selected.spell)
-            local e = slotRow.selected.ench
-            local dispName = slotRow.selected.name
+        local choice = slotRow.cartCandidate
+        if choice then
+            local e = choice.ench
+            local qty = G.GetEnchantNeedQty(slotRow, e)
+            local dispName = choice.name
             enchantSummary[#enchantSummary + 1] = {
                 slotKey = slotRow.key,
                 slotName = slotRow.slotName,
@@ -2059,9 +2081,12 @@ end
 function G.BuildEnchanterMacroText()
     local names = {}
     for _, row in ipairs(G.prepEnchantSlots or {}) do
-        if row.checked and row.selected and row.selected.ench and row.selected.ench.kind == "enchant" then
-            local qty = G.GetPlanSlotQty(row.key, row.selected.spell)
-            names[#names + 1] = "【" .. row.selected.name .. "】" .. (qty > 1 and ("×" .. qty) or "")
+        local choice = row.cartCandidate
+        if choice and choice.ench.kind == "enchant" then
+            local qty = G.GetEnchantNeedQty(row, choice.ench)
+            if qty > 0 then
+                names[#names + 1] = "【" .. choice.name .. "】" .. (qty > 1 and ("×" .. qty) or "")
+            end
         end
     end
     if #names == 0 then

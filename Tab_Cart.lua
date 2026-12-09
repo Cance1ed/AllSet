@@ -69,14 +69,20 @@ local function BuildSelectedSourceItems()
     local out = {}
     -- 1. Checked Enchants
     for _, slotRow in ipairs(G.prepEnchantSlots or {}) do
-        if slotRow.checked and slotRow.selected then
-            local qty = G.GetPlanSlotQty(slotRow.key, slotRow.selected.spell)
+        local choice = slotRow.cartCandidate
+        if choice then
+            local qty = G.GetPlanSlotQty(slotRow.key, choice.spell)
+            local need = G.GetEnchantNeedQty(slotRow, choice.ench, qty)
+            local suffix = qty > 1 and (" ×" .. qty) or ""
+            if need < qty then
+                suffix = suffix .. (need == 0 and " · 已满足" or (" · 待附 %d"):format(need))
+            end
             out[#out + 1] = {
                 kind = "enchant",
                 key = slotRow.key,
                 tag = "[附魔]",
                 tagHex = UI.AccentHex(0.24),
-                label = slotRow.slotShort .. " · " .. slotRow.selected.name .. (qty > 1 and (" ×" .. qty) or ""),
+                label = slotRow.slotShort .. " · " .. choice.name .. suffix,
                 onRemove = function()
                     G.SetEnchantChecked(slotRow.key, false)
                     G.RefreshUI()
@@ -334,7 +340,6 @@ function M.Build(page)
     ui.emptyLabel:SetJustifyH("CENTER")
     ui.emptyLabel:SetWordWrap(true)
     ui.emptyLabel:SetWidth(400)
-    ui.emptyLabel:SetText("当前购物清单为空。\n\n购物清单默认为空，仅收录你手动勾选的物品。\n可在「附魔体检」「打本补给」「拍卖配装」或「幻化间」中挑选加入，\n所有原材料与消耗品将在此自动合并去重并扣减已有库存！")
     ui.emptyLabel:Hide()
 
     ui.rows = {}
@@ -519,6 +524,10 @@ function M.Refresh()
     local visMain = VisibleMainRows()
     local maxMainOff = math.max(0, #rows - visMain)
     mainScroll = math.max(0, math.min(maxMainOff, mainScroll))
+    if #rows == 0 then
+        ui.emptyLabel:SetText(#srcs > 0 and "当前所选项目无需从拍卖行采购。"
+            or "购物清单为空。可在附魔、补给、配装或幻化页面勾选需要的物品。")
+    end
     ui.emptyLabel:SetShown(#rows == 0)
 
     for i = 1, MAX_ROWS do

@@ -8,6 +8,7 @@ WoW Forever (Interface 16001) local databases:
   - DungeonsForeverProf/Data/Entities.lua (exact bindType BoP flags & icons)
   - DungeonsForeverProf/Data/Locales/zhCN.lua (official Forever zhCN item/spell names)
 """
+import json
 import re
 from pathlib import Path
 
@@ -134,8 +135,8 @@ EXTRA_ZH_ITEMS = {
     18335: "原始黑钻石",
     11732: "沉思圣典",
     11733: "体质圣典",
-    11734: "韧性圣典",
-    11736: "坚韧圣典",
+    11734: "坚韧圣典",
+    11736: "恢复圣典",
     11737: "贪婪圣典",
     11754: "黑钻石",
     11751: "燃烧精华",
@@ -145,7 +146,7 @@ EXTRA_ZH_ITEMS = {
     11952: "夜龙之息",
     11564: "防御水晶",
     11563: "精神水晶",
-    11752: "受难者的黑血",
+    11752: "被折磨者的血液",
     12217: "龙息红椒",
     12450: "魂能之速",
     12455: "魂能之灰",
@@ -196,28 +197,56 @@ EXTRA_ZH_ITEMS = {
     12460: "魂能之击",
     12820: "冬泉火酒",
     13810: "神圣太阳果",
-    18169: "黎明火焰衬肩",
-    18170: "黎明冰霜衬肩",
-    18171: "黎明奥术衬肩",
-    18172: "黎明自然衬肩",
-    18173: "黎明暗影衬肩",
-    18182: "黎明多彩衬肩",
-    19782: "力量之兆",
-    19783: "调和圣印",
-    19784: "死亡拥抱",
-    19785: "猎鹰召唤",
-    19786: "巫毒警觉",
-    19787: "洞察之兆",
-    19788: "巫毒妖术",
-    19789: "预言光环",
-    19790: "万物之灵的爱抚",
+    18169: "火焰黎明衬肩",
+    18170: "冰霜黎明衬肩",
+    18171: "奥术黎明衬肩",
+    18172: "自然黎明衬肩",
+    18173: "暗影黎明衬肩",
+    18182: "多彩黎明衬肩",
+    19782: "力量的证明",
+    19783: "调和的徽记",
+    19784: "死亡的拥抱",
+    19785: "猎鹰的召唤",
+    19786: "巫毒的警觉",
+    19787: "魔法的视域",
+    19788: "不祥的妖术",
+    19789: "预言的光环",
+    19790: "灵魂的安抚",
     20076: "赞达拉魔精徽记",
     20077: "赞达拉力量徽记",
     20078: "赞达拉宁静徽记",
-    23545: "天灾威能",
-    23547: "天灾坚韧",
-    23548: "天灾力量",
-    23549: "天灾强固",
+    23545: "天灾的力量",
+    23547: "天灾的活力",
+    23548: "天灾的威严",
+    23549: "天灾的坚韧",
+    # Forever item tooltips, used for enhancements whose use-spell has a generic name.
+    6041: "钢质武器链",
+    6043: "铁质平衡锤",
+    7969: "秘银马刺",
+    10548: "狙击瞄准镜",
+    11622: "次级冥思秘药",
+    11642: "次级体质秘药",
+    11643: "次级坚韧秘药",
+    11644: "次级适应秘药",
+    11645: "次级贪婪秘药",
+    11646: "次级贪婪秘药",
+    11647: "次级贪婪秘药",
+    11648: "次级贪婪秘药",
+    11649: "次级贪婪秘药",
+    12645: "瑟银盾刺",
+    15564: "毛皮护甲片",
+    18251: "熔火护甲片",
+    18283: "比兹尼克247x128精确瞄准镜",
+    18329: "急速秘药",
+    18330: "专注秘药",
+    18331: "防护秘药",
+    22635: "野性戒卫",
+    22636: "寒冰戒卫",
+    22638: "暗影戒卫",
+    252487: "秘法毛皮护甲片",
+    252488: "力效毛皮护甲片",
+    279258: "蛮皮护甲片",
+    279272: "安全型超级精确瞄准镜",
 }
 
 EXTRA_ZH_SPELLS = {
@@ -226,100 +255,51 @@ EXTRA_ZH_SPELLS = {
     1248607: "附魔双手武器 - 强效法术能量",
     1248636: "附魔双手武器 - 强效治疗能量",
     1248668: "附魔双手武器 - 力量",
-    22840: "急速秘药",
-    22844: "专注秘药",
-    22846: "防护秘药",
-    15340: "沉思次级秘药",
-    15389: "体质次级秘药",
-    15391: "坚韧次级秘药 (+125护甲)",
-    15394: "韧性次级秘药 (+20火抗)",
-    15397: "贪婪次级秘药 (+8力量)",
-    15400: "贪婪次级秘药 (+8耐力)",
-    15402: "贪婪次级秘药 (+8敏捷)",
-    15404: "贪婪次级秘药 (+8智力)",
-    15406: "贪婪次级秘药 (+8精神)",
-    28161: "野蛮护卫 (+10自然抗)",
-    28163: "寒冰护卫 (+10冰抗)",
-    28165: "暗影护卫 (+10暗抗)",
-    22593: "黎明火焰衬肩",
-    22594: "黎明冰霜衬肩",
-    22596: "黎明暗影衬肩",
-    22597: "黎明自然衬肩",
-    22598: "黎明奥术衬肩",
-    22599: "黎明多彩衬肩",
-    24149: "力量之兆 (ZG战)",
-    24160: "调和圣印 (ZG骑)",
-    24161: "死亡拥抱 (ZG贼)",
-    24162: "猎鹰召唤 (ZG猎)",
-    24163: "巫毒警觉 (ZG萨)",
-    24164: "洞察之兆 (ZG法)",
-    24165: "巫毒妖术 (ZG术)",
-    24167: "预言光环 (ZG牧)",
-    24168: "万物之灵的爱抚 (ZG德)",
-    24420: "赞达拉宁静徽记",
-    24421: "赞达拉魔精徽记",
-    24422: "赞达拉力量徽记",
-    29467: "天灾威能 (NAXX)",
-    29475: "天灾坚韧 (NAXX)",
-    29480: "天灾强固 (NAXX)",
-    29483: "天灾力量 (NAXX)",
-    7218: "铁质平衡锤",
-    7220: "钢质武器链",
-    9783: "秘银马刺",
-    12460: "狙击瞄准镜",
-    16623: "瑟银盾刺",
-    19057: "毛皮护甲片",
-    22725: "熔火护甲片",
-    22779: "比兹尼克247x128精确瞄准镜",
-    1254770: "秘法毛皮护甲片",
-    1254772: "力效毛皮护甲片",
-    1306907: "蛮皮护甲片",
-    1307050: "安全型超级精确瞄准镜",
 }
 
-# Arcanum quest materials (tradable + BoP flagged clearly)
+# Wowhead Forever quests 7483–7485, 4463 and 4481–4484; bound materials stay out of AH shopping.
 QUEST_MATS = {
     22840: [(18332, 1, False), (18335, 1, False), (14344, 2, False), (12938, 2, True)],
     22844: [(18333, 1, False), (18335, 1, False), (14344, 4, False), (12753, 2, True)],
     22846: [(18334, 1, False), (18335, 1, False), (14344, 2, False), (12735, 1, True)],
     15389: [(11733, 1, False), (11754, 1, False), (8411, 1, True), (11952, 4, True)],
-    15391: [(11736, 1, False), (11754, 1, False), (11567, 4, True), (11753, 1, True)],
-    15394: [(11734, 1, False), (11754, 1, False), (11567, 4, True), (11751, 1, True)],
-    15340: [(11732, 1, False), (11754, 1, False), (18269, 1, False), (11752, 1, True)],
-    15397: [(11737, 1, False), (11754, 1, False), (11951, 4, True), (11564, 4, True)],
-    15400: [(11737, 1, False), (11754, 1, False), (11951, 4, True), (11564, 4, True)],
-    15402: [(11737, 1, False), (11754, 1, False), (11951, 4, True), (11564, 4, True)],
-    15404: [(11737, 1, False), (11754, 1, False), (11951, 4, True), (11564, 4, True)],
-    15406: [(11737, 1, False), (11754, 1, False), (11951, 4, True), (11564, 4, True)],
+    15391: [(11734, 1, False), (11754, 1, False), (11564, 4, True), (11753, 1, True)],
+    15394: [(11736, 1, False), (11754, 1, False), (11567, 4, True), (11751, 1, True)],
+    15340: [(11732, 1, False), (11754, 1, False), (8424, 1, True), (11752, 1, True)],
+    15397: [(11737, 1, False), (11754, 1, False), (11951, 4, True), (11563, 4, True)],
+    15400: [(11737, 1, False), (11754, 1, False), (11951, 4, True), (11563, 4, True)],
+    15402: [(11737, 1, False), (11754, 1, False), (11951, 4, True), (11563, 4, True)],
+    15404: [(11737, 1, False), (11754, 1, False), (11951, 4, True), (11563, 4, True)],
+    15406: [(11737, 1, False), (11754, 1, False), (11951, 4, True), (11563, 4, True)],
 }
 
 QUEST_HINTS = {
     22840: "厄运之槌图书馆任务兑换（急速圣典）",
     22844: "厄运之槌图书馆任务兑换（专注圣典）",
     22846: "厄运之槌图书馆任务兑换（防护圣典）",
-    15389: "燃烧平原马瑟迪斯任务兑换（需另付30G）",
-    15391: "燃烧平原马瑟迪斯任务兑换（坚韧圣典，+125护甲）",
-    15394: "燃烧平原马瑟迪斯任务兑换（韧性圣典，+20火抗）",
-    15340: "燃烧平原马瑟迪斯任务兑换（需另付30G）",
-    15397: "燃烧平原马瑟迪斯任务兑换（需另付30G）",
-    15400: "燃烧平原马瑟迪斯任务兑换（需另付30G）",
-    15402: "燃烧平原马瑟迪斯任务兑换（需另付30G）",
-    15404: "燃烧平原马瑟迪斯任务兑换（需另付30G）",
-    15406: "燃烧平原马瑟迪斯任务兑换（需另付30G）",
-    22593: "银色黎明尊敬声望兑换",
-    22594: "银色黎明尊敬声望兑换",
-    22596: "银色黎明尊敬声望兑换",
-    22597: "银色黎明尊敬声望兑换",
-    22598: "银色黎明尊敬声望兑换",
+    15389: "燃烧平原马瑟迪斯任务兑换（另付30金）",
+    15391: "燃烧平原马瑟迪斯任务兑换（另付30金）",
+    15394: "燃烧平原马瑟迪斯任务兑换（另付30金）",
+    15340: "燃烧平原马瑟迪斯任务兑换（另付30金）",
+    15397: "燃烧平原马瑟迪斯任务兑换（另付30金）",
+    15400: "燃烧平原马瑟迪斯任务兑换（另付30金）",
+    15402: "燃烧平原马瑟迪斯任务兑换（另付30金）",
+    15404: "燃烧平原马瑟迪斯任务兑换（另付30金）",
+    15406: "燃烧平原马瑟迪斯任务兑换（另付30金）",
+    22593: "银色黎明崇敬，完成黎明衬肩任务后购买",
+    22594: "银色黎明崇敬，完成黎明衬肩任务后购买",
+    22596: "银色黎明崇敬，完成黎明衬肩任务后购买",
+    22597: "银色黎明崇敬，完成黎明衬肩任务后购买",
+    22598: "银色黎明崇敬，完成黎明衬肩任务后购买",
     22599: "银色黎明崇拜声望兑换",
-    28161: "塞纳里奥议会抗性护卫任务兑换",
-    28163: "银色黎明冰抗护卫任务兑换",
-    28165: "银色黎明暗抗护卫任务兑换",
+    28161: "祖尔格拉布找无眠者赞扎，以急速、专注或防护秘药任一份兑换",
+    28163: "东瘟疫之地圣光之愿礼拜堂任务兑换",
+    28165: "东瘟疫之地圣光之愿礼拜堂任务兑换",
 }
 
 STAT_CN = {
     "STR": "力量", "AGI": "敏捷", "STA": "耐力", "INT": "智力", "SPI": "精神",
-    "AP": "攻强", "RAP": "远程攻强", "SP": "法伤", "HEAL": "治疗",
+    "AP": "攻强", "RAP": "远程攻强", "SP": "法术强度", "HEAL": "治疗",
     "SP_FIRE": "火伤", "SP_FROST": "冰伤", "SP_SHADOW": "暗伤",
     "SP_NATURE": "自然伤", "SP_ARCANE": "奥伤", "SP_HOLY": "神圣伤",
     "HIT": "%命中", "CRIT": "%暴击", "HASTE": "%急速", "ATKSPEED": "%攻速",
@@ -330,21 +310,24 @@ STAT_CN = {
 }
 
 EFFECT_TEXT_CN = {
-    "Crusader": "十字军触发 (+100力量并回血)",
+    "Crusader": "攻击触发：回复75–125点生命，力量+100，持续15秒",
     "Subtlety": "威胁值 -2%",
     "Threat +2%": "威胁值 +2%",
-    "Minor Speed Increase": "移动速度略微提升",
-    "Speed Increase": "移动速度提升 (无限服新附魔)",
-    "Insight": "洞察触发 (施法概率回蓝)",
-    "Revelation": "启示触发 (施法概率增伤)",
-    "Recovery": "恢复触发 (受击概率回血/减伤)",
-    "Absorption": "吸收伤害触发",
+    "Minor Speed Increase": "移动速度 +4%",
+    "Speed Increase": "移动速度 +8%",
+    "Insight": "施法有几率使精神提高100%，持续10秒",
+    "Revelation": "非周期法术未暴击时有几率使下次非周期法术暴击率提高100%，自身暴击率越高越难触发",
+    "Recovery": "攻击被躲闪或招架时回复5%最大生命值，每10秒至多一次",
+    "Absorption": "被击中时有25%几率吸收50点伤害，每5秒至多一次",
     "Thorium Spike (20-30)": "格挡反伤 20-30",
     "Immune to Disarm": "免疫缴械",
     "Mithril Spurs": "骑乘速度 +4%",
 }
 
-def format_stats_cn(stats_str, text_str):
+# These effects distinguish spell hit/crit from other attacks in their Forever tooltips.
+SPELL_STAT_LABELS = {24164: {"HIT": "%法术命中"}, 29467: {"CRIT": "%法术暴击"}}
+
+def format_stats_cn(stats_str, text_str, spell_id):
     if stats_str:
         # Check for All Stats / All Resist shortcuts
         kv = {}
@@ -354,16 +337,19 @@ def format_stats_cn(stats_str, text_str):
             return f"+{kv['STR']} 全属性"
         if all(k in kv for k in ("FIRE", "NATURE", "FROST", "SHADOW", "ARCANE")) and len({kv[k] for k in ("FIRE", "NATURE", "FROST", "SHADOW", "ARCANE")}) == 1:
             return f"+{kv['FIRE']} 全抗性"
+        # The simulator stores common spell power plus *additional* healing.
+        # The spell tooltip gives total healing and spell damage separately.
+        labels = SPELL_STAT_LABELS.get(spell_id, {})
+        if "SP" in kv and "HEAL" in kv:
+            kv["HEAL"] = f"{float(kv['SP']) + float(kv['HEAL']):g}"
+            labels = {**labels, "SP": "法伤"}
         parts = []
         skip_rap = ("AP" in kv and "RAP" in kv and kv["AP"] == kv["RAP"])
         for k, v in kv.items():
             if skip_rap and k == "RAP":
                 continue
-            lbl = STAT_CN.get(k, k)
-            if lbl.startswith("%"):
-                parts.append(f"+{v}{lbl}")
-            else:
-                parts.append(f"+{v}{lbl}")
+            lbl = labels.get(k, STAT_CN.get(k, k))
+            parts.append(f"+{v}{lbl}")
         return " ".join(parts)
     if text_str:
         return EFFECT_TEXT_CN.get(text_str, text_str)
@@ -403,14 +389,13 @@ CURATED_SPELLS = [
 ]
 
 # ---------------------------------------------------------------------------
-# 2. All 28 Specs Enchant Guide (Wowhead Forever primary + WoWSims Forever 1.0.23)
+# 2. Extra manual choices from the former presets, including later phases.
 # Format per slot: list of spellIDs in priority order (P1 first; P2 appended if relevant).
 # Weapon slots carry BOTH 2H and 1H choices so engine auto-picks matching equipped weapon!
 # ---------------------------------------------------------------------------
-SPEC_ENCHANTS = {
+MANUAL_ENCHANTS = {
     # === WARRIOR ===
     "WARRIOR:arms": {
-        "source": "WoWSims / Wowhead 无限服",
         "slots": {
             "head":     [22840, 15397, 24149],
             "neck":     [1249019, 1249059],
@@ -427,7 +412,6 @@ SPEC_ENCHANTS = {
         },
     },
     "WARRIOR:fury": {
-        "source": "WoWSims / Wowhead 无限服",
         "slots": {
             "head":     [22840, 15397, 24149],
             "neck":     [1249019, 1249059],
@@ -444,7 +428,6 @@ SPEC_ENCHANTS = {
         },
     },
     "WARRIOR:protection": {
-        "source": "WoWSims / Wowhead 无限服",
         "slots": {
             "head":     [15389, 22846, 15391, 15394, 22840, 24149],
             "neck":     [1249060, 1249059, 1249019],
@@ -462,7 +445,6 @@ SPEC_ENCHANTS = {
     },
     # === PALADIN ===
     "PALADIN:holy": {
-        "source": "Wowhead / 无限服推荐",
         "slots": {
             "head":     [22844, 15404, 24160],
             "neck":     [1249058, 1249057],
@@ -479,7 +461,6 @@ SPEC_ENCHANTS = {
         },
     },
     "PALADIN:protection": {
-        "source": "Wowhead / 无限服推荐",
         "slots": {
             "head":     [15389, 22846, 22844, 24160],
             "neck":     [1249060, 1249057],
@@ -496,7 +477,6 @@ SPEC_ENCHANTS = {
         },
     },
     "PALADIN:retribution": {
-        "source": "Wowhead 无限服",
         "slots": {
             "head":     [22840, 15397, 24160],
             "neck":     [1249057, 1249019],
@@ -514,7 +494,6 @@ SPEC_ENCHANTS = {
     },
     # === HUNTER ===
     "HUNTER:beastmastery": {
-        "source": "Wowhead 无限服",
         "slots": {
             "head":     [22840, 15402, 24162],
             "neck":     [1249059],
@@ -531,7 +510,6 @@ SPEC_ENCHANTS = {
         },
     },
     "HUNTER:marksmanship": {
-        "source": "Wowhead 无限服",
         "slots": {
             "head":     [15402, 22840, 24162],
             "neck":     [1249059],
@@ -548,7 +526,6 @@ SPEC_ENCHANTS = {
         },
     },
     "HUNTER:survival": {
-        "source": "Wowhead 无限服",
         "slots": {
             "head":     [22840, 15402, 24162],
             "neck":     [1249059],
@@ -566,7 +543,6 @@ SPEC_ENCHANTS = {
     },
     # === ROGUE ===
     "ROGUE:assassination": {
-        "source": "WoWSims / Wowhead 无限服",
         "slots": {
             "head":     [15402, 22840, 24161],
             "neck":     [1249059, 1249019],
@@ -583,7 +559,6 @@ SPEC_ENCHANTS = {
         },
     },
     "ROGUE:combat": {
-        "source": "WoWSims / Wowhead 无限服",
         "slots": {
             "head":     [15402, 22840, 24161],
             "neck":     [1249059, 1249019],
@@ -600,7 +575,6 @@ SPEC_ENCHANTS = {
         },
     },
     "ROGUE:subtlety": {
-        "source": "WoWSims / Wowhead 无限服",
         "slots": {
             "head":     [15402, 22840, 24161],
             "neck":     [1249059, 1249019],
@@ -618,7 +592,6 @@ SPEC_ENCHANTS = {
     },
     # === PRIEST ===
     "PRIEST:discipline": {
-        "source": "Wowhead / 无限服推荐",
         "slots": {
             "head":     [22844, 15406, 24167],
             "neck":     [1249058, 1249057],
@@ -635,7 +608,6 @@ SPEC_ENCHANTS = {
         },
     },
     "PRIEST:holy": {
-        "source": "Wowhead / 无限服推荐",
         "slots": {
             "head":     [22844, 15406, 24167],
             "neck":     [1249058, 1249057],
@@ -652,7 +624,6 @@ SPEC_ENCHANTS = {
         },
     },
     "PRIEST:shadow": {
-        "source": "Wowhead 无限服",
         "slots": {
             "head":     [22844, 24167],
             "neck":     [1249057],
@@ -670,7 +641,6 @@ SPEC_ENCHANTS = {
     },
     # === SHAMAN ===
     "SHAMAN:elemental": {
-        "source": "Wowhead 无限服",
         "slots": {
             "head":     [22844, 24163],
             "neck":     [1249057],
@@ -687,7 +657,6 @@ SPEC_ENCHANTS = {
         },
     },
     "SHAMAN:enhancement": {
-        "source": "Wowhead 无限服",
         "slots": {
             "head":     [22840, 15397, 24163],
             "neck":     [1249019, 1249059],
@@ -704,7 +673,6 @@ SPEC_ENCHANTS = {
         },
     },
     "SHAMAN:restoration": {
-        "source": "Wowhead 无限服",
         "slots": {
             "head":     [22844, 15404, 24163],
             "neck":     [1249058, 1249057],
@@ -722,7 +690,6 @@ SPEC_ENCHANTS = {
     },
     # === MAGE ===
     "MAGE:arcane": {
-        "source": "Wowhead 无限服",
         "slots": {
             "head":     [22844, 24164],
             "neck":     [1249057],
@@ -739,7 +706,6 @@ SPEC_ENCHANTS = {
         },
     },
     "MAGE:fire": {
-        "source": "Wowhead 无限服",
         "slots": {
             "head":     [22844, 24164],
             "neck":     [1249057],
@@ -756,7 +722,6 @@ SPEC_ENCHANTS = {
         },
     },
     "MAGE:frost": {
-        "source": "Wowhead 无限服",
         "slots": {
             "head":     [22844, 24164],
             "neck":     [1249057],
@@ -774,7 +739,6 @@ SPEC_ENCHANTS = {
     },
     # === WARLOCK ===
     "WARLOCK:affliction": {
-        "source": "WoWSims / Wowhead 无限服",
         "slots": {
             "head":     [22844, 24165],
             "neck":     [1249057],
@@ -791,7 +755,6 @@ SPEC_ENCHANTS = {
         },
     },
     "WARLOCK:demonology": {
-        "source": "WoWSims / Wowhead 无限服",
         "slots": {
             "head":     [22844, 24165],
             "neck":     [1249057],
@@ -808,7 +771,6 @@ SPEC_ENCHANTS = {
         },
     },
     "WARLOCK:destruction": {
-        "source": "WoWSims / Wowhead 无限服",
         "slots": {
             "head":     [22844, 24165],
             "neck":     [1249057],
@@ -826,7 +788,6 @@ SPEC_ENCHANTS = {
     },
     # === DRUID ===
     "DRUID:balance": {
-        "source": "Wowhead 无限服",
         "slots": {
             "head":     [22844, 24168],
             "neck":     [1249057],
@@ -843,7 +804,6 @@ SPEC_ENCHANTS = {
         },
     },
     "DRUID:feralcat": {
-        "source": "WoWSims / Wowhead 无限服",
         "slots": {
             "head":     [15402, 22840, 24168],
             "neck":     [1249059, 1249019],
@@ -860,7 +820,6 @@ SPEC_ENCHANTS = {
         },
     },
     "DRUID:feralbear": {
-        "source": "WoWSims / Wowhead 无限服",
         "slots": {
             "head":     [15400, 15389, 15391, 22846, 15394, 24168],
             "neck":     [1249060, 1249059],
@@ -877,7 +836,6 @@ SPEC_ENCHANTS = {
         },
     },
     "DRUID:restoration": {
-        "source": "Wowhead 无限服",
         "slots": {
             "head":     [15406, 22844, 24168],
             "neck":     [1249058, 1249057],
@@ -896,6 +854,28 @@ SPEC_ENCHANTS = {
 }
 
 # ---------------------------------------------------------------------------
+# Explicit level-60 guide order, separate from the choices available in the slot picker.
+SPEC_ENCHANTS = json.loads(Path(__file__).with_name("wowhead_enchants.json").read_text(encoding="utf-8"))
+assert SPEC_ENCHANTS.keys() == MANUAL_ENCHANTS.keys()
+# Where a guide gives a single rank, allow only the adjacent rank of the same effect for budgeting.
+NEXT_ENCHANT_RANK = {
+    1219587: 13882, 20014: 13794, 20015: 13746,  # cloak
+    20025: 13941, 20028: 13917,                # chest
+    1248599: 1248500, 20010: 13939, 20011: 13945, 1248661: 20008, 23802: 1248498,  # bracers
+    1248640: 20013, 20013: 13887, 20012: 13815,  # gloves
+    20023: 13935, 20020: 13836, 1328948: 13890,  # boots
+    1248636: 22750, 1219580: 1248607, 1219581: 20017,  # weapons and shields
+    1254770: 1254767, 12460: 12459,             # armor kits and scopes
+}
+for guide in SPEC_ENCHANTS.values():
+    for spells in guide["slots"].values():
+        for sid in spells:
+            if sid not in CURATED_SPELLS:
+                CURATED_SPELLS.append(sid)
+for sid in NEXT_ENCHANT_RANK.values():
+    if sid not in CURATED_SPELLS:
+        CURATED_SPELLS.append(sid)
+
 # 3. Endgame Forever Consumables Catalog (verified 16001 IDs from ForeverDB,
 #    DungeonsForeverProf, live Forever P1 AH data & 蜗牛药剂合剂解析)
 # Format: (id, cat, fallbackName, fallbackDesc, defaultQty[, flagsDict])
@@ -1581,10 +1561,14 @@ for sid in CURATED_SPELLS:
         missing_check.append(sid)
         continue
     eff = row["effect"]
-    zh_nm = zh_spell.get(sid) or EXTRA_ZH_SPELLS.get(sid)
+    item_id = row["item"]
+    if item_id:
+        zh_nm = zh_item.get(item_id) or EXTRA_ZH_ITEMS.get(item_id)
+    else:
+        zh_nm = zh_spell.get(sid) or EXTRA_ZH_SPELLS.get(sid)
     if not zh_nm:
         raise ValueError(f"Missing verified zhCN enchant name for spell {sid}: {row['en']}")
-    stats_cn = format_stats_cn(row["stats"], row["text"])
+    stats_cn = format_stats_cn(row["stats"], row["text"], sid)
     phase = 2 if ("p2" in row["notes"]) else 1
 
     # Determine weaponKind / slots
@@ -1606,7 +1590,6 @@ for sid in CURATED_SPELLS:
         else:
             norm_slots.append(tok)
 
-    item_id = row["item"]
     reagents = []
     if sid in QUEST_MATS:
         kind = "quest"
@@ -1644,9 +1627,11 @@ for sid in CURATED_SPELLS:
     wkind_lua = f'"{wkind}"' if wkind else "nil"
     item_lua = str(item_id) if item_id > 0 else "nil"
 
+    # Burning Steppes librams charge 30 gold in addition to their materials.
+    fee_lua = "questFee = 300000, " if sid in QUEST_MATS and 15340 <= sid <= 15406 else ""
     lines.append(
         f'    [{sid}] = {{ spell = {sid}, effect = {eff}, name = {lua_str(zh_nm)}, stats = {lua_str(stats_cn)}, '
-        f'kind = "{kind}", phase = {phase}, wkind = {wkind_lua}, itemID = {item_lua}, '
+        f'kind = "{kind}", {fee_lua}phase = {phase}, wkind = {wkind_lua}, itemID = {item_lua}, '
         f'slots = {slot_lua}, reagents = {rg_lua}, hint = {lua_str(src_hint)} }},'
     )
 lines.append("}")
@@ -1658,15 +1643,22 @@ lines.append("    G.ENCHANT_BY_EFFECT[e.effect][#G.ENCHANT_BY_EFFECT[e.effect] +
 lines.append("end")
 lines.append("")
 
-# SPEC_ENCHANTS
+# Generate each slot's guide list separately from the manual choices.
 lines.append("G.SPEC_ENCHANTS = {")
 for sp_key, info in SPEC_ENCHANTS.items():
-    lines.append(f'    ["{sp_key}"] = {{ source = {lua_str(info["source"])}, slots = {{')
-    for s_key, s_list in info["slots"].items():
-        if s_list:
-            ids_str = ", ".join(str(x) for x in s_list)
-            lines.append(f'        {s_key} = {{ {ids_str} }},')
+    lines.append(f'    ["{sp_key}"] = {{ source = {lua_str(info["url"])}, slots = {{')
+    for slot, spells in info["slots"].items():
+        assert len(spells) == len(set(spells)) and all(s in fojji_rows for s in spells), (sp_key, slot, spells)
+        lines.append(f'        {slot} = {{ {", ".join(map(str, spells))} }},')
+    lines.append("    }, manual = {")
+    for slot, spells in MANUAL_ENCHANTS[sp_key]["slots"].items():
+        if spells:
+            lines.append(f'        {slot} = {{ {", ".join(map(str, spells))} }},')
     lines.append("    } },")
+lines.append("}")
+lines.append("G.ENCHANT_NEXT_RANK = {")
+for sid, other in NEXT_ENCHANT_RANK.items():
+    lines.append(f"    [{sid}] = {other},")
 lines.append("}")
 lines.append("")
 

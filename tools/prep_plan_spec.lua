@@ -54,6 +54,41 @@ do
 end
 
 do
+    -- WoW Forever lists total healing; the simulator splits spell power and bonus healing.
+    local expected = {
+        [1248636] = "+34法伤 +100治疗", [22750] = "+19法伤 +55治疗",
+        [25079] = "+12法伤 +35治疗", [23802] = "+8法伤 +24治疗",
+        [1249058] = "+4法伤 +11治疗", [1248607] = "+55法术强度",
+        [24420] = "+33治疗", [1213622] = "+20神圣伤",
+    }
+    for id, stats in pairs(expected) do assert(G.ENCHANT_DB[id].stats == stats, id) end
+
+    local function assertReagent(spell, id, count, bound)
+        for _, rg in ipairs(G.ENCHANT_DB[spell].reagents) do
+            if rg.id == id then
+                assert(rg.count == count and (rg.bop or false) == bound, spell)
+                return
+            end
+        end
+        error(("Missing reagent %d for %d"):format(id, spell))
+    end
+    assertReagent(15340, 8424, 1, true)
+    assertReagent(15391, 11734, 1, false)
+    assertReagent(15391, 11564, 4, true)
+    assertReagent(15394, 11736, 1, false)
+    for _, id in ipairs({15397,15400,15402,15404,15406}) do
+        assertReagent(id, 11563, 4, true)
+    end
+    -- Cold item cache: use the reward's name even when several rewards share a spell name.
+    local prevMeta, prevSpell = G.GetPrepItemMeta, C_Spell
+    G.GetPrepItemMeta = function() return {ready=false} end
+    C_Spell = {GetSpellInfo=function() return {name="次级奥术融合"} end}
+    assert(G.GetEnchantDisplayName(G.ENCHANT_DB[15340]) == "次级冥思秘药")
+    G.GetPrepItemMeta, C_Spell = prevMeta, prevSpell
+    print("PASS: Forever enchant totals, quest materials and arcanum names")
+end
+
+do
     -- WoW Forever hotfix 2026-12-08 (Wowhead "Massive Crafting Cost Nerfs"): full reagent lists after the change.
     local expected = {
         [1249019] = {{11175,4}, {11176,10}, {11178,2}, {249410,4}, {249425,4}},      -- 附魔项链 - 力量
@@ -695,6 +730,7 @@ function methods:SetPoint(point,relative,relativePoint)
 end
 function methods:ClearAllPoints() self.anchors = nil end
 function methods:SetSize(w,h) self.width,self.height=w,h end
+function methods:SetWidth(w) self.width=w end
 function methods:GetWidth() return self.width or 500 end
 function methods:GetHeight() return self.height or 490 end
 function methods:GetFrameLevel() return 1 end
@@ -869,6 +905,16 @@ assert(sup.strategy:IsShown() and sup.strategy._kind=="primary")
 assert(sup.strategy.anchors.RIGHT[1]==sup.headSubBtn and sup.strategy.anchors.RIGHT[2]=="LEFT")
 assert(sup.sceneFilter.anchors.LEFT[1]==sup.specBtn and sup.sceneFilter.anchors.LEFT[2]=="RIGHT")
 assert(sup.mainTitle.anchors.RIGHT[1]==sup.strategy and sup.mainSub.anchors.RIGHT[1]==sup.strategy)
+do
+    click(sup.strategy)
+    local menu=upvalue(G.UI.ShowDropdown,"activeDropdown")
+    for i, title in ipairs({"按推荐", "按价格"}) do
+        local row = menu.rows[i]
+        assert(row.label:GetText() == title and row.label:GetWidth() >= row.label:GetStringWidth())
+        assert(row.sub.anchors.LEFT[1] == row.label and not row.label.anchors.RIGHT)
+    end
+    click(menu.rows[1])
+end
 chooseScene(1)
 assert(db.raidScene=="dungeon" and sup.headSubBtn.label.text=="查看清单")
 chooseScene(2)
@@ -1015,20 +1061,49 @@ do
     assert(r.quantity.key == oldKey)
 
     db.cart, db.prepRaidChecked, db.prepEnchantChecked = {}, {}, {}
-    local cand = {ench={kind="enchant", reagents={{id=250943,count=2}}}, spell=101,
-        rank=1, name="测试附魔", stats="", cost=2000, hasPrice=true, icon=1}
+    local cand = {ench={spell=101,effect=8217,kind="enchant", reagents={{id=250943,count=2}}}, spell=101,
+        rank=1, tier="fallback", name="测试附魔", stats="", cost=2000, hasPrice=true, icon=1}
     local slot = {key="head", index=1, slotName="头部", slotShort="头", status="missing",
         candidates={cand}, selected=cand, enchantable=true}
     G.prepEnchantSlots, G.prepEnchantByKey = {slot}, {head=slot}
     G.RefreshEnchantAudit = function()
-        slot.checked = db.prepEnchantChecked.head == true
+        slot.checked = db.prepEnchantChecked.head == cand.spell
+        slot.cartCandidate = slot.checked and cand or nil
         G.prepEnchantStats = {ok=0, alt=0, missing=1, checked=slot.checked and 1 or 0}
     end
     G.RefreshEnchantAudit()
     function UnitName() return "测试" end
     local ench = build(G.Tabs.enchant)
     checkNativeSlots(ench.pdSlots)
+    assert(ench.strategy.shown and ench.strategy.label.text=="按推荐")
+    click(ench.strategy)
+    local menu=upvalue(G.UI.ShowDropdown,"activeDropdown")
+    click(menu.rows[2])
+    assert(ench.strategy.label.text=="按价格" and db.enchantPlanStrategy=="price" and not slot.checked)
+    click(ench.strategy); click(menu.rows[1])
+    assert(db.enchantPlanStrategy==nil and ench.mainTitle.anchors.RIGHT[1]==ench.strategy)
     local first = ench.rows[1]
+    assert(first.line1.text:find("部位备选",1,true))
+    slot.equipped={enchantID=8217,name="测试武器",quality=1}
+    slot.status="ok"
+    G.Tabs.enchant.Refresh()
+    assert(first.price.text:find("已满足",1,true) and first.actBtn:IsEnabled())
+    click(first.actBtn)
+    assert(not first.actBtn:IsEnabled() and not ench.headActRight:IsEnabled())
+    local oldSearch=G.RunAuctionatorSearch
+    G.RunAuctionatorSearch=function() error("satisfied enchant triggered an AH search") end
+    click(first,"RightButton")
+    edit(first.quantity,"2")
+    assert(first.actBtn:IsEnabled() and ench.headActRight:IsEnabled())
+    assert(first.line2.text:find("×2",1,true))
+    edit(first.quantity,"4")
+    local shortage
+    G.RunAuctionatorSearch=function(map) shortage=map[G.GetPrepItemMeta(250943).name].quantity end
+    click(first.actBtn)
+    assert(shortage==3) -- (4 targets - 1 installed) * 2 materials - 3 already in the bags
+    click(ench.headBackBtn)
+    G.RunAuctionatorSearch=oldSearch
+    slot.equipped,slot.status=nil,"missing"
     edit(first.quantity, "4")
     assert(not slot.checked)
     click(first)
@@ -1036,7 +1111,8 @@ do
     local needs = G.BuildUnifiedShoppingList().buyable
     assert(#needs == 1 and needs[1].totalQty == 8 and needs[1].needQty == 5)
     click(first.actBtn)
-    assert(first._mode == "detail" and first.quantity:GetText() == "4")
+    assert(first._mode == "detail" and first.quantity:GetText() == "4" and not ench.strategy.shown)
+    assert(first.line1.text:find("部位备选",1,true))
     local search, captured = G.RunAuctionatorSearch
     G.RunAuctionatorSearch = function(terms) captured = terms end
     click(first.actBtn)

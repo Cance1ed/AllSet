@@ -1,0 +1,435 @@
+{
+  "WARRIOR:arms": {
+    "url": "https://www.wowhead.com/forever/guide/classes/warrior/arms/enchants-consumables-pve-dps",
+    "slots": {
+      "head": [22840, 15397],
+      "neck": [1249019],
+      "back": [1219587],
+      "chest": [20025, 13941],
+      "wrist": [20010],
+      "hands": [1248640, 20013],
+      "legs": [22840, 15397],
+      "feet": [1328948, 20023],
+      "mainhand": [20034],
+      "shoulder": [22599, 22597],
+      "mainhand2h": [20034, 20030, 7218]
+    }
+  },
+  "WARRIOR:fury": {
+    "url": "https://www.wowhead.com/forever/guide/classes/warrior/fury/enchants-consumables-pve-dps",
+    "slots": {
+      "head": [22840],
+      "back": [1219587],
+      "chest": [20025],
+      "wrist": [20010],
+      "hands": [20013],
+      "legs": [22840],
+      "feet": [1328948],
+      "mainhand": [20034],
+      "shoulder": [22599],
+      "offhand": [20034]
+    }
+  },
+  "WARRIOR:protection": {
+    "url": "https://www.wowhead.com/forever/guide/classes/warrior/protection/enchants-consumables-pve-tank",
+    "slots": {
+      "head": [15400],
+      "neck": [1249060, 1249059],
+      "shoulder": [22599, 22597],
+      "back": [1219587, 20015],
+      "chest": [20026, 19057],
+      "wrist": [20011, 1248665],
+      "hands": [19057, 20012],
+      "legs": [15400, 19057],
+      "feet": [20020, 19057],
+      "mainhand": [23800, 1248760],
+      "offhand": [20017, 13817, 13689]
+    }
+  },
+  "PALADIN:protection": {
+    "url": "https://www.wowhead.com/forever/guide/classes/paladin/protection/enchants-consumables-pve-tank",
+    "slots": {
+      "head": [15400],
+      "neck": [1249060, 1249059],
+      "shoulder": [22599, 22597],
+      "back": [1219587, 20015],
+      "chest": [20026, 19057],
+      "wrist": [1248665, 20011],
+      "hands": [19057, 20012],
+      "legs": [15400, 19057],
+      "feet": [20020, 19057],
+      "mainhand": [23800, 1248760],
+      "offhand": [20017, 13689]
+    }
+  },
+  "PALADIN:retribution": {
+    "url": "https://www.wowhead.com/forever/guide/classes/paladin/retribution/enchants-consumables-pve-dps",
+    "slots": {
+      "head": [22840],
+      "neck": [1249057, 1249019],
+      "back": [1219587],
+      "chest": [20025],
+      "wrist": [1220624, 20010],
+      "hands": [1213622, 13948, 20013],
+      "legs": [22840, 15397],
+      "feet": [20023],
+      "mainhand": [20034],
+      "mainhand2h": [20034, 1219580, 7218]
+    }
+  },
+  "PRIEST:holy": {
+    "url": "https://www.wowhead.com/forever/guide/classes/priest/holy/enchants-consumables-pve-healer",
+    "slots": {
+      "mainhand": [1248757],
+      "mainhand2h": [1248757, 1248636],
+      "offhand": [1219579],
+      "head": [15406, 22844],
+      "neck": [1249058],
+      "back": [20014],
+      "chest": [20025, 1254770],
+      "wrist": [23802, 1248498],
+      "hands": [13948, 1254770],
+      "legs": [15406, 22844],
+      "feet": [1328948, 1254770]
+    }
+  },
+  "PRIEST:discipline": {
+    "url": "https://www.wowhead.com/forever/guide/classes/priest/discipline/enchants-consumables-pve-healer",
+    "slots": {
+      "mainhand": [1248757],
+      "mainhand2h": [1248757, 1248636],
+      "offhand": [1219579],
+      "head": [15406, 22844],
+      "neck": [1249058],
+      "back": [20014],
+      "chest": [20025, 1254770],
+      "wrist": [23802, 1248498],
+      "hands": [13948, 1254770],
+      "legs": [15406, 22844],
+      "feet": [1328948, 1254770]
+    }
+  },
+  "PALADIN:holy": {
+    "url": "https://www.wowhead.com/forever/guide/classes/paladin/holy/enchants-consumables-pve-healer",
+    "slots": {
+      "mainhand": [1248805],
+      "mainhand2h": [1248636, 1248805],
+      "offhand": [1219579],
+      "head": [22844],
+      "neck": [1249058],
+      "back": [20014],
+      "chest": [20028, 1254770],
+      "wrist": [23802, 1248498],
+      "hands": [1254770, 13948],
+      "legs": [22844],
+      "feet": [1254770]
+    }
+  },
+  "SHAMAN:restoration": {
+    "url": "https://www.wowhead.com/forever/guide/classes/shaman/restoration/enchants-consumables-pve-healer",
+    "slots": {
+      "mainhand": [1248757, 22750],
+      "mainhand2h": [1248636, 1248757],
+      "offhand": [1219579],
+      "head": [22844],
+      "neck": [1249058, 1249057],
+      "back": [20014, 20015],
+      "chest": [20025, 1254770],
+      "wrist": [23802, 1248498],
+      "hands": [1254770],
+      "legs": [22844],
+      "feet": [1328948]
+    }
+  },
+  "DRUID:restoration": {
+    "url": "https://www.wowhead.com/forever/guide/classes/druid/restoration/enchants-consumables-pve-healer",
+    "slots": {
+      "mainhand": [1248757],
+      "mainhand2h": [1248757, 1248636],
+      "offhand": [1219579],
+      "head": [15406, 22844],
+      "neck": [1249058, 1249057],
+      "back": [20014, 20015],
+      "chest": [20025, 1254770],
+      "wrist": [23802, 1248498],
+      "hands": [1254770],
+      "legs": [15406, 22844],
+      "feet": [1328948, 20024, 1254770]
+    }
+  },
+  "HUNTER:beastmastery": {
+    "url": "https://www.wowhead.com/forever/guide/classes/hunter/beast-mastery/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand2h": [27837],
+      "ranged": [12460],
+      "head": [22840],
+      "neck": [1249059],
+      "back": [1219587],
+      "chest": [20025],
+      "wrist": [1248599],
+      "hands": [20012],
+      "legs": [22840],
+      "feet": [20023]
+    }
+  },
+  "HUNTER:marksmanship": {
+    "url": "https://www.wowhead.com/forever/guide/classes/hunter/marksmanship/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand2h": [27837],
+      "ranged": [12460],
+      "head": [15402],
+      "neck": [1249059],
+      "back": [1219587],
+      "chest": [20025],
+      "wrist": [1248599],
+      "hands": [20012],
+      "legs": [15402],
+      "feet": [20023]
+    }
+  },
+  "HUNTER:survival": {
+    "url": "https://www.wowhead.com/forever/guide/classes/hunter/survival/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand2h": [27837],
+      "ranged": [12460],
+      "head": [22840],
+      "neck": [1249059],
+      "back": [1219587],
+      "chest": [20025],
+      "wrist": [1248599],
+      "hands": [13948],
+      "legs": [22840],
+      "feet": [20023]
+    }
+  },
+  "ROGUE:combat": {
+    "url": "https://www.wowhead.com/forever/guide/classes/rogue/combat/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand": [20034, 23800],
+      "offhand": [20034, 23800],
+      "head": [15402, 22840],
+      "neck": [1249059],
+      "back": [1219587],
+      "chest": [20025, 1254772],
+      "wrist": [1248599],
+      "hands": [20012],
+      "legs": [15402, 22840],
+      "feet": [1328948, 20023]
+    }
+  },
+  "ROGUE:assassination": {
+    "url": "https://www.wowhead.com/forever/guide/classes/rogue/assassination/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand": [20034, 23800],
+      "offhand": [20034, 23800],
+      "head": [15402, 22840],
+      "neck": [1249059],
+      "back": [1219587],
+      "chest": [20025, 1254772],
+      "wrist": [1248599],
+      "hands": [20012],
+      "legs": [15402, 22840],
+      "feet": [1328948, 20023]
+    }
+  },
+  "ROGUE:subtlety": {
+    "url": "https://www.wowhead.com/forever/guide/classes/rogue/subtlety/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand": [20034, 23800],
+      "offhand": [20034, 23800],
+      "head": [15402, 22840],
+      "neck": [1249059],
+      "back": [1219587],
+      "chest": [20025, 1254772],
+      "wrist": [1248599],
+      "hands": [20012],
+      "legs": [15402, 22840],
+      "feet": [1328948, 20023]
+    }
+  },
+  "MAGE:fire": {
+    "url": "https://www.wowhead.com/forever/guide/classes/mage/fire/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand": [1248805],
+      "mainhand2h": [1219580],
+      "offhand": [1219579],
+      "head": [22844],
+      "neck": [1249057],
+      "chest": [1254770],
+      "wrist": [1220624],
+      "hands": [1254770, 13948],
+      "legs": [22844, 1254770],
+      "feet": [1254770, 1328948]
+    }
+  },
+  "MAGE:arcane": {
+    "url": "https://www.wowhead.com/forever/guide/classes/mage/arcane/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand": [1248805],
+      "mainhand2h": [1219580],
+      "offhand": [1219579],
+      "head": [22844],
+      "neck": [1249057],
+      "chest": [1254770, 20028],
+      "wrist": [1220624, 1248661],
+      "hands": [1254770, 1213626, 13948],
+      "legs": [22844, 1254770],
+      "feet": [1254770, 1328948]
+    }
+  },
+  "MAGE:frost": {
+    "url": "https://www.wowhead.com/forever/guide/classes/mage/frost/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand": [1248805],
+      "mainhand2h": [1219580],
+      "offhand": [1219579],
+      "head": [22844],
+      "neck": [1249057],
+      "chest": [20028, 1254770],
+      "wrist": [1220624],
+      "hands": [25074],
+      "legs": [22844],
+      "feet": [1328948]
+    }
+  },
+  "PRIEST:shadow": {
+    "url": "https://www.wowhead.com/forever/guide/classes/priest/shadow/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand": [1248757],
+      "mainhand2h": [1219580],
+      "offhand": [1219579],
+      "head": [22844],
+      "neck": [1249057],
+      "chest": [1254770],
+      "wrist": [1220624],
+      "hands": [1254770],
+      "legs": [22844, 1254770],
+      "feet": [1254770, 1328948],
+      "shoulder": [22596],
+      "back": [20014, 13522]
+    }
+  },
+  "SHAMAN:enhancement": {
+    "url": "https://www.wowhead.com/forever/guide/classes/shaman/enhancement/enchants-consumables-pve-dps",
+    "slots": {
+      "head": [22840],
+      "neck": [1249019],
+      "back": [1219587],
+      "chest": [20025],
+      "wrist": [20010],
+      "hands": [1248640],
+      "legs": [22840],
+      "feet": [20023],
+      "mainhand": [20034],
+      "offhand": [20034]
+    }
+  },
+  "SHAMAN:elemental": {
+    "url": "https://www.wowhead.com/forever/guide/classes/shaman/elemental/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand": [1248805],
+      "mainhand2h": [1219580],
+      "offhand": [1219579],
+      "head": [22844],
+      "neck": [1249057],
+      "chest": [1254770],
+      "wrist": [1220624],
+      "hands": [1248645],
+      "legs": [22844],
+      "feet": [1254770],
+      "back": [25084]
+    }
+  },
+  "WARLOCK:affliction": {
+    "url": "https://www.wowhead.com/forever/guide/classes/warlock/affliction/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand": [1248805],
+      "mainhand2h": [1219580, 1248607],
+      "offhand": [1219577],
+      "head": [22844],
+      "neck": [1249057],
+      "chest": [1254770, 20028],
+      "wrist": [1220624, 1248498],
+      "hands": [1254770],
+      "legs": [22844, 1254770],
+      "feet": [1328948, 1254770],
+      "back": [20014, 13746]
+    }
+  },
+  "WARLOCK:demonology": {
+    "url": "https://www.wowhead.com/forever/guide/classes/warlock/demonology/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand": [1248805],
+      "mainhand2h": [1219580, 1248607],
+      "offhand": [1219577],
+      "head": [22844],
+      "neck": [1249057],
+      "chest": [1254770, 20028],
+      "wrist": [1220624, 1248498],
+      "hands": [13948, 1254770],
+      "legs": [22844, 1254770],
+      "feet": [1328948, 1254770],
+      "back": [20014, 13746]
+    }
+  },
+  "WARLOCK:destruction": {
+    "url": "https://www.wowhead.com/forever/guide/classes/warlock/destruction/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand": [1248805],
+      "mainhand2h": [1219580, 1248607],
+      "offhand": [1219577],
+      "head": [22844],
+      "neck": [1249057],
+      "chest": [1254770, 20028],
+      "wrist": [1220624, 1248498],
+      "hands": [13948, 1254770],
+      "legs": [22844, 1254770],
+      "feet": [1328948, 1254770],
+      "back": [20014, 13746]
+    }
+  },
+  "DRUID:balance": {
+    "url": "https://www.wowhead.com/forever/guide/classes/druid/balance/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand": [1248805, 22749],
+      "mainhand2h": [1219580, 1248607],
+      "head": [22844],
+      "neck": [1249057],
+      "chest": [1254770],
+      "wrist": [1220624],
+      "hands": [1213626, 1248645],
+      "legs": [22844, 1254770],
+      "feet": [1254770]
+    }
+  },
+  "DRUID:feralcat": {
+    "url": "https://www.wowhead.com/forever/guide/classes/druid/feral/enchants-consumables-pve-dps",
+    "slots": {
+      "mainhand2h": [20030],
+      "head": [15402, 22840],
+      "neck": [1249059, 1249019],
+      "shoulder": [22599, 22597],
+      "back": [1219587, 13882],
+      "chest": [20025, 13941],
+      "wrist": [1248599, 1248500],
+      "hands": [20012, 13815],
+      "legs": [15402, 1254772],
+      "feet": [20023, 13935]
+    }
+  },
+  "DRUID:feralbear": {
+    "url": "https://www.wowhead.com/forever/guide/classes/druid/feral/enchants-consumables-pve-tank",
+    "slots": {
+      "head": [15400],
+      "neck": [1249060],
+      "shoulder": [22599],
+      "back": [20015],
+      "chest": [19057, 20026],
+      "wrist": [1248665, 20011],
+      "hands": [19057, 1254772],
+      "legs": [19057],
+      "feet": [19057],
+      "mainhand": [1248760, 27837]
+    }
+  }
+}
