@@ -1177,6 +1177,34 @@ grip.scripts.OnMouseDown(grip,"RightButton")
 assert(db.windowScale == nil and near(panel:GetScale(),initial))
 print("PASS: screen fit, diagonal resizing, stable anchor, saved scale, docking and reset")
 
+-- The AH side button lives inside the AH's strata, so panels raised over the AH also cover it.
+do
+    local attach = upvalue(G.InitUI, "AttachToAuctionHouse")
+    local relayout = upvalue(attach, "RelayoutBesideAH")
+    local hooked = {}
+    hooksecurefunc = function(frame, name, fn) hooked[name] = fn end
+    local ah = Frame("AuctionHouse")
+    ah.GetFrameStrata = function() return "MEDIUM" end
+    ah.GetFrameLevel = function() return 7 end
+    AuctionHouseFrame = ah
+    function methods:SetParent(p) self.parent = p end
+    function methods:GetParent() return self.parent or UIParent end
+    function methods:SetFrameStrata(v) self.strata = v end
+    function methods:SetFrameLevel(v) self.level = v end
+    attach()
+    local btn = upvalue(relayout, "sideBtn")
+    assert(btn and btn.shown and btn:GetParent() == ah)
+    assert(btn.strata == "MEDIUM" and btn.level == 17, "button follows the AH layer, not HIGH")
+    assert(not btn.scripts.OnUpdate, "no polling relayout")
+    assert(hooked.SetPoint == relayout and ah.scripts.OnSizeChanged == relayout)
+    ah.scripts.OnHide(ah)
+    assert(not btn.shown)
+    AuctionHouseFrame, hooksecurefunc = nil, nil
+    methods.SetParent, methods.SetFrameStrata, methods.SetFrameLevel = nil, nil, nil
+    function methods:GetParent() return UIParent end
+end
+print("PASS: AH side button follows the AH frame layer and relayouts on AH events only")
+
 -- Exercise hot switching on the same frames, including clients without nine-slice art.
 do
     local UI = G.UI

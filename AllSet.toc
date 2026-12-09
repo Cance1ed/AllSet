@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: All Set
 ## Notes: 附魔 · 补给 · 配装。/prep 打开备战助手，/prep settings 设置 3D 人物预览和幻化间 Beta。
-## Version: 2.3.5
+## Version: 2.3.6
 ## X-Curse-Project-ID: 1855608
 ## Dependencies: Auctionator
 ## OptionalDeps: EllesmereUI, Syndicator, HandyNotes
@@ -19,6 +19,5 @@ Tab_Enchants.lua
 Tab_Supplies.lua
 Tab_Gear.lua
 Tab_Cart.lua
-Data_Wardrobe.lua
 Wardrobe.lua
 Tab_Wardrobe.lua

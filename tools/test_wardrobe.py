@@ -33,13 +33,16 @@ lua = LuaRuntime(unpack_returned_tuples=True)
 compile_lua = lua.eval("function(s,n) local f,e=loadstring(s,n); return f~=nil,e end")
 files = [line.strip() for line in (ROOT / "AllSet.toc").read_text(encoding="utf-8-sig").splitlines()
          if line.strip().endswith(".lua")]
+files += ["AllSet_Wardrobe/" + line.strip() for line in
+          (ROOT / "AllSet_Wardrobe" / "AllSet_Wardrobe.toc").read_text(encoding="utf-8-sig").splitlines()
+          if line.strip().endswith(".lua")]
 for name in files:
     ok, error = compile_lua((ROOT/name).read_text(encoding="utf-8-sig"), "@"+name)
     assert ok, (name, error)
 print("PASS: all", len(files), "runtime Lua files compile under Lua 5.1")
 lua.execute((ROOT/"tools"/"wardrobe_spec.lua").read_text(encoding="utf-8"))
 load = lua.eval("function(s,n) local f=assert(loadstring(s,n)); f('AllSet', TEST_G) end")
-load((ROOT/"Data_Wardrobe.lua").read_text(encoding="utf-8"), "@Data_Wardrobe.lua")
+load((ROOT/"AllSet_Wardrobe"/"Data_Wardrobe.lua").read_text(encoding="utf-8"), "@Data_Wardrobe.lua")
 lua.execute("assert(TEST_G.WardrobeData == nil); TEST_G.WardrobeData = FIXTURE_DATA")
 load((ROOT/"Wardrobe.lua").read_text(encoding="utf-8"), "@Wardrobe.lua")
 lua.execute("REAL_DATA = TEST_G.BuildWardrobeData()")

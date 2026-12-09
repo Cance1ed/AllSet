@@ -6,10 +6,14 @@ local DATA = G.WardrobeData or { sources = {}, models = {} }
 local sourceCache, byVisual, byDisplay, byItem, bySlot = {}, {}, {}, {}, {}
 local indexed, dbLoaded = false, false
 
--- Plain numeric rows keep the disabled studio from retaining thousands of
--- compiled table constructors. Only the enabled studio expands these strings.
+-- The packed index lives in the LoadOnDemand AllSet_Wardrobe addon, so a disabled
+-- studio never loads it. Only the enabled studio loads and expands these strings.
 function G.BuildWardrobeData()
-    local packed = G.PackedWardrobeData
+    if not AllSetPackedWardrobeData and C_AddOns and C_AddOns.LoadAddOn then
+        pcall(C_AddOns.LoadAddOn, "AllSet_Wardrobe")
+    end
+    local packed = AllSetPackedWardrobeData
+    if not packed then return nil end
     local data = {build = packed.build, sources = {}, models = {}, similar = {}}
     for line in packed.sources:gmatch("[^\n]+") do
         local fields = line:gmatch("%S+")
@@ -1854,6 +1858,10 @@ function W.ApplyEnabled()
         return
     end
     DATA = G.WardrobeData or G.BuildWardrobeData()
+    if not DATA then
+        print("|cffff7066All Set：|r未找到幻化数据插件 AllSet_Wardrobe，请确认它已安装并在插件列表中启用。")
+        DATA = {build = "", sources = {}, models = {}, similar = {}}
+    end
     G.WardrobeData = DATA
     W.revision = W.revision + 1
     W.DB()

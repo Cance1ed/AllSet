@@ -1169,6 +1169,10 @@ end
 
 local function PlaceSideButton(ah)
     if not sideBtn then return end
+    -- Ride on the AH's own strata/level so other UI panels raised over the AH also cover this button.
+    if sideBtn:GetParent() ~= ah then sideBtn:SetParent(ah) end
+    sideBtn:SetFrameStrata(ah:GetFrameStrata())
+    sideBtn:SetFrameLevel(ah:GetFrameLevel() + 10)
     local below, lowest
     for _, f in ipairs(SideNeighbours(ah)) do
         local _, _, _, b = ScreenRect(f)
@@ -1636,7 +1640,7 @@ local function EnsureWindow()
 
     local tocVer = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("AllSet", "Version"))
         or (GetAddOnMetadata and GetAddOnMetadata("AllSet", "Version"))
-        or "2.3.5"
+        or "2.3.6"
     local verPill = UI.MakePill(header, tocVer, 16)
     verPill:SetPoint("LEFT", title, "RIGHT", 7, 0)
 
@@ -1960,8 +1964,6 @@ end
 local function EnsureSideButton()
     if sideBtn then return sideBtn end
     sideBtn = UI.MakeScanButton(UIParent, 108, 34, "备战", LOGO_ICON, "primary")
-    sideBtn:SetFrameStrata("HIGH")
-    sideBtn:SetFrameLevel(50)
     sideBtn._tipAnchor = "ANCHOR_RIGHT"
     sideBtn._tooltipFn = function(tt)
         tt:SetText("All Set", 1, 1, 1)
@@ -1980,12 +1982,6 @@ local function EnsureSideButton()
         tt:AddLine("斜杠命令：/prep · /bh · /fm", 0.56, 0.64, 0.74)
     end
     sideBtn:SetScript("OnClick", function() G.ToggleWindow() end)
-    sideBtn:SetScript("OnUpdate", function(self, elapsed)
-        self._tick = (self._tick or 0) + elapsed
-        if self._tick < 0.5 then return end
-        self._tick = 0
-        RelayoutBesideAH()
-    end)
     sideBtn:Hide()
     return sideBtn
 end
@@ -2023,6 +2019,16 @@ local function AttachToAuctionHouse()
         ahHooked = true
         ah:HookScript("OnShow", OnAuctionHouseShow)
         ah:HookScript("OnHide", OnAuctionHouseHide)
+        -- Re-place only when the AH or a known side neighbour moves, resizes or toggles.
+        ah:HookScript("OnSizeChanged", RelayoutBesideAH)
+        hooksecurefunc(ah, "SetPoint", RelayoutBesideAH)
+        for _, name in ipairs(SIDE_NEIGHBOURS) do
+            local f = _G[name]
+            if f then
+                f:HookScript("OnShow", RelayoutBesideAH)
+                f:HookScript("OnHide", RelayoutBesideAH)
+            end
+        end
     end
     if ah:IsShown() then OnAuctionHouseShow() end
 end

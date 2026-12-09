@@ -303,6 +303,19 @@ function RunWardrobeUISpecs()
     W.ApplyEnabled()
     assert(TEST_G.WardrobeData and AllSetWardrobeDB.sets == saved and AllSetDB.wardrobeDraft == draft)
     print("PASS: disabling Beta stops inspection and releases data; enabling restores access to existing saves")
+    -- The packed index is a LoadOnDemand addon: enabling loads it, and a missing addon degrades to empty data.
+    local packed, addons, loaded = AllSetPackedWardrobeData, C_AddOns, {}
+    AllSetPackedWardrobeData = nil
+    C_AddOns = {LoadAddOn=function(name) loaded[#loaded+1] = name end}
+    AllSetDB.wardrobeBeta = false; W.ApplyEnabled()
+    AllSetDB.wardrobeBeta = true; W.ApplyEnabled()
+    assert(loaded[1] == "AllSet_Wardrobe" and next(TEST_G.WardrobeData.sources) == nil)
+    C_AddOns.LoadAddOn = function(name) loaded[#loaded+1] = name; AllSetPackedWardrobeData = packed end
+    AllSetDB.wardrobeBeta = false; W.ApplyEnabled()
+    AllSetDB.wardrobeBeta = true; W.ApplyEnabled()
+    assert(loaded[2] == "AllSet_Wardrobe" and next(TEST_G.WardrobeData.sources) ~= nil)
+    C_AddOns = addons
+    print("PASS: wardrobe index loads on demand from AllSet_Wardrobe and tolerates a missing data addon")
 end
 function RunWardrobeDataSpecs()
     local W=TEST_G.Wardrobe
