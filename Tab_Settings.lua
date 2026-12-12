@@ -7,6 +7,7 @@ local options = {
     { key = "showPlayerModels", name = "3D 人物预览", description = "在附魔体检、拍卖配装和幻化试衣镜中显示角色模型。" },
     { key = "wardrobeBeta", tab = "wardrobe", name = "幻化间 Beta", description = "启用外观库、NPC 穿搭、玩家收藏和地图追踪。" },
     { key = "gearTabEnabled", tab = "gear", name = "拍卖配装", description = "显示拍卖配装入口，不影响购物清单或扫描缓存。" },
+    { key = "auctionSearchEnabled", name = "拍卖行扫描与搜索", description = "需要 Auctionator；关闭后仍可检查附魔、选择补给和使用本地清单。" },
 }
 
 local function SetOption(key, value)
