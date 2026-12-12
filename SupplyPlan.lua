@@ -469,7 +469,7 @@ function G.RaidUsageHint(def)
     if def.cat == "potion" and def.id ~= 19440 then return "药水组共享2分钟冷却" end
     if def.tags and def.tags.blasted then return "诅咒之地五选一 · 限带1件" end
     if def.tags and def.tags.firewater then
-        return def.bop and "攻强 +40 · 10分钟 · 自备" or "近战攻强 +35 · 20分钟"
+        return def.bop and "攻强 +40 · 10分钟 · 自备" or "近战攻强 +35 · 30分钟"
     end
 end
 
