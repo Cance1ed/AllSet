@@ -1,3 +1,21 @@
+# All Set 2.3.11
+
+## 中文
+
+- 输入 `/prep raid`，将鼠标移到「团本备战」上，即可查看奥妮克希亚的巢穴所需的龙火护符是否随身携带。银行和邮件里的护符不计入。提示还会说明自然合剂在哪些团本有额外效果，以及进本后世界增益会消失。
+- 按国服 12 月 12 日在线修正，将 27 种属性药剂的说明更新为持续 1 小时，冬泉火酒和提纯火酒更新为 30 分钟。已保存的数量和自定义套餐保持不变。
+- 次级体质秘药显示为 +150 生命。更新特效治疗石、鞭根块茎和两种魔法点心的回血说明。夜龙之息和糖水茶分别列出回血与回蓝数值，回蓝量不变。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Open `/prep raid` and hover over 团本备战 to check whether you are carrying the Drakefire Amulet for Onyxia’s Lair. Banked and mailed items do not count. The tooltip also lists the raids where Natural Flasks grant their extra bonuses and reminds you that world buffs are removed on entry.
+- Updated 27 stat elixirs to show a one-hour duration and both Winterfall and Distilled Firewater to show 30 minutes. Saved quantities and custom packs are unchanged.
+- Lesser Arcanum of Constitution now shows +150 health. Updated healing values for Major Healthstone, Whipper Root Tuber and both Manna Biscuits. Night Dragon’s Breath and Tea with Sugar now list health and mana separately. Mana restoration is unchanged.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.3.10
 
 ## 中文

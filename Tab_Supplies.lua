@@ -174,6 +174,24 @@ function M.Build(page)
     ui.btnModeRaid = UI.MakeButton(bar, 72, 24, "团本备战", "primary")
     ui.btnModeRaid:SetPoint("LEFT", 8, 0)
     ui.btnModeRaid.label:SetFontObject(UI.Font(11))
+    -- https://wow.blizzard.cn/news/24303009/index.html
+    ui.btnModeRaid._tooltipFn = function(tt)
+        tt:SetText("60级团本备战")
+        tt:AddLine("深穴（10人）和海加尔峰（20人）可享受自然合剂的额外属性。", 0.8, 0.88, 0.98, true)
+        tt:AddLine("奥妮克希亚的巢穴（40人）需每人携带龙火护符，无需装备。", 0.8, 0.88, 0.98, true)
+
+        -- Check the character on hover, independent of shopping settings and cached bank/mail counts.
+        local count = (C_Item and C_Item.GetItemCount) or (C_Container and C_Container.GetItemCount) or GetItemCount
+        local carried = count and count(16309, false)
+        if (carried and carried > 0) or GetInventoryItemID("player", 2) == 16309 then
+            tt:AddLine("龙火护符已携带", 0.34, 0.90, 0.58)
+        elseif carried == 0 then
+            tt:AddLine("未携带龙火护符，出发前请检查背包和银行。", 1, 0.72, 0.34, true)
+        else
+            tt:AddLine("请确认龙火护符在背包中。", 1, 0.72, 0.34)
+        end
+        tt:AddLine("进入团本后，世界增益会消失。", 0.72, 0.78, 0.86)
+    end
     ui.btnModeRaid:SetScript("OnClick", function()
         G.EnsurePrepDB().supplySubMode = "raid"
         OpenPurpose(0)

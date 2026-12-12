@@ -54,6 +54,31 @@ do
 end
 
 do
+    -- Forever 1.60.1.71346 and the Dec 12 CN alchemy hotfix. Only stat elixirs changed.
+    local items = G.RAID_CONSUMABLES
+    for _, id in ipairs({13452,250351,250350,250328,9264,250343,21546,6373,17708,250333,
+        250341,250336,250337,250348,250338,250329,250335,9155,250342,247754,250354,
+        250353,250347,250334,250340,250339,247755}) do
+        assert(items[id].desc:find("持续1小时",1,true) and items[id].defaultQty == 5, id)
+    end
+    for _, id in ipairs({12820,246948}) do
+        assert(items[id].desc:find("持续30分钟",1,true) and G.RaidUsageHint(items[id]):find("30分钟",1,true))
+    end
+    assert(G.RAID_CHOICE_GROUPS.ap_firewater.summary:find("30分钟",1,true))
+    assert(G.RaidUsageHint(items[12460]):find("10分钟",1,true))
+    assert(items[12451].desc:find("30分钟",1,true) and items[250943].desc:find("30秒",1,true))
+    assert(items[5206].desc:find("10分钟",1,true) and items[13454].desc:find("1小时",1,true))
+    local arcanum = G.ENCHANT_DB[15389]
+    assert(arcanum.itemID == 11642 and arcanum.effect == 1503 and arcanum.stats == "+150生命")
+    assert(arcanum.slots.head and arcanum.slots.legs and arcanum.questFee == 300000)
+    assert(items[11952].desc == "恢复492–570点生命和394–456点法力")
+    assert(items[15723].desc == "恢复1313–2188点生命和1050–1750点法力")
+    assert(items[19301].desc:find("5302点生命值和4240点法力值",1,true))
+    assert(items[13724].desc:find("2585点生命值和4240点法力值",1,true))
+    print("PASS: Forever raid durations, recovery values, unchanged mana and arcanum identity")
+end
+
+do
     -- WoW Forever lists total healing; the simulator splits spell power and bonus healing.
     local expected = {
         [1248636] = "+34法伤 +100治疗", [22750] = "+19法伤 +55治疗",
@@ -854,6 +879,40 @@ db.supplySubMode="raid"
 plan("ROGUE:combat","raid")
 local sup,spage=build(G.Tabs.supply)
 assert(sup.rows[1]._entry.planRow and not sup.packBar.shown and not next(db.prepRaidChecked))
+do
+    -- Hover the actual button repeatedly. Bank stock and purchase settings cannot satisfy attunement.
+    local count, inventory, addLine = C_Item.GetItemCount, GetInventoryItemID, GameTooltip.AddLine
+    local lines, carried, neck = {}, 0, 16888 -- unfinished amulet
+    C_Item.GetItemCount = function(id, bank)
+        assert(id == 16309 and not bank)
+        return carried
+    end
+    GetInventoryItemID = function(unit, slot)
+        assert(unit == "player" and slot == 2)
+        return neck
+    end
+    GameTooltip.AddLine = function(_, line) lines[#lines+1] = line end
+    local function hover(expected)
+        lines = {}
+        local button = sup.btnModeRaid
+        button.scripts.OnEnter(button)
+        local text = table.concat(lines, " ")
+        assert(text:find("深穴",1,true) and text:find("海加尔峰",1,true) and text:find("奥妮克希亚",1,true))
+        assert(text:find("龙火护符",1,true) and text:find(expected,1,true), text)
+        assert(text:find("世界增益",1,true) and text:find("自然合剂",1,true))
+        button.scripts.OnLeave(button)
+        assert(not GameTooltip.shown and not next(db.prepRaidChecked) and not next(db.cart))
+    end
+    hover("未携带")
+    carried = 1
+    hover("已携带")
+    carried, neck = 0, 16309
+    hover("已携带")
+    neck, C_Item.GetItemCount = nil, nil
+    hover("请确认")
+    C_Item.GetItemCount, GetInventoryItemID, GameTooltip.AddLine = count, inventory, addLine
+    print("PASS: raid preparation hover checks the actual character without touching the cart")
+end
 G.SelectRaidPack(G.GetActiveRaidPackKey())
 assert(not next(db.prepRaidChecked), "previewing a recommended pack must not fill the cart")
 do
@@ -996,7 +1055,7 @@ do
     strategy("按推荐")
     assert(visible(13452))
     click(sup.catBtns[6])
-    for id, value in pairs({[20520]="900", [12662]="900",[9421]="1440",[11951]="700",[11952]="394",[15723]="1050"}) do
+    for id, value in pairs({[20520]="900", [12662]="900",[9421]="1800",[11951]="875–1125",[11952]="492–570",[15723]="1313–2188"}) do
         local rune=visible(id)
         assert(rune.line2.text:find(value,1,true) and not rune.line2.text:find("冷却",1,true))
         assert(rune._entry.hint:find("冷却",1,true))
