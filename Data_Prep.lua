@@ -923,7 +923,7 @@ G.ENCHANT_NEXT_RANK = {
 }
 
 G.RAID_SUPPLY_CATS = {
-    { index = 1, key = "flask", name = "合剂", short = "合剂", hint = "2小时强力增益，死亡不消失（含P1经典与P2+海山合剂）", slotHint = "2小时强力增益，死亡不消失（含P1经典与P2+海山合剂）" },
+    { index = 1, key = "flask", name = "合剂", short = "合剂", hint = "2小时强力增益，死亡不消失（含经典合剂与自然合剂）", slotHint = "2小时强力增益，死亡不消失（含经典合剂与自然合剂）" },
     { index = 2, key = "elixir", name = "药剂与魂能", short = "药剂", hint = "按属性取最高效果；多属性药剂逐项比较，药剂暴击只计一次", slotHint = "按属性取最高效果；多属性药剂逐项比较，药剂暴击只计一次" },
     { index = 3, key = "potion", name = "爆发/应急药水", short = "药水", hint = "大蓝大红、爆发药水、石盾符文（抗性/驱散按需自选）", slotHint = "大蓝大红、爆发药水、石盾符文（抗性/驱散按需自选）" },
     { index = 4, key = "food", name = "满级增益料理", short = "料理", hint = "P1顶级料理自动比价（海龟/蛤蜊、雄鹿/熊肉、炖龙虾/鲑鱼）", slotHint = "P1顶级料理自动比价（海龟/蛤蜊、雄鹿/熊肉、炖龙虾/鲑鱼）" },
@@ -937,10 +937,10 @@ G.RAID_CONSUMABLES = {
     [13512] = { id = 13512, cat = "flask", name = "超级能量合剂", desc = "使法术和魔法效果所造成的伤害提高最多150点，持续2小时", defaultQty = 2, phase = 1, tags = { flask = true } },
     [13511] = { id = 13511, cat = "flask", name = "精炼智慧合剂", desc = "使玩家的法力值上限提高2000点，持续2小时", defaultQty = 2, phase = 1, tags = { flask = true } },
     [13513] = { id = 13513, cat = "flask", name = "多重抗性合剂", desc = "使你对所有魔法的抗性提高25点，持续2小时", defaultQty = 2, phase = 1, situational = true, tags = { flask = true } },
-    [274274] = { id = 274274, cat = "flask", name = "自然侵攻合剂", desc = "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你还会获得2%的爆击几率。持续2小时", defaultQty = 2, phase = 2, regional = true, tags = { flask = true } },
-    [274275] = { id = 274275, cat = "flask", name = "自然精确合剂", desc = "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你的攻击被躲闪或招架的几率还会降低2%。持续2小时", defaultQty = 2, phase = 2, regional = true, tags = { flask = true } },
-    [274273] = { id = 274273, cat = "flask", name = "自然精准合剂", desc = "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你还会获得2%的命中几率。持续2小时", defaultQty = 2, phase = 2, regional = true, tags = { flask = true } },
-    [274276] = { id = 274276, cat = "flask", name = "自然迅捷合剂", desc = "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你还会获得2%的急速。持续2小时", defaultQty = 2, phase = 2, regional = true, tags = { flask = true } },
+    [274274] = { id = 274274, cat = "flask", name = "自然侵攻合剂", desc = "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你还会获得2%的爆击几率。持续2小时", defaultQty = 2, phase = 1, regional = true, tags = { flask = true } },
+    [274275] = { id = 274275, cat = "flask", name = "自然精确合剂", desc = "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你的攻击被躲闪或招架的几率还会降低2%。持续2小时", defaultQty = 2, phase = 1, regional = true, tags = { flask = true } },
+    [274273] = { id = 274273, cat = "flask", name = "自然精准合剂", desc = "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你还会获得2%的命中几率。持续2小时", defaultQty = 2, phase = 1, regional = true, tags = { flask = true } },
+    [274276] = { id = 274276, cat = "flask", name = "自然迅捷合剂", desc = "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你还会获得2%的急速。持续2小时", defaultQty = 2, phase = 1, regional = true, tags = { flask = true } },
     [13506] = { id = 13506, cat = "flask", name = "石化合剂", desc = "石化1分钟，免疫伤害，期间无法移动、攻击或施法", defaultQty = 1, phase = 1, situational = true, tags = { flask = true } },
     [13452] = { id = 13452, cat = "elixir", name = "猫鼬药剂", desc = "敏捷 +25，暴击 +2%，持续30分钟", defaultQty = 5, phase = 1, effects = { agi = 25, crit = 2 } },
     [9187] = { id = 9187, cat = "elixir", name = "强效敏捷药剂", desc = "使敏捷提高25点，持续1小时", defaultQty = 5, phase = 1, effects = { agi = 25 } },

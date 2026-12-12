@@ -879,7 +879,7 @@ for sid in NEXT_ENCHANT_RANK.values():
 # 3. Endgame Forever Consumables Catalog (verified 16001 IDs from ForeverDB,
 #    DungeonsForeverProf, live Forever P1 AH data & 蜗牛药剂合剂解析)
 # Format: (id, cat, fallbackName, fallbackDesc, defaultQty[, flagsDict])
-#   flags: phase (1=P1 default, 2=P2+/ZG/AQ/Naxx/Hyjal), bop (True),
+#   flags: phase (1=current availability, 2=P2+ filter), bop (True),
 #          eng (True=requires Engineering), noEng (True=usable without Engineering),
 #          cls ("MAGE"/"ROGUE"/"HUNTER"/"WARRIOR"), situational (True=Boss/manual),
 #          tags (list of mutual-exclusion stat slots, e.g. ["crit","agi"])
@@ -890,10 +890,10 @@ RAID_CONSUMABLES = [
     (13512,  "flask",   "超级能量合剂",     "使法术和魔法效果所造成的伤害提高最多150点，持续2小时", 2, {"tags": ["flask"]}),
     (13511,  "flask",   "精炼智慧合剂",     "使玩家的法力值上限提高2000点，持续2小时", 2, {"tags": ["flask"]}),
     (13513,  "flask",   "多重抗性合剂",     "使你对所有魔法的抗性提高25点，持续2小时", 2, {"situational": True, "tags": ["flask"]}),
-    (274274, "flask",   "自然侵攻合剂",     "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你还会获得2%的爆击几率。持续2小时", 2, {"phase": 2, "tags": ["flask"], "regional": True}),
-    (274275, "flask",   "自然精确合剂",     "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你的攻击被躲闪或招架的几率还会降低2%。持续2小时", 2, {"phase": 2, "tags": ["flask"], "regional": True}),
-    (274273, "flask",   "自然精准合剂",     "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你还会获得2%的命中几率。持续2小时", 2, {"phase": 2, "tags": ["flask"], "regional": True}),
-    (274276, "flask",   "自然迅捷合剂",     "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你还会获得2%的急速。持续2小时", 2, {"phase": 2, "tags": ["flask"], "regional": True}),
+    (274274, "flask",   "自然侵攻合剂",     "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你还会获得2%的爆击几率。持续2小时", 2, {"tags": ["flask"], "regional": True}),
+    (274275, "flask",   "自然精确合剂",     "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你的攻击被躲闪或招架的几率还会降低2%。持续2小时", 2, {"tags": ["flask"], "regional": True}),
+    (274273, "flask",   "自然精准合剂",     "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你还会获得2%的命中几率。持续2小时", 2, {"tags": ["flask"], "regional": True}),
+    (274276, "flask",   "自然迅捷合剂",     "使你的耐力提高30点。在海加尔山、海加尔峰和深穴内，你还会获得2%的急速。持续2小时", 2, {"tags": ["flask"], "regional": True}),
     (13506,  "flask",   "石化合剂",         "石化1分钟，免疫伤害，期间无法移动、攻击或施法", 1, {"situational": True, "tags": ["flask"]}),
 
     # --- Elixirs and Juju, resolved per stat ---
@@ -1665,7 +1665,7 @@ lines.append("")
 # RAID CONSUMABLE CATEGORIES & CATALOG
 lines.append("G.RAID_SUPPLY_CATS = {")
 RAID_CATS = [
-    (1, "flask",   "合剂",         "合剂", "2小时强力增益，死亡不消失（含P1经典与P2+海山合剂）"),
+    (1, "flask",   "合剂",         "合剂", "2小时强力增益，死亡不消失（含经典合剂与自然合剂）"),
     (2, "elixir",  "药剂与魂能", "药剂", "按属性取最高效果；多属性药剂逐项比较，药剂暴击只计一次"),
     (3, "potion",  "爆发/应急药水", "药水", "大蓝大红、爆发药水、石盾符文（抗性/驱散按需自选）"),
     (4, "food",    "满级增益料理", "料理", "P1顶级料理自动比价（海龟/蛤蜊、雄鹿/熊肉、炖龙虾/鲑鱼）"),
