@@ -2100,7 +2100,19 @@ end
 -------------------------------------------------------------------------------
 G.AUCTIONATOR_LIST_NAME = "[All Set] 补货清单"
 
+-- Auction features are opt-out for existing characters, not a load dependency.
+function G.GetAuctionFeatureBlock()
+    if type(Auctionator) ~= "table" then
+        return "请先安装并启用 Auctionator；附魔检查和补给清单可单独使用。"
+    end
+    if AllSetDB and AllSetDB.auctionSearchEnabled == false then
+        return "拍卖行功能已关闭，可在「设置」重新开启。"
+    end
+end
+
 function G.SavePrepAuctionatorList(plan)
+    local blocked = G.GetAuctionFeatureBlock()
+    if blocked then return false, blocked end
     plan = plan or G.BuildUnifiedShoppingList()
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
     if not api or not api.CreateShoppingList or not api.ConvertToSearchString then

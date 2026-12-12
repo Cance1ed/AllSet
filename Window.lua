@@ -600,6 +600,11 @@ local function EnsureShoppingFilterInstalled()
 end
 
 function G.RunAuctionatorSearch(entriesMap)
+    local blocked = G.GetAuctionFeatureBlock()
+    if blocked then
+        G.Toast(blocked, "warn")
+        return false
+    end
     if not OpenAuctionHouse() then
         G.Toast("请先与拍卖师对话打开拍卖行，再一键采购", "warn")
         return false
@@ -744,6 +749,11 @@ function G.ExecuteUnifiedBuy()
         return false
     end
 
+    local blocked = G.GetAuctionFeatureBlock()
+    if blocked then
+        G.Toast(blocked, "warn")
+        return false
+    end
     local saved, result = G.SavePrepAuctionatorList(plan)
     if not OpenAuctionHouse() then
         if not saved then
@@ -1447,7 +1457,8 @@ local function RefreshHeaderAndFooter()
     lastScanLabel = scanLabel
     win.scanBtn.label:SetText(scanLabel or "扫描拍卖行")
     win.scanBtn:SetEnabled(canScan and true or false)
-    win.scanBtn:SetKind(scanMode == "cancel_wait" and "danger" or (G.scanInProgress and "up" or (canScan and "primary" or "default")))
+    local scanReady = canScan and scanMode ~= "auction_unavailable"
+    win.scanBtn:SetKind(scanMode == "cancel_wait" and "danger" or (G.scanInProgress and "up" or (scanReady and "primary" or "default")))
 
     if G.scanInProgress then
         win.scanBar:Show()
@@ -1732,6 +1743,11 @@ local function EnsureWindow()
             tt:AddLine("点击此按钮可立即取消等待，改用 5-15 秒「快速扫行情」。", 0.55, 0.92, 0.65, true)
             return
         end
+        local blocked = G.GetAuctionFeatureBlock()
+        if blocked then
+            tt:AddLine(blocked, 1, 0.82, 0.36, true)
+            return
+        end
         local gdb = G.GetCatalogDB and G.GetCatalogDB()
         local fastAge = G.ScanAge(gdb and (gdb.consumablesScannedAt or gdb.scanned))
         local verifyAge = G.ScanAge(gdb and (gdb.gearVerifiedAt or gdb.fullGearScannedAt or gdb.scanned))
@@ -1812,6 +1828,12 @@ local function EnsureWindow()
     local buyBtn = UI.MakeScanButton(footer, 134, 28, "一键采购", BUY_ICON, "gold")
     buyBtn:SetPoint("RIGHT", -40, 0)
     buyBtn._tooltipFn = function(tt)
+        local blocked = G.GetAuctionFeatureBlock()
+        if blocked then
+            tt:SetText("拍卖行采购", 1, 0.86, 0.36)
+            tt:AddLine(blocked, 1, 0.82, 0.36, true)
+            return
+        end
         if OpenAuctionHouse() then
             tt:SetText("一键采购", 1, 0.86, 0.36)
             tt:AddLine("在 Auctionator 购物页按清单数量搜索，由你确认购买。", 0.82, 0.88, 0.95, true)

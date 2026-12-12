@@ -914,6 +914,7 @@ end
 
 local hookedAH = nil
 local function OnReplicateItemsRequested()
+    if G.GetAuctionFeatureBlock() then return end
     local now = time()
     lastReplicateTime = now
     if AllSetGlobalDB then
@@ -1122,6 +1123,9 @@ end
 
 -- Check whether a fast IncrementalScan, full Replicate scan, or unread memory buffer import can be triggered
 function G.GetScanButtonState()
+    if not G.scanInProgress and G.GetAuctionFeatureBlock() then
+        return true, "扫描拍卖行", "auction_unavailable"
+    end
     if replicatePhase == "waiting" then
         local elapsed = waitStartedAt > 0 and math.max(0, time() - waitStartedAt) or 0
         return true, ("等待 %ds"):format(elapsed), "cancel_wait"
@@ -1179,8 +1183,13 @@ function G.GetScanButtonState()
 end
 
 function G.StartScan(preferMode)
-    EnsureReplicateHook()
     local canScan, reason, mode = G.GetScanButtonState()
+    local blocked = G.GetAuctionFeatureBlock()
+    if blocked and mode ~= "cancel_wait" then
+        if G.Toast then G.Toast(blocked, "warn") end
+        return false
+    end
+    EnsureReplicateHook()
 
     -- Clicking while waiting for slow server Replicate response cancels the wait cleanly
     if mode == "cancel_wait" then
@@ -1304,6 +1313,7 @@ function G.EnsureDefaults()
     if db.sortBy == nil then db.sortBy = "delta" end
     if db.sortAsc == nil then db.sortAsc = false end
     if db.dockToAH == nil then db.dockToAH = true end
+    if db.auctionSearchEnabled == nil then db.auctionSearchEnabled = true end
     if db.showPlayerModels == nil then db.showPlayerModels = false end
     if db.wardrobeBeta == nil then db.wardrobeBeta = false end
 
@@ -1396,6 +1406,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         end
 
         function eventFrame:ReceiveEvent(ev, data)
+            if G.GetAuctionFeatureBlock() and not G.scanInProgress then return end
             if fullEvents and ev == fullEvents.ScanStart then
                 CancelWaitWatchdog()
                 generation = generation + 1
@@ -1501,6 +1512,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
             SetStatus("拍卖行已关闭", 0, true)
         end
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
+        if G.GetAuctionFeatureBlock() and not G.scanInProgress then return end
         -- CRITICAL: Calling GetReplicateItemInfo / GetReplicateItemLink / RequestLoadItemDataByID on uncached
         -- items causes WoW to fire REPLICATE_ITEM_LIST_UPDATE repeatedly! Ignore all secondary notifications
         -- once we are already reading/enriching OR have already captured the current 15-min replicate batch.

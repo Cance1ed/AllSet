@@ -1177,12 +1177,13 @@ do
     render()
     assert(panel.buyBtn.label.text=="一键采购 1 项 · 价格待查")
     AuctionHouseFrame=nil
-    local save,toast=G.SavePrepAuctionatorList,G.Toast
+    local save,toast,auctionator=G.SavePrepAuctionatorList,G.Toast,Auctionator
+    Auctionator = {}
     local message
     G.Toast=function(s) message=s end
     G.SavePrepAuctionatorList=function() return false,"保存失败" end
     assert(not G.ExecuteUnifiedBuy() and message=="保存失败")
-    G.SavePrepAuctionatorList,G.Toast=save,toast
+    G.SavePrepAuctionatorList,G.Toast,Auctionator=save,toast,auctionator
     G.GetUnifiedPlan,G.GetScanButtonState=plan,scan
     print("PASS: checkout label reflects the cart total and distinguishes missing prices")
 end
@@ -1335,6 +1336,7 @@ do
 end
 
 do
+    local refreshUI, scanState = G.RefreshUI, G.GetScanButtonState
     loadAddon("Tab_Settings")
     local enabled, builds = false, 0
     G.Wardrobe = {ApplyEnabled = function() enabled = AllSetDB.wardrobeBeta end}
@@ -1365,5 +1367,6 @@ do
     toggle("wardrobeBeta")
     G.SelectTab("wardrobe", true)
     assert(not enabled and G.GetActiveTab() == "settings" and builds == 1)
+    G.RefreshUI, G.GetScanButtonState = refreshUI, scanState
     print("PASS: settings independently gate lazy 3D models and the Beta tab on an existing character")
 end
