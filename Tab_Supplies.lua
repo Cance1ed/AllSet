@@ -273,7 +273,7 @@ function M.Build(page)
     end)
     ui.swP2:SetPoint("RIGHT", lblOpt, "LEFT", -10, 0)
     ui.swP2._tipTitle = "显示 P2+ 未开放物资"
-    ui.swP2._tipBody = "默认仅显示当前 P1 已开放物资；开启后会显示奇美拉肉片、元素/神圣磨刀石、卓越巫师/法力之油、赞扎与海山自然合剂等 P2+ 内容。"
+    ui.swP2._tipBody = "默认隐藏标为 P2+ 的物资；开启后会显示奇美拉肉片、元素/神圣磨刀石、卓越巫师/法力之油和赞扎等内容。"
     local lblP2 = UI.MakeLabel(ui.raidBar, 11, 0.78, 0.85, 0.94, 0.90)
     lblP2:SetPoint("RIGHT", ui.swP2, "LEFT", -4, 0)
     lblP2:SetText("含P2+")
