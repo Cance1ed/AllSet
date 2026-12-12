@@ -1,3 +1,19 @@
+# All Set 2.3.10
+
+## 中文
+
+- Auctionator 改为可选。不装也能检查附魔、选择补给和使用本地购物清单。设置中可关闭拍卖行扫描与搜索，保留已有清单和缓存；扫描按钮仍可点击，并会提示未安装或功能已关闭。
+- 四种自然合剂不再受「含P2+」限制，可在适用方案的「含选配」列表中找到。仍是可选物资，保存的数量和限定区域的额外效果说明不变。
+
+适用版本：魔兽世界无限服 1.60.1。只有拍卖行扫描、搜索和清单导出需要 Auctionator。
+
+## English
+
+- Auctionator is now optional. Enchant Audit, supply selection, and the local shopping list work without it. You can turn off auction scanning and search in Settings without clearing your list or cached data. The scan button stays clickable and explains what is missing or disabled.
+- The four Natural Flasks are no longer gated behind the P2+ filter. They remain optional in applicable presets, with saved quantities and zone-specific bonus hints unchanged.
+
+For WoW Forever 1.60.1. Auctionator is needed only for auction scanning, search, and list export.
+
 # All Set 2.3.9
 
 ## 中文
