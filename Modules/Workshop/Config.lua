@@ -243,6 +243,10 @@ function Workshop:RefreshConfigUI()
     if not content or not content:IsShown() then return end
     content.updateHeader()
     controls.bagModifier.note:SetText(L.CFG_MOD_HINT:format(self:GetModifierLabel()))
+    local mage = select(2, UnitClass("player")) == "MAGE"
+    controls.bagComprehend.note:SetText(not mage and L.SCROLL_ONLY_MAGE
+        or not self:GetComprehensionSpell() and L.SCROLL_UNLEARNED
+        or L.CFG_BAG_SCROLL_HINT:format(self:GetModifierLabel()))
     content.trade.status:SetText(self:CanPickLock() and L.CFG_ROLE_ROGUE or L.CFG_ROLE_OTHER)
     local book = AllSetDB.workshopBook
     local status = L.CFG_NO_ENCHANT
@@ -254,6 +258,7 @@ function Workshop:RefreshConfigUI()
     content.enchant.status:SetText(status)
     for key, row in pairs(controls) do
         local enabled = not row.dependency or self.db[row.dependency]
+        if key == "bagComprehend" and not mage then enabled = false end
         row:SetEnabled(enabled)
         row:SetAlpha(enabled and 1 or 0.45)
         row.update(self.db[key], enabled)

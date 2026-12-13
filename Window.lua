@@ -1,5 +1,8 @@
 local _, G = ...
 
+-- /reload can keep the previous session's TOC metadata after an update.
+G.VERSION = "2.4.2"
+
 -------------------------------------------------------------------------------
 -- AllSet · Main Atmospheric Glass Window Shell
 --   * 924x620 spacious 4-tab layout (附魔体检 / 打本补给 / 拍卖配装 / 购物清单)
@@ -1680,10 +1683,7 @@ local function EnsureWindow()
     title:SetText("All Set")
     UI.RegisterTitle(title, false)
 
-    local tocVer = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("AllSet", "Version"))
-        or (GetAddOnMetadata and GetAddOnMetadata("AllSet", "Version"))
-        or "2.4.1"
-    local verPill = UI.MakePill(header, tocVer, 16)
+    local verPill = UI.MakePill(header, G.VERSION, 16)
     verPill:SetPoint("LEFT", title, "RIGHT", 7, 0)
 
     -- Borderless Navigation Strip + Gliding Indicator

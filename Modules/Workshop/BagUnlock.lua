@@ -29,10 +29,12 @@ local function HookOwnerHide(owner)
 end
 
 local function CreateOverlayButton()
-    local btn = CreateFrame("Button", "AllSetWorkshopBagOverlayBtn", UIParent, "SecureActionButtonTemplate")
+    local btn = CreateFrame("Button", "AllSetWorkshopBagOverlayBtn", UIParent, "SecureActionButtonTemplate,SecureHandlerStateTemplate")
     btn:RegisterForClicks("LeftButtonUp", "LeftButtonDown")
     btn:SetFrameStrata("TOOLTIP")
     btn:Hide()
+    btn:SetAttribute("_onstate-combat", [[if newstate == "on" then self:Hide() end]])
+    RegisterStateDriver(btn, "combat", "[combat] on; off")
 
     -- Crisp emerald glow border + soft tint so it is unmistakable when armed
     local bg = btn:CreateTexture(nil, "BACKGROUND")
@@ -67,10 +69,36 @@ local function CreateOverlayButton()
     badge:SetPoint("TOPRIGHT", -1, -1)
     badge:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     btn.badge = badge
+    local scrollLabel = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    scrollLabel:SetPoint("BOTTOM", 0, 3)
+    scrollLabel:SetText(Workshop.L.SCROLL_BADGE)
+    scrollLabel:SetTextColor(0.4, 1, 0.8)
+    local strip = btn:CreateTexture(nil, "ARTWORK")
+    strip:SetPoint("BOTTOMLEFT", 2, 2)
+    strip:SetPoint("BOTTOMRIGHT", -2, 2)
+    strip:SetHeight(14)
+    strip:SetColorTexture(0.02, 0.07, 0.08, 0.9)
+    btn.scrollStrip = strip
+    btn.scrollLabel = scrollLabel
 
     local hl = btn:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints()
     hl:SetColorTexture(1, 1, 1, 0.18)
+
+    -- Recheck the exact scroll on the hardware click. A bag update can
+    -- replace a slot after the tooltip appeared but before the mouse is up.
+    btn:SetScript("PreClick", function(self, _, down)
+        local target = self._target
+        if down or not target or not target.scroll or InCombatLockdown() then return end
+        local spell, info = Workshop:InspectBagItem(target.bag, target.slot, true)
+        if Workshop.active and Workshop.db.bagEnabled and Workshop:IsModifierDown()
+            and spell == target.spellID and info and info.itemID == target.info.itemID
+            and not info.containerLocked then return end
+        self:SetAttribute("type", nil)
+        self:SetAttribute("target-bag", nil)
+        self:SetAttribute("target-slot", nil)
+        Workshop:HideBagOverlay()
+    end)
 
     btn:SetScript("OnEnter", function(self)
         local target = self._target
@@ -150,7 +178,16 @@ local function ShowOverlay(target)
         return
     end
 
-    overlayBtn.badge:SetTexture(Workshop:GetSpellTexture(target.spellID))
+    target.scroll = target.kind == "bag" and Workshop.COMPREHEND_SCROLLS[target.info.itemID] ~= nil
+    if target.scroll then
+        overlayBtn:SetAttribute("useOnKeyDown", false)
+    else
+        overlayBtn:SetAttribute("useOnKeyDown", nil)
+    end
+    overlayBtn.scrollLabel:SetShown(target.scroll)
+    overlayBtn.scrollStrip:SetShown(target.scroll)
+    overlayBtn.badge:SetShown(not target.scroll)
+    if not target.scroll then overlayBtn.badge:SetTexture(Workshop:GetSpellTexture(target.spellID)) end
     overlayBtn._target = target
     overlayBtn:Show()
 end
@@ -188,7 +225,8 @@ local function RefreshOverlay()
     -- Re-validate live item before arming
     if hovered.kind == "bag" then
         local spellID, info = Workshop:InspectBagItem(hovered.bag, hovered.slot, true)
-        if not spellID or (info and info.skillTooLow) then
+        if not spellID or (info and info.skillTooLow)
+            or (hovered.scroll and (info.itemID ~= hovered.info.itemID or info.containerLocked)) then
             hovered = nil
             Workshop:HideBagOverlay()
             return
@@ -296,7 +334,12 @@ local function OnTooltipSetItem(tooltip, data)
     if not bag or not slot then return end
 
     local spellID, info = Workshop:InspectBagItem(bag, slot, true)
-    if not spellID then return end
+    if not spellID or (info.containerLocked and Workshop.COMPREHEND_SCROLLS[info.itemID]) then
+        hovered = nil
+        Workshop:HideBagOverlay()
+        if info and info.scrollHint then tooltip:AddLine(info.scrollHint, 1, 0.76, 0.35, true) end
+        return
+    end
 
     if info and info.skillTooLow then
         tooltip:AddLine(string.format(Workshop.L.TIP_SKILL_LOW, info.reqText or ""), 1, 0.42, 0.42)
@@ -357,7 +400,7 @@ function Workshop:InitBagUnlock()
             end
         elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
             if not Workshop.IsSecret(arg1) and arg1 == "player" and not Workshop.IsSecret(arg3)
-                and (arg3 == Workshop.SPELL_PICK_LOCK or arg3 == Workshop.SPELL_DISENCHANT or arg3 == Workshop.SPELL_COMPREHEND)
+                and (arg3 == Workshop.SPELL_PICK_LOCK or arg3 == Workshop.SPELL_DISENCHANT or Workshop:IsComprehensionSpell(arg3))
             then
                 -- Item state changed (e.g. box is now unlocked); clear overlay so user doesn't re-cast
                 C_Timer.After(0.1, RefreshOverlay)
