@@ -1979,7 +1979,9 @@ function G.BuildUnifiedShoppingList()
         local isSupply = (meta.kind == "supply") or (meta.slot and meta.slot > 20) or (meta.id and G.supplyByID and G.supplyByID[meta.id])
         local isWardrobe = (meta.kind == "wardrobe")
         if isSupply and meta.id then
-            AddItemNeed(meta.id, tonumber(meta.qty) or 1, "supply", "升级强化", false)
+            local enchant = meta.tradeEnchant
+            AddItemNeed(meta.id, tonumber(meta.qty) or 1, enchant and "reagent" or "supply",
+                enchant and ("交易附魔 · " .. enchant) or "升级强化", false)
         else
             local srcLabel = isWardrobe and "幻化同模型" or ((G.shortSlots and G.shortSlots[meta.slot]) or "装备")
             gearCount = gearCount + 1

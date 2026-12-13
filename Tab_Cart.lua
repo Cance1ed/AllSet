@@ -130,8 +130,8 @@ local function BuildSelectedSourceItems()
         local isSup = (c.meta.kind == "supply") or (c.meta.slot and c.meta.slot > 20) or (c.meta.id and G.supplyByID and G.supplyByID[c.meta.id])
         local isMog = (c.meta.kind == "wardrobe")
         out[#out + 1] = {
-            kind = isMog and "wardrobe" or (isSup and "supply" or "gear"),
-            tag = isMog and "[幻化]" or (isSup and "[强化]" or "[装备]"),
+            kind = c.meta.tradeEnchant and "reagent" or isMog and "wardrobe" or (isSup and "supply" or "gear"),
+            tag = c.meta.tradeEnchant and "[交易附魔]" or isMog and "[幻化]" or (isSup and "[强化]" or "[装备]"),
             tagHex = isMog and "ff69d9ff" or (isSup and UI.HEX.mid or "ffc68aff"),
             label = (c.meta.name or c.name) .. ((c.meta.qty or 1) > 1 and (" ×" .. c.meta.qty) or "")
                 .. (c.meta.kind == "gear" and c.meta.slot and (" · " .. (G.shortSlots[c.meta.slot] or "")) or ""),

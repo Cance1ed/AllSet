@@ -1682,7 +1682,7 @@ local function EnsureWindow()
 
     local tocVer = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("AllSet", "Version"))
         or (GetAddOnMetadata and GetAddOnMetadata("AllSet", "Version"))
-        or "2.3.11"
+        or "2.4.0"
     local verPill = UI.MakePill(header, tocVer, 16)
     verPill:SetPoint("LEFT", title, "RIGHT", 7, 0)
 
@@ -2294,7 +2294,13 @@ SLASH_ALLSET1 = "/prep"
 SLASH_ALLSET2 = "/bh"
 SlashCmdList.ALLSET = function(msg)
     local cmd = strtrim(msg or ""):lower()
-    if cmd == "enchant" or cmd == "ench" or cmd == "fm" then
+    if cmd == "workshop" or cmd == "工坊" then
+        if G.Workshop and G.Workshop.active then
+            G.Workshop:OpenSettings()
+        elseif G.GetActiveTab() ~= "settings" or not (AllSetWindow and AllSetWindow:IsShown()) then
+            G.ToggleWindow("settings")
+        end
+    elseif cmd == "enchant" or cmd == "ench" or cmd == "fm" then
         G.ToggleWindow("enchant")
     elseif cmd == "supply" or cmd == "raid" or cmd == "prep" then
         if AllSetDB then AllSetDB.supplySubMode = "raid" end

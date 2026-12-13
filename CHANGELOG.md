@@ -1,3 +1,21 @@
+# All Set 2.4.0
+
+## 中文
+
+- 新增可选模块「随身工坊」。输入 `/prep settings` 按角色开启，默认关闭。开启后可点「模块设置」或输入 `/prep workshop` 调整选项。
+- 附魔师打开自己的专业界面同步配方后，交易侧栏会根据对方第 7 格的装备、已学配方、背包材料和工具列出可用附魔。悬停查看用量，点「＋清单」把缺少的可购买材料加入购物清单。拾取绑定材料和符文棒只作提示。
+- 支持背包快捷开锁、交易开锁和放箱。毒药制造可选 10、20、40 或自定义数量。免材料配方可在按钮上滚动滚轮或使用临时快捷键，每次操作制造一次，达到目标即停止。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Workshop is an optional module, off by default for each character. Enable it in `/prep settings`, then use the module settings button or `/prep workshop` to configure it.
+- Open your own Enchanting profession to sync learned recipes. The trade panel checks the item in the other player's non-traded slot, your reagents and your tools. Hover to see quantities or add missing tradable reagents to the shopping list. Bind-on-pickup items and rods are shown separately.
+- Added bag and trade lockpicking, lockbox placement and poison crafting with presets of 10, 20 and 40 or a custom target. For reagent-free poisons, each wheel action over the button or temporary hotkey press makes one craft. Crafting stops at the target.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.3.11
 
 ## 中文

@@ -1,0 +1,214 @@
+local _, G = ...
+local Workshop = G.Workshop
+local TS = C_TradeSkillUI
+local ENCHANTING = 333
+local recipes = Workshop.EnchantRecipes
+local soulbound = { [12735] = true, [12753] = true, [12938] = true, [13180] = true }
+local requested = {}
+local book, scheduled
+local function Read(fn, ...)
+    if not fn then return end
+    local ok, value = pcall(fn, ...)
+    if ok and not Workshop.IsSecret(value) then return value end
+end
+
+-- A rogue may be an enchanter too. Never infer the profession from their class.
+function Workshop:HasEnchanting()
+    if GetProfessions and GetProfessionInfo then
+        for _, index in pairs({ GetProfessions() }) do
+            if select(7, GetProfessionInfo(index)) == ENCHANTING then return true end
+        end
+        return false
+    end
+    return self:IsSpellKnown(7411) or self:IsSpellKnown(self.SPELL_DISENCHANT)
+end
+
+local function ForeignBook()
+    return TS and (Read(TS.IsTradeSkillLinked) or Read(TS.IsTradeSkillGuild)
+        or Read(TS.IsTradeSkillGuildMember) or Read(TS.IsNPCCrafting))
+end
+
+local function OwnBook()
+    if not TS or ForeignBook() or Read(TS.IsTradeSkillReady) == false then return false end
+    local prof = Read(TS.GetBaseProfessionInfo)
+    return prof and prof.professionID == ENCHANTING
+end
+
+-- Don't cache partial schematics as a free enchant. Rods are tools, not reagents.
+local function Materials(id)
+    local schematic = Read(TS.GetRecipeSchematic, id, false)
+    local slots = schematic and schematic.reagentSlotSchematics
+    if not slots then return end
+    local items = {}
+    for _, slot in ipairs(slots) do
+        if slot.required ~= false then
+            local reagent = slot.reagents and slot.reagents[1]
+            local item = reagent and reagent.itemID
+            local qty = slot.quantityRequired
+            if not item or item <= 0 or not qty or qty <= 0 or slot.reagents[2] then return end
+            items[item] = (items[item] or 0) + qty
+        end
+    end
+    if next(items) then return items end
+end
+
+local function SaveBook()
+    if not OwnBook() then return end
+    local ids = Read(TS.GetAllRecipeIDs)
+    if not ids or #ids == 0 then return end
+    local learned, partial = {}, false
+    for _, id in ipairs(ids) do
+        if recipes[id] then
+            local info = Read(TS.GetRecipeInfo, id)
+            if not info then
+                partial = true
+            elseif info.learned then
+                learned[id] = { name = info.name, items = Materials(id) }
+            end
+        end
+    end
+    if not next(learned) then return end
+    if partial then
+        for id, info in pairs(learned) do book.learned[id] = info end
+    else
+        book.learned, book.synced = learned, true
+    end
+    if AllSetWorkshopConfigFrame and AllSetWorkshopConfigFrame:IsShown() then Workshop:RefreshConfigUI() end
+end
+
+function Workshop:InitEnchantBook()
+    AllSetDB.workshopBook = AllSetDB.workshopBook or {}
+    book = AllSetDB.workshopBook
+    book.learned = book.learned or {}
+    SaveBook()
+    local watcher = CreateFrame("Frame")
+    for _, event in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE",
+        "TRADE_SKILL_DATA_SOURCE_CHANGED", "NEW_RECIPE_LEARNED", "SKILL_LINES_CHANGED" }) do
+        watcher:RegisterEvent(event)
+    end
+    watcher:SetScript("OnEvent", function(_, event, id)
+        if not Workshop.active then return end
+        if event == "NEW_RECIPE_LEARNED" and not Workshop.IsSecret(id) and recipes[id] then
+            book.learned[id] = book.learned[id] or {}
+        end
+        if scheduled then return end
+        scheduled = true
+        C_Timer.After(0.12, function()
+            scheduled = false
+            if not Workshop.active then return end
+            if Workshop:HasEnchanting() then
+                SaveBook()
+            elseif GetProfessions and GetProfessionInfo and GetProfessions() then
+                book.synced, book.learned = nil, {}
+            end
+            if TradeFrame and TradeFrame:IsShown() then Workshop:RefreshTradeUI() end
+        end)
+    end)
+end
+
+-- The two-handed recipes are additional choices for melee two-handers.
+-- Subclass masks also exclude ranged weapons, wands and unsupported tools.
+local function Fits(rule, item)
+    local target, mask = rule[1], rule[2]
+    if target == "WEAPON" then
+        if item.class ~= 2 or not item.weapon then return false end
+    elseif target == "2HWEAPON" then
+        if item.class ~= 2 or item.loc ~= target then return false end
+    elseif item.class ~= 4 or target ~= item.loc then
+        return false
+    end
+    return mask == 0 or (item.sub and math.floor(mask / 2 ^ item.sub) % 2 == 1)
+end
+
+function Workshop:EnchantTarget(slot)
+    local key = slot and (slot.link or slot.itemID)
+    if not key or self.IsSecret(key) then return end
+    local getInfo = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+    if not getInfo then return end
+    local id, _, _, loc, icon, class, sub = getInfo(key)
+    if not id or not loc or not class or not sub then
+        if slot.itemID and C_Item and C_Item.RequestLoadItemDataByID then
+            C_Item.RequestLoadItemDataByID(slot.itemID)
+        end
+        return
+    end
+    loc = loc:gsub("^INVTYPE_", "")
+    if loc == "ROBE" then loc = "CHEST" end
+    local weapon = loc == "WEAPON" or loc == "WEAPONMAINHAND"
+        or loc == "WEAPONOFFHAND" or loc == "2HWEAPON"
+    return { id = id, key = key, name = slot.name, icon = slot.texture or icon,
+        class = class, sub = sub, loc = loc, weapon = weapon }
+end
+
+local function BagCount(id)
+    local fn = C_Item and C_Item.GetItemCount or C_Container and C_Container.GetItemCount or GetItemCount
+    return Read(fn, id, false, false, false) or 0
+end
+
+local function Requirements(id, rod, current)
+    -- The client knows about equivalent tools. When its requirements are
+    -- unavailable use the exact runed rod listed by the Forever recipe.
+    local requirements = current and Read(TS.GetRecipeRequirements, id)
+    if requirements and #requirements > 0 then
+        for _, r in ipairs(requirements) do
+            if r.met == false then return r.name or rod end
+        end
+    elseif BagCount(rod) < 1 then
+        return rod
+    end
+end
+
+local function CheckRecipe(id, rule, current, foreign)
+    local saved = book.learned[id]
+    local info = not foreign and TS and Read(TS.GetRecipeInfo, id)
+    if current and info and not info.learned then return end
+    if not (saved or (info and info.learned) or Workshop:IsSpellKnown(id)) then return end
+    local name = info and info.name or Workshop:GetSpellName(id) or saved and saved.name
+    if not name and not requested[id] and C_Spell and C_Spell.RequestLoadSpellData then
+        requested[id] = true
+        C_Spell.RequestLoadSpellData(id)
+    end
+    local items = current and Materials(id) or saved and saved.items or rule[5]
+    local row = { id = id, name = name or ("#" .. id), skill = rule[3], target = rule[1],
+        tool = Requirements(id, rule[4], current), materials = {}, missing = 0, buyable = 0 }
+    for item, qty in pairs(items) do
+        local have = BagCount(item)
+        local need = math.max(0, qty - have)
+        local bound = soulbound[item]
+        if need > 0 then
+            row.missing = row.missing + 1
+            if not bound then row.buyable = row.buyable + 1 end
+        end
+        row.materials[#row.materials + 1] = { id = item, have = have, qty = qty, need = need, bound = bound }
+    end
+    table.sort(row.materials, function(a, b)
+        if a.need ~= b.need then return a.need > b.need end
+        return a.id < b.id
+    end)
+    row.ready = row.missing == 0 and not row.tool
+    return row
+end
+
+function Workshop:EnchantOptions(item, onlyID)
+    local rows, ready, missing = {}, 0, 0
+    local applicable = false
+    local current, foreign = OwnBook(), ForeignBook()
+    for id, rule in pairs(recipes) do
+        if (not onlyID or onlyID == id) and Fits(rule, item) then
+            applicable = true
+            local row = CheckRecipe(id, rule, current, foreign)
+            if row then
+                if row.ready then ready = ready + 1 end
+                if row.missing > 0 then missing = missing + 1 end
+                rows[#rows + 1] = row
+            end
+        end
+    end
+    table.sort(rows, function(a, b)
+        if a.ready ~= b.ready then return a.ready end
+        if a.missing ~= b.missing then return a.missing < b.missing end
+        if a.skill ~= b.skill then return a.skill > b.skill end
+        return a.id < b.id
+    end)
+    return rows, ready, missing, book.synced, applicable
+end
