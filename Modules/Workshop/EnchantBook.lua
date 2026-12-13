@@ -34,6 +34,21 @@ local function OwnBook()
     return prof and prof.professionID == ENCHANTING
 end
 
+function Workshop:OpenEnchantBook()
+    if InCombatLockdown() or not (TS and TS.OpenTradeSkill) then return false end
+    local ok, result = pcall(TS.OpenTradeSkill, ENCHANTING)
+    return ok and result ~= false
+end
+
+-- Saved recipes inform the list. Only a live, personal recipe can start a cast.
+function Workshop:PrepareTradeEnchant(id)
+    if not OwnBook() or (ProfessionsFrame and not ProfessionsFrame:IsShown()) then
+        if not self:OpenEnchantBook() or not OwnBook() then return false end
+    end
+    local info = Read(TS.GetRecipeInfo, id)
+    return info and info.learned
+end
+
 -- Don't cache partial schematics as a free enchant. Rods are tools, not reagents.
 local function Materials(id)
     local schematic = Read(TS.GetRecipeSchematic, id, false)
@@ -73,7 +88,7 @@ local function SaveBook()
     else
         book.learned, book.synced = learned, true
     end
-    if AllSetWorkshopConfigFrame and AllSetWorkshopConfigFrame:IsShown() then Workshop:RefreshConfigUI() end
+    Workshop:RefreshConfigUI()
 end
 
 function Workshop:InitEnchantBook()

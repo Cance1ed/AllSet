@@ -68,6 +68,7 @@ end
 local function ApplyTempHotkey()
     if not panel or InCombatLockdown() then return end
     ClearOverrideBindings(panel)
+    if Workshop:IsRecordingHotkey() then return end
     local key = Workshop.db and Workshop.db.tradeHotkey
     if key and key ~= "" and key ~= "NONE" and unlockBtn and unlockBtn:IsShown() then
         SetOverrideBindingClick(panel, true, key, unlockBtn:GetName(), "LeftButton")
@@ -170,7 +171,7 @@ local function BuildTradePanel()
     cfgText:SetPoint("RIGHT")
     cfgText:SetText(GetLocale():match("^zh") and "设置" or "Edit")
     cfgLink:SetScript("OnClick", function()
-        if Workshop.ToggleConfig then Workshop:ToggleConfig() end
+        Workshop:OpenSettings()
     end)
     cfgLink:SetScript("OnEnter", function() cfgText:SetTextColor(0.22, 0.85, 0.66) end)
     cfgLink:SetScript("OnLeave", function() cfgText:SetTextColor(0.55, 0.55, 0.55) end)

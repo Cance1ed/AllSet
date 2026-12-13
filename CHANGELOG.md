@@ -1,3 +1,21 @@
+# All Set 2.4.1
+
+## 中文
+
+- 随身工坊的交易附魔现在可以直接点击。材料和工具齐全时，左键点击配方行或「附魔」，即可给对方第 7 格的装备附魔。若专业配方仍在加载，请等加载完成再点一次。
+- 点击时会重新核对装备、配方和背包材料。缺料仍可点「＋清单」加入购物清单，交易由双方手动确认。
+- 「工坊设置」已并入 All Set 主窗口，沿用当前皮肤。设置按功能分组，可查看快捷键和配方同步状态。输入 `/prep workshop` 可直达。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- In Workshop, left-click a ready recipe or its Enchant button to enchant the other player's item in trade slot 7. If your profession is still loading, click again once the recipes are ready.
+- Workshop rechecks the item, recipe and reagents on click. You can still add missing reagents to the shopping list. Both players confirm the trade manually.
+- Workshop settings now open inside All Set and use the active skin. Grouped controls show your key bindings and recipe sync status. Use `/prep workshop` to open the page.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.4.0
 
 ## 中文

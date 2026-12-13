@@ -27,7 +27,7 @@ function Workshop:ApplyEnabled()
         end
         if TradeFrame and TradeFrame:IsShown() then self:ScheduleTradeRefresh() end
     else
-        if AllSetWorkshopConfigFrame then AllSetWorkshopConfigFrame:Hide() end
+        G.Tabs.settings.ShowOverview()
         self:HideBagOverlay()
         self:CleanupTradeSession()
         self:ApplyPoisonBatch()
@@ -36,5 +36,5 @@ end
 
 function Workshop:OpenSettings()
     if InCombatLockdown() then self:Print(self.L.ERR_IN_COMBAT) return end
-    if self.active then self:ToggleConfig() end
+    if self.active then return G.Tabs.settings.OpenWorkshop() end
 end

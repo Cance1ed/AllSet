@@ -1,335 +1,275 @@
 local _, G = ...
-local Workshop = G.Workshop
-
--------------------------------------------------------------------------------
---  Config.lua
---  Character settings for All Set's Workshop module
--------------------------------------------------------------------------------
-local configFrame
+local Workshop, UI = G.Workshop, G.UI
+local L = Workshop.L
+local content, recording, resetPending, resetDone
 local controls = {}
-local recordingKey, poisonKeyButton
-
-local BACKDROP_WIN = {
-    bgFile   = "Interface\\Buttons\\WHITE8x8",
-    edgeFile = "Interface\\Buttons\\WHITE8x8",
-    edgeSize = 1,
-    insets   = { left = 1, right = 1, top = 1, bottom = 1 },
+local IGNORE = {
+    LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true,
+    LALT = true, RALT = true, UNKNOWN = true, LeftButton = true, RightButton = true,
 }
 
-local IGNORED_KEYS = {
-    LSHIFT = true, RSHIFT = true,
-    LCTRL = true,  RCTRL = true,
-    LALT = true,   RALT = true,
-    UNKNOWN = true,
-    LeftButton = true, RightButton = true,
-}
-
-local function MakeSectionTitle(parent, text, y)
-    local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    fs:SetPoint("TOPLEFT", 18, y)
-    fs:SetText("|cff38d9a9" .. text .. "|r")
-
-    local line = parent:CreateTexture(nil, "ARTWORK")
-    line:SetPoint("TOPLEFT", 18, y - 16)
-    line:SetPoint("TOPRIGHT", -18, y - 16)
-    line:SetHeight(1)
-    line:SetColorTexture(1, 1, 1, 0.1)
-    return y - 24
-end
-
-local function MakeCheckbox(parent, label, key, y)
-    local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
-    cb:SetSize(24, 24)
-    cb:SetPoint("TOPLEFT", 16, y)
-
-    local text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    text:SetPoint("LEFT", cb, "RIGHT", 4, 0)
-    text:SetText(label)
-
-    cb:SetScript("OnClick", function(self)
-        Workshop.db[key] = self:GetChecked() and true or false
-        if Workshop.OnConfigChanged then Workshop:OnConfigChanged() end
-    end)
-
-    controls[key] = function()
-        cb:SetChecked(Workshop.db[key] and true or false)
+-- Buttons, fonts, surfaces and separators all participate in UI.RefreshTheme.
+local function Text(parent, size, value, muted)
+    local label
+    if muted then
+        label = UI.MakeLabel(parent, size, 0.72, 0.78, 0.84)
+    else
+        label = UI.MakeLabel(parent, size, 1, 1, 1)
     end
-    return y - 26
+    label:SetText(value)
+    label:SetJustifyH("LEFT")
+    return label
 end
 
-local function MakePillButton(parent, width, height, text, onClick)
-    local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
-    btn:SetSize(width, height)
-    btn:SetBackdrop(BACKDROP_WIN)
-    btn:SetBackdropColor(0.14, 0.16, 0.22, 1)
-    btn:SetBackdropBorderColor(0.32, 0.36, 0.44, 1)
+local function Button(parent, width, caption, action)
+    local b = UI.MakeButton(parent, width, 28, caption, "default")
+    b:SetScript("OnClick", action)
+    return b
+end
 
-    local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    fs:SetPoint("CENTER")
-    fs:SetText(text)
-    btn.label = fs
-
-    btn:SetScript("OnClick", onClick)
-    btn.SetSelected = function(self, active)
-        if active then
-            self:SetBackdropColor(0.22, 0.85, 0.66, 0.28)
-            self:SetBackdropBorderColor(0.22, 0.85, 0.66, 0.95)
-            self.label:SetTextColor(1, 1, 1)
-        else
-            self:SetBackdropColor(0.14, 0.16, 0.22, 1)
-            self:SetBackdropBorderColor(0.32, 0.36, 0.44, 0.8)
-            self.label:SetTextColor(0.75, 0.78, 0.82)
-        end
+-- All Set keeps at least 972 x 524 logical units for its body, including
+-- beside the auction house. Anchor the column split to the body midpoint.
+local function Section(right, y, height, title)
+    local card = UI.MakeGlassCard(content)
+    card:SetPoint("TOPLEFT", content, right and "TOP" or "TOPLEFT", right and 5 or 0, -y)
+    if height then
+        card:SetPoint("BOTTOMRIGHT", content, right and "TOPRIGHT" or "TOP", right and 0 or -5, -y - height)
+    else
+        card:SetPoint("BOTTOMRIGHT", content, right and "BOTTOMRIGHT" or "BOTTOM", right and 0 or -5, 0)
     end
-    return btn
+    UI.MakeSectionTitle(card, 18, -13, title)
+    local rule = UI.MakeGlowRule(card, 100, 0.55)
+    rule:SetPoint("TOPLEFT", 18, -35)
+    rule:SetPoint("TOPRIGHT", -18, -35)
+    local status = Text(card, 12, "", true)
+    status:SetPoint("TOPRIGHT", -18, -13)
+    card.status = status
+    return card
 end
 
--- Both recorders use the same input rules, but store independent keys.
+local function Row(parent, key, y, label, hint, reserved, dependency)
+    local row = CreateFrame("Button", nil, parent)
+    row:SetPoint("TOPLEFT", parent, "TOPLEFT", 18, -y)
+    row:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -18, -y)
+    row:SetHeight(46)
+    local name = Text(row, 13, label)
+    name:SetPoint("TOPLEFT", 0, hint and -4 or -15)
+    name:SetPoint("TOPRIGHT", -reserved, hint and -4 or -15)
+    name:SetWordWrap(false)
+    if hint then
+        local note = Text(row, 12, hint, true)
+        note:SetPoint("TOPLEFT", 0, -22)
+        note:SetPoint("TOPRIGHT", -reserved, -22)
+        note:SetWordWrap(true)
+        row.note = note
+    end
+    row.dependency = dependency
+    controls[key] = row
+    return row
+end
+
+local function RefreshBindings()
+    Workshop:RefreshPoisonBatch()
+    if TradeFrame and TradeFrame:IsShown() then Workshop:RefreshTradeUI() end
+end
+
 local function StopRecording()
-    local btn = recordingKey
-    if not btn then return end
-    recordingKey = nil
-    if not InCombatLockdown() then btn:SetPropagateKeyboardInput(true) end
-    btn:EnableKeyboard(false)
-    btn:SetScript("OnKeyDown", nil)
-    controls[btn.setting]()
-    if Workshop.RefreshPoisonBatch then Workshop:RefreshPoisonBatch() end
+    if not recording then return end
+    local b = recording
+    recording = nil
+    if not InCombatLockdown() then b:SetPropagateKeyboardInput(true) end
+    b:EnableKeyboard(false)
+    b:SetScript("OnKeyDown", nil)
+    Workshop:RefreshConfigUI()
+    RefreshBindings()
 end
 
-local function StartRecording(btn)
-    if InCombatLockdown() then Workshop:Print(Workshop.L.ERR_IN_COMBAT) return end
+local function Save(key, value)
+    StopRecording()
+    resetPending, resetDone = false, false
+    Workshop.db[key] = value
+    Workshop:OnConfigChanged()
+end
+
+local function StartRecording(b)
+    if InCombatLockdown() then Workshop:Print(L.ERR_IN_COMBAT) return end
+    if not b:IsVisible() or not b:IsEnabled() then return end
     StopRecording()
     local focus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
     if focus then focus:ClearFocus() end
-    recordingKey = btn
-    controls[btn.setting]()
-    if Workshop.RefreshPoisonBatch then Workshop:RefreshPoisonBatch() end
-    btn:EnableKeyboard(true)
-    btn:SetPropagateKeyboardInput(false)
-    btn:SetScript("OnKeyDown", function(self, key)
+    resetPending, resetDone, recording = false, false, b
+    Workshop:RefreshConfigUI()
+    RefreshBindings()
+    b:EnableKeyboard(true)
+    b:SetPropagateKeyboardInput(false)
+    b:SetScript("OnKeyDown", function(self, key)
         if key == "ESCAPE" then StopRecording() return end
-        if IGNORED_KEYS[key] then return end
-        local prefix = ""
-        if IsAltKeyDown() then prefix = prefix .. "ALT-" end
-        if IsControlKeyDown() then prefix = prefix .. "CTRL-" end
-        if IsShiftKeyDown() then prefix = prefix .. "SHIFT-" end
-        Workshop.db[self.setting] = prefix .. key
+        if IGNORE[key] then return end
+        local prefix = (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "")
+            .. (IsShiftKeyDown() and "SHIFT-" or "")
+        Save(self.setting, prefix .. key)
+    end)
+end
+
+local function Toggle(parent, key, y, label, hint, dependency)
+    local row = Row(parent, key, y, label, hint, 48, dependency)
+    local sw = UI.MakeSwitch(row, function(value) Save(key, value) end)
+    sw:SetPoint("RIGHT", 0, 0)
+    row:SetScript("OnClick", function() sw:Click() end)
+    row.update = function(value, enabled)
+        sw:SetEnabled(enabled)
+        if sw._checked ~= value then sw:SetChecked(value, false) end
+    end
+end
+
+local function Choices(parent, key, y, label, hint, choices, dependency)
+    local row = Row(parent, key, y, label, hint, 204, dependency)
+    local width = (194 - (#choices - 1) * 4) / #choices
+    local buttons = {}
+    for i, option in ipairs(choices) do
+        local value = option[1]
+        local b = Button(row, width, option[2], function() Save(key, value) end)
+        b:SetPoint("RIGHT", row, "RIGHT", (i - #choices) * (width + 4), 0)
+        buttons[value] = b
+    end
+    row.update = function(value, enabled)
+        for id, b in pairs(buttons) do
+            b:SetEnabled(enabled)
+            b:SetKind(id == value and "primary" or "default")
+        end
+    end
+end
+
+local function Hotkey(parent, key, y, label, hint, dependency)
+    local row = Row(parent, key, y, label, hint, 204, dependency)
+    local clear = Button(row, 50, L.CFG_CLEAR, function() Save(key, "NONE") end)
+    clear:SetPoint("RIGHT", 0, 0)
+    local b = Button(row, 138, "", function(self, mouse)
+        if mouse == "RightButton" then Save(key, "NONE")
+        elseif recording == self then StopRecording()
+        else StartRecording(self) end
+    end)
+    b:SetPoint("RIGHT", clear, "LEFT", -6, 0)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:EnableKeyboard(false)
+    b.setting, b._tipTitle, b._tipBody = key, label, L.CFG_HOTKEY_TIP
+    row.binding = b
+    row.update = function(value, enabled)
+        local bound = value and value ~= "" and value ~= "NONE"
+        row.note:SetText(recording == b and L.CFG_HOTKEY_RECORD or hint)
+        b.label:SetText(recording == b and L.CFG_HOTKEY_WAIT or bound and value or L.CFG_HOTKEY_NONE)
+        b:SetKind(recording == b and "primary" or "default")
+        b:SetEnabled(enabled)
+        clear:SetEnabled(enabled and bound)
+    end
+end
+
+local function Header(back)
+    local previous = Button(content, 112, L.CFG_BACK, back)
+    previous:SetPoint("TOPLEFT", 0, -6)
+    local title = Text(content, 16, L.CFG_TITLE)
+    UI.RegisterTitle(title, false)
+    title:SetPoint("LEFT", previous, "RIGHT", 16, 0)
+    local note = Text(content, 12, L.CFG_SAVE, true)
+    note:SetPoint("LEFT", title, "RIGHT", 12, 0)
+
+    local reset = Button(content, 120, L.CFG_RESET, function()
         StopRecording()
-        Workshop:OnConfigChanged()
-    end)
-end
-
-local function MakeHotkeyRecorder(f, y, setting, caption, hint)
-    local label = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    label:SetPoint("TOPLEFT", 20, y - 4)
-    label:SetText(caption)
-    local btn = MakePillButton(f, 185, 22, "", nil)
-    btn.setting = setting
-    btn:SetPoint("TOPRIGHT", -20, y)
-    btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    btn:EnableKeyboard(false)
-    controls[setting] = function()
-        local key = Workshop.db[setting]
-        local active = key and key ~= "" and key ~= "NONE"
-        if recordingKey == btn then
-            btn.label:SetText(Workshop.L.CFG_HOTKEY_WAIT)
-            btn:SetSelected(true)
+        if resetPending then
+            resetPending, resetDone = false, true
+            Workshop:ResetDB()
         else
-            btn.label:SetText(active and key or Workshop.L.CFG_HOTKEY_NONE)
-            btn:SetSelected(active)
-        end
-    end
-    btn:SetScript("OnClick", function(self, mouseBtn)
-        if mouseBtn == "RightButton" then
-            StopRecording()
-            Workshop.db[setting] = "NONE"
-            Workshop:OnConfigChanged()
-        elseif recordingKey == self then
-            StopRecording()
-        else
-            StartRecording(self)
+            resetPending, resetDone = true, false
+            Workshop:RefreshConfigUI()
         end
     end)
-    local help = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    help:SetPoint("TOPLEFT", 20, y - 26)
-    help:SetPoint("RIGHT", -18, 0)
-    help:SetJustifyH("LEFT")
-    help:SetText(hint)
-    return y - 54, btn
-end
-
-function Workshop:IsRecordingHotkey()
-    return recordingKey ~= nil
-end
-
-function Workshop:RecordPoisonKey()
-    if not (configFrame and configFrame:IsShown()) then self:ToggleConfig() end
-    StartRecording(poisonKeyButton)
-end
-
-local function BuildConfigFrame()
-    if configFrame then return end
-    local L = Workshop.L
-
-    local f = CreateFrame("Frame", "AllSetWorkshopConfigFrame", UIParent, "BackdropTemplate")
-    f:SetSize(430, 666)
-    f:SetPoint("CENTER")
-    f:SetFrameStrata("DIALOG")
-    f:SetMovable(true)
-    f:EnableMouse(true)
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", f.StopMovingOrSizing)
-    f:SetBackdrop(BACKDROP_WIN)
-    f:SetBackdropColor(0.07, 0.08, 0.11, 0.96)
-    f:SetBackdropBorderColor(0.22, 0.85, 0.66, 0.6)
-    f:Hide()
-    table.insert(UISpecialFrames, "AllSetWorkshopConfigFrame")
-
-    -- Title & close
-    local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", 18, -14)
-    title:SetText("|cff38d9a9" .. L.ADDON_TITLE .. "|r |cff868e96v" .. Workshop.VERSION .. "|r")
-
-    local closeX = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-    closeX:SetPoint("TOPRIGHT", -4, -4)
-
-    local subtitle = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    subtitle:SetPoint("TOPLEFT", 18, -36)
-    subtitle:SetText(L.CFG_SUBTITLE)
-
-    local roleText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    roleText:SetPoint("TOPLEFT", 18, -54)
-    controls._role = function()
-        if Workshop:HasEnchanting() then
-            local count = 0
-            for _ in pairs(AllSetDB.workshopBook.learned) do count = count + 1 end
-            roleText:SetText(AllSetDB.workshopBook.synced and L.CFG_ENCHANTER:format(count) or L.CFG_NEED_SYNC)
-        elseif Workshop:CanPickLock() then
-            roleText:SetText(string.format(L.CFG_ROLE_ROGUE, Workshop:GetSpellName(Workshop.SPELL_PICK_LOCK) or "Pick Lock"))
-        else
-            roleText:SetText(L.CFG_ROLE_OTHER)
-        end
-    end
-
-    local y = -80
-
-    -- Section: Bag Quick Unlock
-    y = MakeSectionTitle(f, L.CFG_SEC_BAG, y)
-    y = MakeCheckbox(f, L.CFG_BAG_ENABLED, "bagEnabled", y)
-
-    local modLabel = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    modLabel:SetPoint("TOPLEFT", 20, y - 4)
-    modLabel:SetText(L.CFG_BAG_MODIFIER)
-
-    local modBtns = {}
-    local mods = {
-        { id = "ALT",   label = L.MOD_ALT },
-        { id = "CTRL",  label = L.MOD_CTRL },
-        { id = "SHIFT", label = L.MOD_SHIFT },
-    }
-    for i, m in ipairs(mods) do
-        local b = MakePillButton(f, 56, 22, m.label, function()
-            Workshop.db.bagModifier = m.id
-            if Workshop.OnConfigChanged then Workshop:OnConfigChanged() end
-        end)
-        b:SetPoint("LEFT", modLabel, "RIGHT", 8 + (i - 1) * 62, 0)
-        modBtns[m.id] = b
-    end
-    controls.bagModifier = function()
-        for id, b in pairs(modBtns) do
-            b:SetSelected(Workshop.db.bagModifier == id)
-        end
-    end
-    y = y - 30
-
-    y = MakeCheckbox(f, L.CFG_BAG_DE, "bagDisenchant", y)
-    y = MakeCheckbox(f, L.CFG_BAG_COMPREHEND, "bagComprehend", y)
-
-    y = y - 8
-
-    -- Section: Trade Window Lockpicking
-    y = MakeSectionTitle(f, L.CFG_SEC_TRADE, y)
-    y = MakeCheckbox(f, L.CFG_TRADE_ENABLED, "tradeEnabled", y)
-
-    f:HookScript("OnHide", StopRecording)
-    f:RegisterEvent("PLAYER_REGEN_DISABLED")
-    f:SetScript("OnEvent", StopRecording)
-    y = MakeHotkeyRecorder(f, y, "tradeHotkey", L.CFG_TRADE_HOTKEY, L.CFG_HOTKEY_HINT)
-
-    y = MakeCheckbox(f, L.CFG_TRADE_SOUND, "soundEnabled", y)
-    y = MakeCheckbox(f, L.CFG_AUTO_WHISPER_MIS, "autoWhisperMisplaced", y)
-    y = MakeCheckbox(f, L.CFG_AUTO_WHISPER_DON, "autoWhisperDone", y)
-    y = MakeCheckbox(f, L.CFG_CUSTOMER_HELPER, "customerHelper", y)
-    y = MakeCheckbox(f, L.CFG_TRADE_ENCHANT, "tradeEnchant", y)
-
-    -- Trade slot 7 macro mode toggle
-    local modeLabel = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    modeLabel:SetPoint("TOPLEFT", 20, y - 4)
-    modeLabel:SetText(L.CFG_MACRO_MODE)
-    y = y - 24
-
-    local m1Btn = MakePillButton(f, 392, 22, L.CFG_MACRO_M1, function()
-        Workshop.db.tradeMacroMode = "CLICKFUNC"
-        if Workshop.OnConfigChanged then Workshop:OnConfigChanged() end
+    reset:SetPoint("TOPRIGHT", 0, -6)
+    local cancel = Button(content, 76, L.CFG_CANCEL, function()
+        resetPending = false
+        Workshop:RefreshConfigUI()
     end)
-    m1Btn:SetPoint("TOPLEFT", 18, y)
-    y = y - 26
-
-    local m2Btn = MakePillButton(f, 392, 22, L.CFG_MACRO_M2, function()
-        Workshop.db.tradeMacroMode = "CLICKBTN"
-        if Workshop.OnConfigChanged then Workshop:OnConfigChanged() end
-    end)
-    m2Btn:SetPoint("TOPLEFT", 18, y)
-
-    controls.tradeMacroMode = function()
-        m1Btn:SetSelected(Workshop.db.tradeMacroMode ~= "CLICKBTN")
-        m2Btn:SetSelected(Workshop.db.tradeMacroMode == "CLICKBTN")
+    cancel:SetPoint("RIGHT", reset, "LEFT", -6, 0)
+    local question = Text(content, 13, L.CFG_RESET_ASK)
+    question:SetPoint("RIGHT", cancel, "LEFT", -12, 0)
+    content.updateHeader = function()
+        cancel:SetShown(resetPending == true)
+        question:SetShown(resetPending == true)
+        note:SetText(resetDone and L.CFG_RESET_DONE or L.CFG_SAVE)
+        note:SetShown(not resetPending)
+        reset:SetKind(resetPending and "danger" or "subtle")
+        reset.label:SetText(resetPending and L.CFG_RESET_YES or L.CFG_RESET)
     end
+end
 
-    y = MakeSectionTitle(f, L.CFG_SEC_POISON, y - 34)
-    y, poisonKeyButton = MakeHotkeyRecorder(f, y, "poisonHotkey", L.CFG_POISON_HOTKEY, L.CFG_POISON_HINT)
-
-    -- Bottom action buttons
-    local resetBtn = MakePillButton(f, 96, 26, L.CFG_RESET, function()
+function Workshop:BuildSettings(page, back)
+    content = CreateFrame("Frame", nil, page)
+    content:SetAllPoints()
+    content:RegisterEvent("PLAYER_REGEN_DISABLED")
+    content:SetScript("OnEvent", StopRecording)
+    content:SetScript("OnHide", function()
+        resetPending, resetDone = false, false
         StopRecording()
-        Workshop:ResetDB()
-        Workshop:Print(L.CFG_RESET_DONE)
     end)
-    resetBtn:SetPoint("BOTTOMLEFT", 18, 14)
+    Header(back)
 
-    local closeBtn = MakePillButton(f, 84, 26, L.CFG_CLOSE, function()
-        f:Hide()
-    end)
-    closeBtn:SetPoint("BOTTOMRIGHT", -18, 14)
-    closeBtn:SetSelected(true)
+    local bag = Section(false, 46, 240, L.CFG_SEC_BAG)
+    Toggle(bag, "bagEnabled", 41, L.CFG_BAG_ENABLED, L.CFG_BAG_HINT)
+    Choices(bag, "bagModifier", 89, L.CFG_BAG_MODIFIER, L.CFG_MOD_HINT,
+        { {"ALT", L.MOD_ALT}, {"CTRL", L.MOD_CTRL}, {"SHIFT", L.MOD_SHIFT} }, "bagEnabled")
+    Toggle(bag, "bagDisenchant", 137, L.CFG_BAG_DE, L.CFG_BAG_DE_HINT, "bagEnabled")
+    Toggle(bag, "bagComprehend", 185, L.CFG_BAG_COMPREHEND, L.CFG_BAG_SCROLL_HINT, "bagEnabled")
 
-    configFrame = f
+    local trade = Section(true, 46, 240, L.CFG_SEC_TRADE)
+    Toggle(trade, "tradeEnabled", 41, L.CFG_TRADE_ENABLED, L.CFG_TRADE_HINT)
+    Hotkey(trade, "tradeHotkey", 89, L.CFG_TRADE_HOTKEY, L.CFG_HOTKEY_HINT, "tradeEnabled")
+    Choices(trade, "tradeMacroMode", 137, L.CFG_MACRO_MODE, L.CFG_MACRO_HINT,
+        { {"CLICKFUNC", L.CFG_MACRO_M1}, {"CLICKBTN", L.CFG_MACRO_M2} }, "tradeEnabled")
+    Toggle(trade, "customerHelper", 185, L.CFG_CUSTOMER_HELPER, L.CFG_CUSTOMER_HINT)
+
+    local ench = Section(false, 296, 109, L.CFG_SEC_ENCHANT)
+    Toggle(ench, "tradeEnchant", 48, L.CFG_TRADE_ENCHANT, L.CFG_ENCHANT_HINT)
+    local poison = Section(false, 415, nil, L.CFG_SEC_POISON)
+    Hotkey(poison, "poisonHotkey", 48, L.CFG_POISON_HOTKEY, L.CFG_POISON_HINT)
+
+    local alerts = Section(true, 296, nil, L.CFG_SEC_ALERTS)
+    Toggle(alerts, "soundEnabled", 48, L.CFG_TRADE_SOUND, L.CFG_SOUND_HINT)
+    Toggle(alerts, "autoWhisperMisplaced", 108, L.CFG_AUTO_WHISPER_MIS, L.CFG_MIS_HINT, "tradeEnabled")
+    Toggle(alerts, "autoWhisperDone", 168, L.CFG_AUTO_WHISPER_DON, L.CFG_DONE_HINT, "tradeEnabled")
+    content.trade, content.enchant = trade, ench
+    return content
 end
 
 function Workshop:RefreshConfigUI()
-    if not configFrame then return end
-    for _, fn in pairs(controls) do
-        fn()
+    if not content or not content:IsShown() then return end
+    content.updateHeader()
+    controls.bagModifier.note:SetText(L.CFG_MOD_HINT:format(self:GetModifierLabel()))
+    content.trade.status:SetText(self:CanPickLock() and L.CFG_ROLE_ROGUE or L.CFG_ROLE_OTHER)
+    local book = AllSetDB.workshopBook
+    local status = L.CFG_NO_ENCHANT
+    if self:HasEnchanting() then
+        local count = 0
+        for _ in pairs(book.learned) do count = count + 1 end
+        status = book.synced and L.CFG_ENCHANTER:format(count) or L.CFG_NEED_SYNC
+    end
+    content.enchant.status:SetText(status)
+    for key, row in pairs(controls) do
+        local enabled = not row.dependency or self.db[row.dependency]
+        row:SetEnabled(enabled)
+        row:SetAlpha(enabled and 1 or 0.45)
+        row.update(self.db[key], enabled)
     end
 end
 
 function Workshop:OnConfigChanged()
     self:RefreshConfigUI()
-    if self.RefreshPoisonBatch then self:RefreshPoisonBatch() end
-    if self.HideBagOverlay then self:HideBagOverlay() end
-    if TradeFrame and TradeFrame:IsShown() and self.RefreshTradeUI then
-        self:RefreshTradeUI()
-    end
+    self:HideBagOverlay()
+    RefreshBindings()
 end
 
-function Workshop:ToggleConfig()
-    if not self.active then return end
-    if not configFrame then BuildConfigFrame() end
-    if configFrame:IsShown() then
-        configFrame:Hide()
-    else
-        self:RefreshConfigUI()
-        configFrame:Show()
-    end
+function Workshop:IsRecordingHotkey()
+    return recording ~= nil
+end
+
+function Workshop:RecordPoisonKey()
+    if self:OpenSettings() then StartRecording(controls.poisonHotkey.binding) end
 end
