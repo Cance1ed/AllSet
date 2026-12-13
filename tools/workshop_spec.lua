@@ -223,3 +223,120 @@ assert(first.row.ready and casts == 1 and clicks == 1)
 press()
 assert(casts == 2 and clicks == 2 and opens == 2)
 print("PASS: slot 7 enchant, stale trade, materials, native action isolation and shopping list")
+
+-- Use the real bag tooltip hook and overlay attributes for a mage and a rogue.
+do
+    local player, alt, spell, level = "MAGE", false, 1296017, 175
+    local scroll, locked = 281018, false
+    local red = {r=1, g=0.1, b=0.1}
+    local lines = {{leftText="职业：法师", leftColor=red}, {leftText="需要理解 (175)"}}
+    UnitClass = function() return player, player end
+    IsAltKeyDown = function() return alt end
+    IsControlKeyDown = function() return false end
+    C_SpellBook = {
+        IsSpellKnown = function(id) return id == 1804 and player == "ROGUE" end,
+        IsSpellKnownOrInSpellBook = function(id) return id == spell end,
+    }
+    C_TradeSkillUI.GetProfessionInfoBySkillLineID = function(id)
+        assert(id == 3012)
+        if level then return { skillLevel=level } end
+    end
+    C_Container = {
+        GetContainerItemInfo = function(b, s)
+            assert(b == 0 and s == 1)
+            return {itemID=scroll, isLocked=locked}
+        end,
+        GetContainerNumSlots = function(b) return b == 0 and 1 or 0 end,
+    }
+    C_TooltipInfo = {GetBagItem=function() return {lines=lines} end}
+    C_TooltipInfo.GetTradeTargetItem = C_TooltipInfo.GetBagItem
+    local owner = CreateFrame("Button")
+    owner.IsMouseOver = function() return true end
+    owner.GetBagID = function() return 0 end
+    owner.GetID = function() return 1 end
+    GameTooltip.GetOwner = function() return owner end
+    local lastHint, tipHook, events, overlay
+    GameTooltip.AddLine = function(_, text) lastHint = text end
+    Enum = {TooltipDataType = {Item=1}}
+    TooltipDataProcessor = { AddTooltipPostCall=function(_, fn) tipHook=fn end }
+    RegisterStateDriver = function() end
+    local create = CreateFrame
+    CreateFrame = function(kind, name, ...)
+        local obj = create(kind, name, ...)
+        if kind == "Frame" then events = obj end
+        if name == "AllSetWorkshopBagOverlayBtn" then overlay = obj end
+        return obj
+    end
+    local mage = {VERSION=G.VERSION}
+    AllSetDB = {}
+    assert(loadfile("Modules/Workshop/Core.lua"))("AllSet", mage)
+    assert(loadfile("Modules/Workshop/BagUnlock.lua"))("AllSet", mage)
+    local bag = mage.Workshop
+    bag:InitDB()
+    assert(bag.db.bagComprehend and bag.db.bagModifier == "ALT")
+    bag.active=true
+    bag:InitBagUnlock()
+    local function hover() tipHook(GameTooltip, {id=scroll}) end
+    hover()
+    assert(not overlay)
+    alt = true
+    events.scripts.OnEvent(events, "MODIFIER_STATE_CHANGED")
+    assert(overlay:IsShown() and overlay.scrollLabel:IsShown() and not overlay.badge:IsShown())
+    assert(overlay:GetAttribute("useOnKeyDown") == false)
+    overlay.scripts.PreClick(overlay,"LeftButton",false)
+    assert(overlay:GetAttribute("type") == "spell" and overlay:GetAttribute("spell") == 1296017)
+    assert(overlay:GetAttribute("target-bag") == 0 and overlay:GetAttribute("target-slot") == 1)
+    scroll = 281017
+    overlay.scripts.PreClick(overlay,"LeftButton",false)
+    assert(not overlay:IsShown() and not overlay:GetAttribute("type") and not overlay:GetAttribute("target-slot"))
+    scroll, level = 281018, 174
+    hover()
+    assert(not overlay:IsShown() and lastHint:find("174") and lastHint:find("175"))
+    level = nil
+    lines[2].leftColor = red
+    hover()
+    assert(not overlay:IsShown() and lastHint:find("175"))
+    lines[2].leftColor = nil
+    hover()
+    assert(overlay:IsShown(), "red class line alone must not block a mage")
+    locked = true
+    overlay.scripts.PreClick(overlay,"LeftButton",false)
+    assert(not overlay:IsShown())
+    locked, spell = false, nil
+    hover()
+    assert(lastHint == bag.L.SCROLL_UNLEARNED)
+    spell = 1310030
+    hover()
+    assert(overlay:IsShown() and overlay:GetAttribute("spell")==spell)
+    bag.db.bagComprehend = false
+    bag:InitDB()
+    hover()
+    assert(not overlay:IsShown() and lastHint == bag.L.SCROLL_DISABLED)
+    bag.db.bagComprehend = true
+    local count = 0
+    for id, requirement in pairs(bag.COMPREHEND_SCROLLS) do
+        scroll, level = id, requirement
+        assert(bag:InspectBagItem(0,1,true) == spell)
+        count = count + 1
+    end
+    assert(count == 17)
+    player, scroll = "ROGUE", 281018
+    lines = {{leftText="已锁定"}, {leftText="需要理解 (175)",leftColor=red}}
+    hover()
+    assert(not overlay:IsShown() and #bag:GetLockedBagItems() == 0)
+    GetTradeTargetItemInfo = function() return "卷轴",nil,1,1,true,nil,scroll end
+    assert(not bag:InspectTradeTargetSlot(7).isLocked)
+    scroll, lines = 16885, {{leftText="已锁定"}}
+    hover()
+    assert(overlay:IsShown() and overlay.badge:IsShown() and not overlay.scrollLabel:IsShown())
+    assert(overlay:GetAttribute("spell") == 1804 and #bag:GetLockedBagItems() == 1)
+    assert(bag:InspectTradeTargetSlot(7).isLocked)
+    assert(G.VERSION == W.VERSION and G.VERSION == bag.VERSION)
+    for _, toc in ipairs({"AllSet.toc","AllSet_Wardrobe/AllSet_Wardrobe.toc"}) do
+        local file = assert(io.open(toc))
+        local version = file:read("*a"):match("## Version: (%S+)")
+        file:close()
+        assert(version == G.VERSION and version:match("^%d+%.%d+%.%d+$"))
+    end
+end
+print("PASS: mage scrolls, class and skill gates, bag targets, rogue lockboxes and release labels")

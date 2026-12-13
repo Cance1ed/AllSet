@@ -1,19 +1,23 @@
-local addonName, G = ...
+local _, G = ...
 local Workshop = {}
 G.Workshop = Workshop
-Workshop.VERSION = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(addonName, "Version") or "2.4.1"
+Workshop.VERSION = G.VERSION
 
 -- Core spell IDs (verified on WoW Forever / Interface 16001)
 Workshop.SPELL_PICK_LOCK  = 1804
 Workshop.SPELL_DISENCHANT = 13262
 Workshop.SPELL_COMPREHEND = 1296017 -- WoW Forever Mage Comprehension
 
--- WoW Forever Comprehension scrolls (optional toggle, off by default)
+-- The player-facing spell and its spellbook variants share a localized name.
+-- Do not infer that a triggered spell is known from its name or item tier.
+local comprehendSpells = { Workshop.SPELL_COMPREHEND, 1309965, 1309973, 1310029, 1310030 }
+local COMPREHENSION = 3012
+-- Scroll item ID -> minimum Comprehension skill.
 Workshop.COMPREHEND_SCROLLS = {
-    [211780] = true, [211784] = true, [211785] = true, [211786] = true, [211787] = true,
-    [211853] = true, [211854] = true, [211855] = true, [213543] = true, [213544] = true,
-    [213545] = true, [213546] = true, [213547] = true, [281015] = true, [281016] = true,
-    [281017] = true, [281018] = true,
+    [211780] = 1,  [211785] = 1,  [211786] = 1,  [211787] = 1,
+    [211784] = 15, [211853] = 15, [211854] = 15, [211855] = 15,
+    [213543] = 50, [213544] = 50, [213545] = 50, [213546] = 50, [213547] = 50,
+    [281015] = 175, [281016] = 175, [281017] = 175, [281018] = 175,
 }
 
 Workshop.FIRST_BAG = (Enum and Enum.BagIndex and Enum.BagIndex.Backpack) or 0
@@ -34,6 +38,12 @@ local L_ZH = {
     TIP_HINT_ACTION      = "|cff38d9a9[随身工坊]|r 按住 |cffffd43b%s + 左键|r 直接施放：%s",
     TIP_HINT_CLICK_NOW   = ">>> 点击左键立即施放：%s <<<",
     TIP_SKILL_LOW        = "|cffff6b6b[随身工坊]|r 技能等级不足（%s）",
+    SCROLL_BADGE         = "理解",
+    SCROLL_DISABLED      = "在 /prep workshop 开启「法师卷轴解读」。",
+    SCROLL_UNLEARNED     = "尚未学会「理解卷轴」，请先向法师训练师学习。",
+    SCROLL_SKILL_LOW     = "当前理解 %d，解读这张卷轴需要 %d。",
+    SCROLL_ONLY_MAGE     = "仅法师可以解读卷轴。",
+    SCROLL_NEED          = "需要理解 %d。",
     TRADE_TITLE_ROGUE    = "交易开锁助手",
     TRADE_TITLE_CUSTOMER = "自助放箱助手",
     BTN_UNLOCK           = "一键开锁",
@@ -85,7 +95,7 @@ local L_ZH = {
     CFG_BAG_DE            = "分解装备",
     CFG_BAG_DE_HINT       = "仅限绿、蓝、紫装，跳过已加入装备方案的物品。",
     CFG_BAG_COMPREHEND    = "法师卷轴解读",
-    CFG_BAG_SCROLL_HINT   = "使用同一按键组合解读背包中的卷轴。",
+    CFG_BAG_SCROLL_HINT   = "使用 %s + 左键对背包中的卷轴施放「理解」。",
     CFG_SEC_TRADE         = "交易开锁",
     CFG_ROLE_ROGUE        = "已学会开锁",
     CFG_ROLE_OTHER        = "当前角色未学开锁",
@@ -131,6 +141,12 @@ local L_EN = {
     TIP_HINT_ACTION      = "|cff38d9a9[Workshop]|r Hold |cffffd43b%s + Left-Click|r to cast: %s",
     TIP_HINT_CLICK_NOW   = ">>> Left-Click now to cast: %s <<<",
     TIP_SKILL_LOW        = "|cffff6b6b[Workshop]|r Skill too low (%s)",
+    SCROLL_BADGE         = "Read",
+    SCROLL_DISABLED      = "Enable Mage scrolls in /prep workshop.",
+    SCROLL_UNLEARNED     = "Learn Comprehend Scroll from a mage trainer first.",
+    SCROLL_SKILL_LOW     = "Comprehension %d. This scroll requires %d.",
+    SCROLL_ONLY_MAGE     = "Only mages can decipher scrolls.",
+    SCROLL_NEED          = "Requires Comprehension %d.",
     TRADE_TITLE_ROGUE    = "Trade Lockpick",
     TRADE_TITLE_CUSTOMER = "Lockbox Helper",
     BTN_UNLOCK           = "Pick Lock",
@@ -182,7 +198,7 @@ local L_EN = {
     CFG_BAG_DE            = "Disenchant gear",
     CFG_BAG_DE_HINT       = "Uncommon to epic gear only. Skips saved equipment sets.",
     CFG_BAG_COMPREHEND    = "Mage scrolls",
-    CFG_BAG_SCROLL_HINT   = "Use the same shortcut to decipher scrolls in your bags.",
+    CFG_BAG_SCROLL_HINT   = "Use %s + left-click to decipher scrolls in your bags.",
     CFG_SEC_TRADE         = "Trade lockpicking",
     CFG_ROLE_ROGUE        = "Pick Lock learned",
     CFG_ROLE_OTHER        = "Pick Lock not learned",
@@ -228,7 +244,7 @@ Workshop.DEFAULTS = {
     bagEnabled          = true,
     bagModifier         = "ALT",       -- "ALT" | "CTRL" | "SHIFT"
     bagDisenchant       = false,
-    bagComprehend       = false,
+    bagComprehend       = select(2, UnitClass("player")) == "MAGE",
     tradeEnabled        = true,
     tradeEnchant        = true,
     tradeHotkey         = "F",         -- Any key name or "NONE"
@@ -307,6 +323,41 @@ function Workshop:CanPickLock()
         and C_SpellBook.IsSpellKnownOrInSpellBook(self.SPELL_PICK_LOCK) or false
 end
 
+function Workshop:IsComprehensionSpell(spellID)
+    for _, id in ipairs(comprehendSpells) do
+        if id == spellID then return true end
+    end
+    return false
+end
+
+function Workshop:GetComprehensionSpell()
+    if select(2, UnitClass("player")) ~= "MAGE" then return end
+    local inBook = C_SpellBook and (C_SpellBook.IsSpellKnownOrInSpellBook or C_SpellBook.IsSpellInSpellBook)
+    for _, id in ipairs(comprehendSpells) do
+        if self:IsSpellKnown(id) or (inBook and inBook(id)) then
+            local override = C_Spell and C_Spell.GetOverrideSpell and C_Spell.GetOverrideSpell(id)
+            if override and self:IsComprehensionSpell(override) then return override end
+            return id
+        end
+    end
+end
+
+local function ComprehensionSkill()
+    local get = C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoBySkillLineID
+    if get then
+        local ok, info = pcall(get, COMPREHENSION)
+        local level = ok and info and tonumber(info.skillLevel)
+        if level and level > 0 then return level end
+    end
+    if not (GetNumSkillLines and GetSkillLineInfo) then return end
+    for i = 1, GetNumSkillLines() or 0 do
+        local name, header, _, level = GetSkillLineInfo(i)
+        if not header and (name == "理解" or name == "Comprehension") and level and level > 0 then
+            return level
+        end
+    end
+end
+
 function Workshop:IsModifierDown()
     local mod = self.db and self.db.bagModifier or "ALT"
     if mod == "CTRL" then
@@ -370,6 +421,39 @@ local function IsRedColor(color)
     local g = color.g or color[2] or 0
     local b = color.b or color[3] or 0
     return r > 0.85 and g < 0.25 and b < 0.25
+end
+
+-- A red class restriction or a red item name is not a skill check.
+local function ScrollRequirementUnmet(lines)
+    for _, line in ipairs(lines or {}) do
+        local text = line.leftText
+        if not Workshop.IsSecret(text) and text and IsRedColor(line.leftColor)
+            and (text:find("理解") or text:find("Comprehension", 1, true))
+            and text:find("%d+") then return true end
+    end
+    return false
+end
+
+local function InspectScroll(result, required, lines)
+    local L = Workshop.L
+    if select(2, UnitClass("player")) ~= "MAGE" then return nil, result end
+    if not Workshop.db.bagComprehend then
+        result.scrollHint = L.SCROLL_DISABLED
+        return nil, result
+    end
+    local spell = Workshop:GetComprehensionSpell()
+    if not spell then
+        result.scrollHint = L.SCROLL_UNLEARNED
+        return nil, result
+    end
+    local level = ComprehensionSkill()
+    if level and level < required then
+        result.scrollHint = L.SCROLL_SKILL_LOW:format(level, required)
+    elseif not level and ScrollRequirementUnmet(lines) then
+        result.scrollHint = L.SCROLL_NEED:format(required)
+    end
+    if result.scrollHint then return nil, result end
+    return spell, result
 end
 
 -- Parse C_TooltipInfo lines to check if an item is locked and whether the
@@ -439,7 +523,18 @@ function Workshop:InspectBagItem(bag, slot, checkOptionalSpells)
         containerLocked = info.isLocked,
     }
 
-    -- 1) Rogue Pick Lock
+    -- Scrolls have their own lock type. Never fall back to Pick Lock or
+    -- Disenchant, including on a rogue looking at a mage-only scroll.
+    local required = self.COMPREHEND_SCROLLS[info.itemID]
+    if required then
+        result.isLocked, result.skillTooLow, result.reqText = false, false, nil
+        if checkOptionalSpells and self.db then
+            return InspectScroll(result, required, tip and tip.lines)
+        end
+        return nil, result
+    end
+
+    -- Rogue Pick Lock
     if isLocked and self:CanPickLock() then
         return self.SPELL_PICK_LOCK, result
     end
@@ -448,12 +543,7 @@ function Workshop:InspectBagItem(bag, slot, checkOptionalSpells)
         return nil, result
     end
 
-    -- 2) Optional: WoW Forever Mage Comprehension Scrolls
-    if self.db and self.db.bagComprehend and self.COMPREHEND_SCROLLS[info.itemID] and self:IsSpellKnown(self.SPELL_COMPREHEND) then
-        return self.SPELL_COMPREHEND, result
-    end
-
-    -- 3) Optional: Enchanting Disenchant
+    -- Optional: Enchanting Disenchant
     if self.db and self.db.bagDisenchant and self:IsSpellKnown(self.SPELL_DISENCHANT) then
         local _, _, _, _, _, classID, subID = C_Item.GetItemInfoInstant(info.itemID)
         local isWeapon = Enum and Enum.ItemClass and classID == Enum.ItemClass.Weapon
@@ -479,6 +569,7 @@ function Workshop:InspectTradeTargetSlot(slot)
     local link = GetTradeTargetItemLink(slot)
     local tip = C_TooltipInfo and C_TooltipInfo.GetTradeTargetItem and C_TooltipInfo.GetTradeTargetItem(slot)
     local isLocked, skillTooLow, reqText = self:AnalyzeTooltipLines(tip and tip.lines)
+    if self.COMPREHEND_SCROLLS[itemID] then isLocked, skillTooLow, reqText = false, false, nil end
 
     return {
         slot = slot,
@@ -503,7 +594,7 @@ function Workshop:GetLockedBagItems()
         local numSlots = C_Container and C_Container.GetContainerNumSlots(bag) or 0
         for slot = 1, numSlots do
             local info = C_Container.GetContainerItemInfo(bag, slot)
-            if info and info.itemID then
+            if info and info.itemID and not self.COMPREHEND_SCROLLS[info.itemID] then
                 local tip = C_TooltipInfo and C_TooltipInfo.GetBagItem and C_TooltipInfo.GetBagItem(bag, slot)
                 local isLocked = self:AnalyzeTooltipLines(tip and tip.lines)
                 if isLocked then

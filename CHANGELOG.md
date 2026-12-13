@@ -1,3 +1,21 @@
+# All Set 2.4.2
+
+## 中文
+
+- 法师首次启用随身工坊时默认开启卷轴解读。按住 Alt 或自选触发键，看到「理解」后左键点击卷轴即可施法。已有角色保留原开关，可在 `/prep workshop` 的「背包操作」中调整。
+- 修正法师卷轴误触发开锁的问题。按角色检查已学法术与理解等级，点击时重新核对背包格。未学技能、等级不足或解读关闭时显示对应提示。
+- 主窗口显示当前加载的插件代码版本，避免重载后仍显示旧版标签。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Mage scrolls are enabled by default when a mage first enables Workshop. Hold Alt or your chosen modifier and left-click a scroll marked Read to cast Comprehend Scroll. Existing characters keep their settings under `/prep workshop`.
+- Mage scrolls no longer trigger Pick Lock. Workshop checks learned spells and Comprehension skill, verifies the bag slot on click and explains missing requirements or disabled scroll actions.
+- The main window now shows the version of the loaded code to avoid stale labels after a UI reload.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.4.1
 
 ## 中文
