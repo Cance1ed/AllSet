@@ -8,10 +8,17 @@ local options = {
     { key = "wardrobeBeta", tab = "wardrobe", name = "幻化间 Beta", description = "启用外观库、NPC 穿搭、玩家收藏和地图追踪。" },
     { key = "gearTabEnabled", tab = "gear", name = "拍卖配装", description = "显示拍卖配装入口，不影响购物清单或扫描缓存。" },
     { key = "auctionSearchEnabled", name = "拍卖行扫描与搜索", description = "需要 Auctionator；关闭后仍可检查附魔、选择补给和使用本地清单。" },
+    { key = "workshopEnabled", name = "随身工坊", description = "交易附魔与缺料清单、背包和交易开锁、毒药批量制造。" },
 }
 
 local function SetOption(key, value)
+    if key == "workshopEnabled" and InCombatLockdown() then
+        G.Workshop:Print(G.Workshop.L.ERR_IN_COMBAT)
+        M.Refresh()
+        return
+    end
     AllSetDB[key] = value
+    if key == "workshopEnabled" then G.Workshop:ApplyEnabled() end
     local studio = G.Tabs.wardrobe
     if key == "wardrobeBeta" then G.Wardrobe.ApplyEnabled() end
     if key == "showPlayerModels" then UI.ApplyPlayerModelSetting() end
@@ -43,11 +50,25 @@ function M.Build(page)
         local switch = UI.MakeSwitch(row, function(value) SetOption(key, value) end)
         switch:SetPoint("RIGHT", -8, 0)
         switches[key] = switch
+        if key == "workshopEnabled" then
+            M.workshopDesc, M.workshopText = desc, option.description
+            local button = UI.MakeButton(row, 112, 28, "模块设置", "default")
+            button:SetPoint("RIGHT", switch, "LEFT", -16, 0)
+            button:SetScript("OnClick", function() G.Workshop:OpenSettings() end)
+            M.workshopButton = button
+        end
         row:SetScript("OnClick", function() switch:Click() end)
     end
 end
 
 function M.Refresh()
+    if M.workshopButton and G.Workshop then
+        local external = G.Workshop:StandaloneLoaded()
+        M.workshopButton:SetShown(G.Workshop.active == true)
+        M.workshopDesc:SetText(external and AllSetDB.workshopEnabled
+            and "检测到独立版 QuickLock，请停用独立版并重载界面以使用随身工坊。"
+            or M.workshopText)
+    end
     for _, option in ipairs(options) do
         local switch = switches[option.key]
         if switch then
