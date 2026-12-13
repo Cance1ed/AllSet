@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: All Set
 ## Notes: 附魔 · 补给 · 配装。/prep 打开备战助手，/prep settings 可开启随身工坊和幻化间。
-## Version: 2.4.0
+## Version: 2.4.1
 ## X-Curse-Project-ID: 1855608
 ## OptionalDeps: Auctionator, EllesmereUI, Syndicator, HandyNotes
 ## SavedVariables: AllSetGlobalDB, AllSetWardrobeDB

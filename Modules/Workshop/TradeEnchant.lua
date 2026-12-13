@@ -5,7 +5,12 @@ local L = zh and {
     title = "交易附魔", wait = "请对方把装备放入第 7 格", loading = "正在读取装备…",
     unsupported = "这件物品没有匹配的附魔配方",
     sync = "同步配方", none = "没有适用的已学配方", first = "打开自己的附魔专业，同步已学配方",
-    counts = "可附 %d   缺料 %d   缺工具 %d", ready = "可附魔", tool = "缺工具",
+    counts = "可附 %d   缺料 %d   缺工具 %d", ready = "材料齐全", tool = "缺工具",
+    cast = "附魔", castTip = "左键点击此行，给对方第 7 格的装备附魔。交易仍需双方确认。",
+    retry = "请等自己的附魔配方加载完毕，再点击「附魔」。",
+    failed = "未能开始附魔，请打开自己的附魔专业核对配方、材料和工具。",
+    busy = "请先完成当前施法或取消目标选择。", manual = "请点击对方第 7 格的装备完成目标选择。",
+    pending = "已提交附魔，请核对交易栏并手动确认交易。",
     lack = "缺 %d 种", bound = "拾取绑定", need = "还缺 %d", two = "双手 · ",
     cart = "购物清单", add = "+ 清单", added = "已加入",
     summary = "背包 / 所需", addedMsg = "已将「%s」缺少的 %d 种材料加入 AllSet。用 /prep cart 查看。",
@@ -18,6 +23,11 @@ local L = zh and {
     unsupported = "No enchantment fits this item.",
     sync = "Sync", none = "No matching learned enchants", first = "Open your own Enchanting book to sync.",
     counts = "Ready %d   Short %d   Tools %d", ready = "Ready", tool = "Tool", lack = "Short %d",
+    cast = "Enchant", castTip = "Left-click the row to enchant their item in slot 7. Confirm the trade separately.",
+    retry = "Wait for your own Enchanting recipes to load, then click Enchant again.",
+    failed = "Could not start the enchant. Check your recipe, reagents and tools in Enchanting.",
+    busy = "Finish casting or cancel targeting first.", manual = "Click their item in slot 7 to finish targeting.",
+    pending = "Enchant queued. Review the trade and confirm it manually.",
     bound = "BoP", need = "Need %d", two = "2H · ", cart = "Shopping", add = "+ List", added = "Added",
     summary = "Bags / Required", addedMsg = "AllSet added %s materials (%d). See /prep cart.",
     stale = "The item or materials changed. List refreshed.",
@@ -66,21 +76,18 @@ local function Added(row)
     return true
 end
 
-local function AddToList(button)
-    if InCombatLockdown() or not button:IsVisible() or not button.row then return end
-    local cart = Cart()
-    -- Guard the gap between the trade changing and its deferred UI refresh.
+-- The slot, page and inventory can change between mouse down and release.
+local function CurrentRecipe(key, id)
+    if not Workshop.active or not Workshop.db.tradeEnchant or not Workshop:HasEnchanting() then return end
     local slot = TradeFrame:IsShown() and Workshop:InspectTradeTargetSlot(7)
     local item = slot and not slot.isLocked and Workshop:EnchantTarget(slot)
-    local row
-    if item and target and item.key == target.key and Workshop.db.tradeEnchant and Workshop:HasEnchanting() then
-        row = Workshop:EnchantOptions(item, button.row.id)[1]
+    if item and item.key == key then
+        return Workshop:EnchantOptions(item, id)[1], slot.enchantment
     end
-    if not row or row.buyable == 0 then
-        Workshop:Print(L.stale)
-        Workshop:RefreshTradeUI()
-        return
-    end
+end
+
+local function AddToList(row)
+    local cart = Cart()
     if not Added(row) then
         for _, mat in ipairs(row.materials) do
             if mat.need > 0 and not mat.bound then
@@ -118,7 +125,9 @@ local function ShowDetails(self)
         local tool = type(row.tool) == "number" and ItemName(row.tool) or row.tool
         GameTooltip:AddLine(L.needTool:format(tool), 1, 0.5, 0.35)
     end
-    if row.buyable > 0 then
+    if row.ready then
+        GameTooltip:AddLine(L.castTip, 0.30, 0.94, 0.78, true)
+    elseif row.buyable > 0 then
         GameTooltip:AddLine(Added(row) and L.allset or L.hint, 0.5, 0.85, 1, true)
     elseif row.missing > 0 then
         GameTooltip:AddLine(L.noBuy, 1, 0.7, 0.4, true)
@@ -169,6 +178,59 @@ local function ViewCart()
     if AllSetWindow and AllSetWindow:IsShown() then G.SelectTab("cart", true) else G.ToggleWindow("cart") end
 end
 
+local function RefreshWith(message)
+    Workshop:Print(message)
+    Workshop:RefreshTradeUI()
+end
+
+-- Leave the template's OnClick intact. Its only secure action is the native
+-- non-traded slot, and it is armed for a single mouse release only.
+local function PrepareClick(self, mouse, down)
+    if down or mouse ~= "LeftButton" or InCombatLockdown() then return end
+    self:SetAttribute("type", nil)
+    local id, key, ready = self.pressedSpell, self.pressedItem, self.pressedReady
+    self.pressedSpell = nil
+    if not id or not self:IsVisible() or not self.row or not Workshop.active then return end
+    if not target or target.key ~= key or self.row.id ~= id or self.row.ready ~= ready then
+        return RefreshWith(L.stale)
+    end
+    local row, pending = CurrentRecipe(key, id)
+    if not row or row.ready ~= ready then return RefreshWith(L.stale) end
+    if not ready then
+        if row.buyable > 0 then
+            if Added(row) then ViewCart() else AddToList(row) end
+        end
+        return
+    end
+    if pending and pending ~= "" then return Workshop:Print(L.pending) end
+    if IsModifiedClick and IsModifiedClick() then return end
+    if (SpellIsTargeting and SpellIsTargeting()) or (UnitCastingInfo and UnitCastingInfo("player"))
+        or (UnitChannelInfo and UnitChannelInfo("player")) then return Workshop:Print(L.busy) end
+    if not Workshop:PrepareTradeEnchant(id) then return RefreshWith(L.retry) end
+    -- Opening a profession can update the trade, recipe costs and the list.
+    row, pending = CurrentRecipe(key, id)
+    if not row or not row.ready or (pending and pending ~= "") or InCombatLockdown() then
+        return RefreshWith(L.stale)
+    end
+    local slot = TradeRecipientItem7ItemButton
+    if not slot or not slot:IsVisible() or not C_TradeSkillUI.CraftRecipe then return Workshop:Print(L.failed) end
+    local ok, result = pcall(C_TradeSkillUI.CraftRecipe, id, 1)
+    if not ok or result == false then return Workshop:Print(L.failed) end
+    self:SetAttribute("clickbutton", slot)
+    self:SetAttribute("type", "click")
+end
+
+local function FinishClick(self)
+    if InCombatLockdown() or self:GetAttribute("type") ~= "click" then return end
+    self:SetAttribute("type", nil)
+    self:SetAttribute("clickbutton", nil)
+    if SpellIsTargeting and SpellIsTargeting() then
+        C_Timer.After(0.15, function()
+            if Workshop.active and TradeFrame:IsShown() and SpellIsTargeting() then Workshop:Print(L.manual) end
+        end)
+    end
+end
+
 local function ShortName(row)
     local name = row.name:gsub("^附魔.-%s*%-%s*", ""):gsub("^Enchant .- %- ", "")
     return (row.target == "2HWEAPON" and L.two or "") .. name
@@ -188,7 +250,10 @@ local function DrawPage()
             local state = row.missing > 0 and L.lack:format(row.missing) or L.tool
             b.state:SetText((row.ready and MINT .. L.ready or GOLD .. state) .. "|r")
             local action = ""
-            if row.buyable > 0 then
+            b.castBg:SetShown(row.ready)
+            if row.ready then
+                action = "|cffffffff" .. L.cast
+            elseif row.buyable > 0 then
                 action = Added(row) and MINT .. L.added or "|cff82cfff" .. L.add
             elseif row.missing > 0 then
                 action = DIM .. L.bound
@@ -217,10 +282,7 @@ local function Build(panel)
     box.summary = Label(box, 215, 0, -25)
     box.sync = Action(box, L.sync, 237, 0, 71, function()
         if InCombatLockdown() then return end
-        local open = C_TradeSkillUI and C_TradeSkillUI.OpenTradeSkill
-        if not open then Workshop:Print(L.open) return end
-        local ok, result = pcall(open, 333)
-        if not ok or result == false then Workshop:Print(L.open) end
+        if not Workshop:OpenEnchantBook() then Workshop:Print(L.open) end
     end, L.refresh)
     box.prev = Action(box, "<", 218, -24, 23, function() Turn(-1) end)
     box.index = Label(box, 44, 241, -25, "CENTER")
@@ -229,7 +291,9 @@ local function Build(panel)
     box.cart = Action(box, L.cart, 237, -49, 71, ViewCart, L.allset)
     box.buttons = {}
     for i = 1, PER_PAGE do
-        local b = CreateFrame("Button", nil, box)
+        local b = CreateFrame("Button", nil, box, "SecureActionButtonTemplate")
+        b:RegisterForClicks("LeftButtonUp", "LeftButtonDown")
+        b:SetAttribute("useOnKeyDown", false)
         b:SetPoint("TOPLEFT", 0, -51 - (i - 1) * 28)
         b:SetSize(308, 26)
         local bg = b:CreateTexture(nil, "BACKGROUND")
@@ -240,19 +304,20 @@ local function Build(panel)
         hover:SetColorTexture(0.30, 0.74, 1, 0.14)
         b.name = Label(b, 168, 6, -3)
         b.state = Label(b, 60, 175, -3, "RIGHT")
-        b.action = Label(b, 65, 237, -3, "RIGHT")
+        b.castBg = b:CreateTexture(nil, "ARTWORK")
+        b.castBg:SetPoint("TOPLEFT", 241, -3)
+        b.castBg:SetSize(64, 20)
+        b.castBg:SetColorTexture(0.01, 0.45, 0.40, 0.95)
+        b.action = Label(b, 64, 241, -3, "CENTER")
         b:SetScript("OnEnter", ShowDetails)
         b:SetScript("OnLeave", HideTip)
         b:SetScript("OnMouseDown", function(self)
             self.pressedItem = target and target.key
             self.pressedSpell = self.row and self.row.id
+            self.pressedReady = self.row and self.row.ready
         end)
-        b:SetScript("OnClick", function(self)
-            if self.pressedSpell and (not target or target.key ~= self.pressedItem
-                or not self.row or self.row.id ~= self.pressedSpell) then return end
-            if not self.row or self.row.buyable == 0 then return end
-            if Added(self.row) then ViewCart() else AddToList(self) end
-        end)
+        b:SetScript("PreClick", PrepareClick)
+        b:SetScript("PostClick", FinishClick)
         box.buttons[i] = b
     end
 end

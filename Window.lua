@@ -1682,7 +1682,7 @@ local function EnsureWindow()
 
     local tocVer = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("AllSet", "Version"))
         or (GetAddOnMetadata and GetAddOnMetadata("AllSet", "Version"))
-        or "2.4.0"
+        or "2.4.1"
     local verPill = UI.MakePill(header, tocVer, 16)
     verPill:SetPoint("LEFT", title, "RIGHT", 7, 0)
 
@@ -1712,6 +1712,7 @@ local function EnsureWindow()
             RefreshTabStyles(true)
         end)
         tb:SetScript("OnClick", function(self)
+            if self._key == "settings" and G.Tabs.settings and G.Tabs.settings.ShowOverview and G.Tabs.settings.ShowOverview() then return end
             G.SelectTab(self._key, false)
         end)
         tabButtons[def.key] = tb
@@ -2313,7 +2314,7 @@ SlashCmdList.ALLSET = function(msg)
     elseif cmd == "mog" or cmd == "wardrobe" or cmd == "cos" or cmd == "幻化" then
         G.ToggleWindow("wardrobe")
     elseif cmd == "settings" or cmd == "设置" then
-        G.ToggleWindow("settings")
+        if not (G.Tabs.settings and G.Tabs.settings.ShowOverview and G.Tabs.settings.ShowOverview()) then G.ToggleWindow("settings") end
     elseif cmd == "cart" or cmd == "list" or cmd == "buy" then
         G.ToggleWindow("cart")
     elseif cmd == "skin glass" or cmd == "glass" then

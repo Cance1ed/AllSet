@@ -1,6 +1,7 @@
 local _, G = ...
 local UI = G.UI
 local M, switches = {}, {}
+local pageHost, overview, workshop
 G.Tabs.settings = M
 
 local options = {
@@ -30,6 +31,8 @@ end
 
 function M.Build(page)
     local card = UI.MakeGlassCard(page)
+    pageHost, overview = page, card
+    page:HookScript("OnHide", function() M.ShowOverview() end)
     card:SetAllPoints()
     local title = UI.MakeLabel(card, 16, 1, 1, 1)
     title:SetPoint("TOPLEFT", 20, -18)
@@ -52,7 +55,7 @@ function M.Build(page)
         switches[key] = switch
         if key == "workshopEnabled" then
             M.workshopDesc, M.workshopText = desc, option.description
-            local button = UI.MakeButton(row, 112, 28, "模块设置", "default")
+            local button = UI.MakeButton(row, 112, 28, "工坊设置", "default")
             button:SetPoint("RIGHT", switch, "LEFT", -16, 0)
             button:SetScript("OnClick", function() G.Workshop:OpenSettings() end)
             M.workshopButton = button
@@ -61,7 +64,30 @@ function M.Build(page)
     end
 end
 
+function M.ShowOverview()
+    if not workshop or not workshop:IsShown() then return false end
+    workshop:Hide()
+    overview:Show()
+    M.Refresh()
+    return true
+end
+
+function M.OpenWorkshop()
+    if not G.Workshop.active then return false end
+    if not pageHost or not pageHost:IsVisible() then G.ToggleWindow("settings") end
+    if not pageHost then return false end
+    if not workshop then workshop = G.Workshop:BuildSettings(pageHost, M.ShowOverview) end
+    overview:Hide()
+    workshop:Show()
+    G.Workshop:RefreshConfigUI()
+    return true
+end
+
 function M.Refresh()
+    if workshop and workshop:IsShown() then
+        if not G.Workshop.active then M.ShowOverview() else G.Workshop:RefreshConfigUI() end
+        return
+    end
     if M.workshopButton and G.Workshop then
         local external = G.Workshop:StandaloneLoaded()
         M.workshopButton:SetShown(G.Workshop.active == true)
