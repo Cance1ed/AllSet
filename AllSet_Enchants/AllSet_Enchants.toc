@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: All Set [Enchants]
+## Title-zhCN: All Set [附魔体检]
+## Category: All Set
+## Group: AllSet
+## IconTexture: Interface\Icons\INV_Chest_Chain_04
+## Notes: 检查装备附魔，推荐合适的方案并计算材料。
+## Version: 2.5.0
+## Dependencies: AllSet
+
+Actions.lua
+Tab_Enchants.lua

@@ -1,4 +1,5 @@
-local _, G = ...
+local addonName = ...
+local G = AllSetCore
 local UI, W = G.UI, G.Wardrobe
 local M, ui = {}, {}
 G.Tabs = G.Tabs or {}
@@ -2631,3 +2632,9 @@ function M.Build(page)
     page:SetScript("OnShow", OnStageShown)
     page:SetScript("OnHide", OnStageHidden)
 end
+
+function M.CheckPlan()
+    W.RequestInspect("target")
+end
+
+G.RegisterModule("wardrobe", addonName)

@@ -27,7 +27,7 @@ local sources = {
 labels[12974], labels[9424], labels[20202] = "测试剑", "疾速之剑", "收藏库新剑"
 local inspectList
 local function NewFrame(kind,name,parent)
-    local f={kind=kind,name=name,parent=parent,scripts={},shown=true,text="",width=500,height=524}
+    local f={kind=kind,name=name,parent=parent,scripts={},events={},shown=true,text="",width=500,height=524}
     local methods={}
     function methods:SetScript(event,fn) self.scripts[event]=fn end
     function methods:HookScript(event,fn) self.scripts[event]=fn end
@@ -56,6 +56,7 @@ local function NewFrame(kind,name,parent)
     function methods:ClearModel() self.display=nil end
     local noops={"SetPoint","ClearAllPoints","SetAllPoints","SetFontObject","SetJustifyH","SetJustifyV","SetTextColor","SetWordWrap","SetTexture","SetColorTexture","SetTexCoord","SetFrameLevel","EnableMouse","EnableMouseWheel","RegisterForClicks","RegisterEvent","SetMaxLetters","SetFacing","SetCamDistanceScale","SetUnit","Undress","ClearFocus","SetOwner","SetItemByID","AddLine","SetKind"}
     for _, k in ipairs(noops) do methods[k]=function()end end
+    function methods:RegisterEvent(event) self.events[event]=true end
     setmetatable(f,{__index=methods})
     frames[#frames+1]=f
     return f
@@ -113,14 +114,43 @@ function ui.Font()return {}end
 function ui.Money(n)return tostring(n)end
 function ui.ShowDropdown(_,entries)TEST_MENU=entries; for _,e in ipairs(entries)do assert(type(e.onClick)=="function","menu entry must use UIKit onClick")end end
 local function eq(a,b,msg)assert(a==b,(msg or "mismatch")..": "..tostring(a).." vs "..tostring(b))end
-function RunWardrobeSpecs()
-    local W=TEST_G.Wardrobe
+local listener, loads
+function RunWardrobeSpecs(chunks)
     AllSetDB = {}
-    local listener = frames[#frames]
-    listener.scripts.OnEvent(listener, "PLAYER_LOGIN")
-    assert(not menuHooks.MENU_UNIT_PLAYER and not W.RequestInspect("target"))
-    AllSetDB.wardrobeBeta = true
+    TEST_G.InitModuleSettings(AllSetDB)
+    local installed, available = false, false
+    loads = 0
+    C_AddOns = {
+        DoesAddOnExist=function(name) return installed and name=="AllSet_Wardrobe" end,
+        GetAddOnEnableState=function() return available and 2 or 0 end,
+        LoadAddOn=function(name)
+            if name ~= "AllSet_Wardrobe" then return false, "MISSING" end
+            loads = loads + 1
+            local private = {}
+            for _, chunk in ipairs(chunks) do chunk(name, private) end
+            return true
+        end,
+    }
+    TEST_G.StartModules()
+    assert(AllSetCore == TEST_G and not AllSetPackedWardrobeData and not TEST_G.Wardrobe)
+    assert(not TEST_G.SetModuleEnabled("wardrobe", true), "module absent")
+    installed = true
+    assert(not TEST_G.SetModuleEnabled("wardrobe", true), "module disabled")
+    assert(not AllSetDB.wardrobeBeta and loads == 0)
+    available = true
+    assert(TEST_G.LoadModule("wardrobe"))
+    assert(TEST_G.IsModuleLoaded("wardrobe") and not TEST_G.IsModuleEnabled("wardrobe"))
+    assert(TEST_G.Tabs.wardrobe.Build and AllSetPackedWardrobeData and loads == 1)
+    print("PASS: missing, disabled and available wardrobe module states with distinct addon namespaces")
+    local W=TEST_G.Wardrobe
+    listener = frames[#frames]
+    assert(not next(listener.events))
     W.ApplyEnabled()
+    assert(not TEST_G.WardrobeData, "loading the module must not expand a disabled character's index")
+    assert(not menuHooks.MENU_UNIT_PLAYER and not W.RequestInspect("target"))
+    TEST_G.WardrobeData = FIXTURE_DATA
+    assert(TEST_G.SetModuleEnabled("wardrobe", true) and TEST_G.IsModuleEnabled("wardrobe"))
+    assert(listener.events.INSPECT_READY and not listener.events.PLAYER_LOGIN)
     W.DB()
     eq(#W.Alternatives({sourceID=101},1),2,"same display across distinct visual IDs, slot isolated")
     assert(W.IsCollected({sourceID=101},1),"same-model collected alt must satisfy")
@@ -190,8 +220,7 @@ function RunWardrobeSpecs()
     local h,t=W.Progress({slots={[1]={sourceID=101,secondarySourceID=103}}})
     eq(h,1);eq(t,2,"secondary appearance must be tracked separately")
     -- Fresh GUID correlation: an unrelated inspector must never save the wrong outfit.
-    local watcher=frames[#frames]
-    watcher.scripts.OnEvent(watcher,"PLAYER_LOGIN")
+    W.ApplyEnabled()
     assert(menuHooks.MENU_UNIT_PLAYER)
     local before=#W.Sets()
     W.RequestInspect("target")
@@ -293,35 +322,37 @@ function RunWardrobeUISpecs()
     local saved, draft = AllSetWardrobeDB.sets, AllSetDB.wardrobeDraft
     page:Hide()
     M.ReleasePreview()
-    AllSetDB.wardrobeBeta = false
     local W = TEST_G.Wardrobe
-    W.ApplyEnabled()
+    assert(TEST_G.SetModuleEnabled("wardrobe", false))
     assert(TEST_G.WardrobeData == nil and not W.RequestInspect("target"))
+    assert(not next(listener.events))
     menuHooks.MENU_UNIT_PLAYER(nil, {CreateButton=function() error("disabled wardrobe menu") end}, {unit="target"})
     assert(AllSetWardrobeDB.sets == saved and AllSetDB.wardrobeDraft == draft)
-    AllSetDB.wardrobeBeta = true
-    W.ApplyEnabled()
+    assert(TEST_G.SetModuleEnabled("wardrobe", true))
     assert(TEST_G.WardrobeData and AllSetWardrobeDB.sets == saved and AllSetDB.wardrobeDraft == draft)
+    assert(next(TEST_G.WardrobeData.sources) and listener.events.INSPECT_READY and loads == 1)
     print("PASS: disabling Beta stops inspection and releases data; enabling restores access to existing saves")
-    -- The packed index is a LoadOnDemand addon: enabling loads it, and a missing addon degrades to empty data.
-    local packed, addons, loaded = AllSetPackedWardrobeData, C_AddOns, {}
+    -- Missing data must never recursively request this module from inside its own code.
+    local packed = AllSetPackedWardrobeData
     AllSetPackedWardrobeData = nil
-    C_AddOns = {LoadAddOn=function(name) loaded[#loaded+1] = name end}
-    AllSetDB.wardrobeBeta = false; W.ApplyEnabled()
-    AllSetDB.wardrobeBeta = true; W.ApplyEnabled()
-    assert(loaded[1] == "AllSet_Wardrobe" and next(TEST_G.WardrobeData.sources) == nil)
-    C_AddOns.LoadAddOn = function(name) loaded[#loaded+1] = name; AllSetPackedWardrobeData = packed end
-    AllSetDB.wardrobeBeta = false; W.ApplyEnabled()
-    AllSetDB.wardrobeBeta = true; W.ApplyEnabled()
-    assert(loaded[2] == "AllSet_Wardrobe" and next(TEST_G.WardrobeData.sources) ~= nil)
-    C_AddOns = addons
-    print("PASS: wardrobe index loads on demand from AllSet_Wardrobe and tolerates a missing data addon")
+    assert(TEST_G.SetModuleEnabled("wardrobe", false))
+    local log, warning = print
+    print = function(text) warning = text end
+    assert(TEST_G.SetModuleEnabled("wardrobe", true))
+    print = log
+    assert(warning and warning:find("AllSet_Wardrobe", 1, true))
+    assert(loads == 1 and next(TEST_G.WardrobeData.sources) == nil)
+    AllSetPackedWardrobeData = packed
+    assert(TEST_G.SetModuleEnabled("wardrobe", false))
+    assert(TEST_G.SetModuleEnabled("wardrobe", true))
+    assert(loads == 1 and next(TEST_G.WardrobeData.sources) ~= nil)
+    print("PASS: wardrobe recovers from missing index data without loading itself")
 end
 function RunWardrobeDataSpecs()
     local W=TEST_G.Wardrobe
     W.DB();W.Index()
     local count=0
-    for sid,r in pairs(REAL_DATA.sources)do
+    for sid,r in pairs(TEST_G.WardrobeData.sources)do
         assert(type(sid)=="number" and r[1]>0 and r[2]>0 and r[3]>0)
         count=count+1
     end

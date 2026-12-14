@@ -8,10 +8,6 @@ Workshop.SPELL_PICK_LOCK  = 1804
 Workshop.SPELL_DISENCHANT = 13262
 Workshop.SPELL_COMPREHEND = 1296017 -- WoW Forever Mage Comprehension
 
--- The player-facing spell and its spellbook variants share a localized name.
--- Do not infer that a triggered spell is known from its name or item tier.
-local comprehendSpells = { Workshop.SPELL_COMPREHEND, 1309965, 1309973, 1310029, 1310030 }
-local COMPREHENSION = 3012
 -- Scroll item ID -> minimum Comprehension skill.
 Workshop.COMPREHEND_SCROLLS = {
     [211780] = 1,  [211785] = 1,  [211786] = 1,  [211787] = 1,
@@ -87,6 +83,10 @@ local L_ZH = {
     CFG_CANCEL            = "取消",
     CFG_RESET_DONE        = "随身工坊已恢复默认设置。",
     CFG_SEC_BAG           = "背包操作",
+    CFG_CLASSES_OFF       = "职业助手未启用",
+    CFG_PROFESSIONS_OFF   = "专业助手未启用",
+    CFG_CLASS_BAG         = "法师可解读卷轴，盗贼可打开锁箱。",
+    CFG_PROFESSION_BAG    = "开启下方的分解装备后，可用按键分解。",
     CFG_BAG_ENABLED       = "快捷操作",
     CFG_BAG_HINT          = "卷轴只用理解，锁箱只用开锁，装备分解需单独开启。",
     CFG_BAG_MODIFIER      = "触发按键",
@@ -191,6 +191,10 @@ local L_EN = {
     CFG_CANCEL            = "Cancel",
     CFG_RESET_DONE        = "Workshop defaults restored.",
     CFG_SEC_BAG           = "Bag actions",
+    CFG_CLASSES_OFF       = "Class Tools off",
+    CFG_PROFESSIONS_OFF   = "Profession Tools off",
+    CFG_CLASS_BAG         = "Mages read scrolls. Rogues pick locks.",
+    CFG_PROFESSION_BAG    = "Enable gear disenchanting below to use this shortcut.",
     CFG_BAG_ENABLED       = "Quick actions",
     CFG_BAG_HINT          = "Scrolls and locks are separate from gear disenchanting.",
     CFG_BAG_MODIFIER      = "Modifier",
@@ -248,6 +252,7 @@ Workshop.DEFAULTS = {
     bagDisenchant       = false,
     disenchantModifier  = "FOLLOW",
     tradeEnabled        = true,
+    tradeGifts          = true,
     tradeEnchant        = true,
     tradeHotkey         = "F",         -- Any key name or "NONE"
     poisonHotkey        = "NONE",
@@ -321,54 +326,6 @@ function Workshop:GetSpellTexture(spellID)
     return 136058 -- Pick Lock fallback icon
 end
 
-function Workshop:CanPickLock()
-    if self:IsSpellKnown(self.SPELL_PICK_LOCK) then return true end
-    return C_SpellBook and C_SpellBook.IsSpellKnownOrInSpellBook
-        and C_SpellBook.IsSpellKnownOrInSpellBook(self.SPELL_PICK_LOCK) or false
-end
-
-function Workshop:CanDisenchant()
-    local id = self.SPELL_DISENCHANT
-    if self:IsSpellKnown(id) or (IsPlayerSpell and IsPlayerSpell(id)) then return true end
-    return C_SpellBook and C_SpellBook.IsSpellKnownOrInSpellBook
-        and C_SpellBook.IsSpellKnownOrInSpellBook(id) or false
-end
-
-function Workshop:IsComprehensionSpell(spellID)
-    for _, id in ipairs(comprehendSpells) do
-        if id == spellID then return true end
-    end
-    return false
-end
-
-function Workshop:GetComprehensionSpell()
-    if select(2, UnitClass("player")) ~= "MAGE" then return end
-    local inBook = C_SpellBook and (C_SpellBook.IsSpellKnownOrInSpellBook or C_SpellBook.IsSpellInSpellBook)
-    for _, id in ipairs(comprehendSpells) do
-        if self:IsSpellKnown(id) or (inBook and inBook(id)) then
-            local override = C_Spell and C_Spell.GetOverrideSpell and C_Spell.GetOverrideSpell(id)
-            if override and self:IsComprehensionSpell(override) then return override end
-            return id
-        end
-    end
-end
-
-local function ComprehensionSkill()
-    local get = C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoBySkillLineID
-    if get then
-        local ok, info = pcall(get, COMPREHENSION)
-        local level = ok and info and tonumber(info.skillLevel)
-        if level and level > 0 then return level end
-    end
-    if not (GetNumSkillLines and GetSkillLineInfo) then return end
-    for i = 1, GetNumSkillLines() or 0 do
-        local name, header, _, level = GetSkillLineInfo(i)
-        if not header and (name == "理解" or name == "Comprehension") and level and level > 0 then
-            return level
-        end
-    end
-end
-
 function Workshop:ModifierFor(spellID)
     local db = self.db
     if spellID == self.SPELL_DISENCHANT and db then
@@ -396,80 +353,15 @@ function Workshop:GetModifierLabel(spellID)
     return self.L.MOD_ALT
 end
 
-function Workshop:PlayAlertSound(kind)
-    if not (self.db and self.db.soundEnabled) then return end
-    if type(PlaySound) ~= "function" then return end
-    local sk = SOUNDKIT or {}
-    local soundID
-    if kind == "done" then
-        soundID = sk.IG_QUEST_LIST_COMPLETE or sk.UI_PROFESSIONS_WINDOW_OPEN or 878
-    else
-        soundID = sk.TELL_MESSAGE or sk.IG_PLAYER_INVITE or sk.READY_CHECK or 3081
-    end
-    pcall(PlaySound, soundID, "Master")
-end
-
-function Workshop:SendWhisper(target, msg)
-    if not target or target == "" or not msg or msg == "" then return false end
-    if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then
-        return false
-    end
-    if C_ChatInfo and C_ChatInfo.SendChatMessage then
-        local ok = pcall(C_ChatInfo.SendChatMessage, msg, "WHISPER", nil, target)
-        return ok
-    elseif SendChatMessage then
-        local ok = pcall(SendChatMessage, msg, "WHISPER", nil, target)
-        return ok
-    end
-    return false
-end
-
-function Workshop:BuildTradeUnlockMacro()
-    local spellName = self:GetSpellName(self.SPELL_PICK_LOCK) or "Pick Lock"
-    if self.db and self.db.tradeMacroMode == "CLICKBTN" then
-        return "/cast " .. spellName .. "\n/click TradeRecipientItem7ItemButton"
-    end
-    return "/cast " .. spellName .. "\n/run ClickTargetTradeButton(7)"
-end
-
 -------------------------------------------------------------------------------
 --  Tooltip & Lockbox Inspection
 -------------------------------------------------------------------------------
-local function IsRedColor(color)
+function Workshop.IsRedColor(color)
     if not color then return false end
     local r = color.r or color[1] or 0
     local g = color.g or color[2] or 0
     local b = color.b or color[3] or 0
     return r > 0.85 and g < 0.25 and b < 0.25
-end
-
--- A red class restriction or a red item name is not a skill check.
-local function ScrollRequirementUnmet(lines)
-    for _, line in ipairs(lines or {}) do
-        local text = line.leftText
-        if not Workshop.IsSecret(text) and text and IsRedColor(line.leftColor)
-            and (text:find("理解") or text:find("Comprehension", 1, true))
-            and text:find("%d+") then return true end
-    end
-    return false
-end
-
-local function InspectScroll(result, required, lines)
-    local L = Workshop.L
-    if select(2, UnitClass("player")) ~= "MAGE" then return nil, result end
-    local spell = Workshop:GetComprehensionSpell()
-    if not spell then
-        result.scrollHint = L.SCROLL_UNLEARNED
-        return nil, result
-    end
-    local level = ComprehensionSkill()
-    if level and level < required then
-        result.scrollHint = L.SCROLL_SKILL_LOW:format(level, required)
-    elseif not level and ScrollRequirementUnmet(lines) then
-        result.scrollHint = L.SCROLL_NEED:format(required)
-    end
-    if result.scrollHint then return nil, result end
-    return spell, result
 end
 
 -- Parse C_TooltipInfo lines to check if an item is locked and whether the
@@ -497,7 +389,7 @@ function Workshop:AnalyzeTooltipLines(lines)
                 isLocked = true
             elseif noDeText and text == noDeText then
                 notDisenchantable = true
-            elseif isLocked and IsRedColor(line.leftColor) then
+            elseif isLocked and self.IsRedColor(line.leftColor) then
                 -- After the "Locked" line, a red requirement line (e.g. "Requires Lockpicking (175)")
                 -- indicates insufficient skill or missing key.
                 if (pickName and text:find(pickName, 1, true))
@@ -546,43 +438,21 @@ function Workshop:InspectBagItem(bag, slot, checkOptionalSpells)
     local required = self.COMPREHEND_SCROLLS[info.itemID]
     if required then
         result.isLocked, result.skillTooLow, result.reqText = false, false, nil
-        if checkOptionalSpells and self.db then
-            return InspectScroll(result, required, tip and tip.lines)
+        if self.classesActive and checkOptionalSpells and self.db then
+            return self:InspectScroll(result, required, tip and tip.lines)
         end
         return nil, result
     end
 
     -- Rogue Pick Lock
     if isLocked then
-        if self:CanPickLock() then return self.SPELL_PICK_LOCK, result end
+        if self.classesActive and self:CanPickLock() then return self.SPELL_PICK_LOCK, result end
         return nil, result
     end
 
-    if not checkOptionalSpells then
-        return nil, result
+    if self.professionsActive and checkOptionalSpells then
+        return self:InspectDisenchant(bag, slot, info, result, notDisenchantable)
     end
-
-    -- Optional: Enchanting Disenchant
-    if self.db and self.db.bagDisenchant and self:CanDisenchant()
-        and C_Item and C_Item.GetItemInfoInstant then
-        local _, _, _, loc, _, classID, subID = C_Item.GetItemInfoInstant(info.itemID)
-        local isWeapon = Enum and Enum.ItemClass and classID == Enum.ItemClass.Weapon
-        local isArmor  = Enum and Enum.ItemClass and classID == Enum.ItemClass.Armor
-        local isCosmetic = Enum and Enum.ItemArmorSubclass and subID == Enum.ItemArmorSubclass.Cosmetic
-        local q = info.quality or 0
-        if (isWeapon or isArmor) and loc and loc ~= "" and loc ~= "INVTYPE_NON_EQUIP_IGNORE"
-            and q >= 2 and q <= 4 and not (isArmor and isCosmetic) and not info.isLocked
-            and not notDisenchantable
-            and not (C_Container.GetContainerItemEquipmentSetInfo and C_Container.GetContainerItemEquipmentSetInfo(bag, slot))
-        then
-            if type(EUI_Bags) == "table" and type(EUI_Bags.IsItemProtected) == "function" then
-                local ok, protected = pcall(EUI_Bags.IsItemProtected, info.itemID)
-                if not ok or self.IsSecret(protected) or protected then return nil, result end
-            end
-            return self.SPELL_DISENCHANT, result
-        end
-    end
-
     return nil, result
 end
 
@@ -610,30 +480,4 @@ function Workshop:InspectTradeTargetSlot(slot)
         skillTooLow = skillTooLow,
         reqText = reqText,
     }
-end
-
--- Return list of all locked lockboxes in player's bags (for customer helper)
-function Workshop:GetLockedBagItems()
-    local list = {}
-    for bag = self.FIRST_BAG, self.LAST_BAG do
-        local numSlots = C_Container and C_Container.GetContainerNumSlots(bag) or 0
-        for slot = 1, numSlots do
-            local info = C_Container.GetContainerItemInfo(bag, slot)
-            if info and info.itemID and not self.COMPREHEND_SCROLLS[info.itemID] then
-                local tip = C_TooltipInfo and C_TooltipInfo.GetBagItem and C_TooltipInfo.GetBagItem(bag, slot)
-                local isLocked = self:AnalyzeTooltipLines(tip and tip.lines)
-                if isLocked then
-                    list[#list + 1] = {
-                        bag = bag,
-                        slot = slot,
-                        itemID = info.itemID,
-                        link = info.hyperlink,
-                        texture = info.iconFileID,
-                        containerLocked = info.isLocked,
-                    }
-                end
-            end
-        end
-    end
-    return list
 end

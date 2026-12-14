@@ -1,4 +1,5 @@
-local _, G = ...
+local addonName = ...
+local G = AllSetCore
 
 -------------------------------------------------------------------------------
 -- AllSet · Tab 3: 拍卖配装 (AH BoE Gear Upgrade Picker)
@@ -698,3 +699,5 @@ function M.Refresh()
     ui.footLeft:SetText(pageStr .. ageBadge)
     ui.footRight:SetText(selectedSlot == 0 and "点击行勾选 · 换选查看候选" or "点击行选用或取消 · 右键单买")
 end
+
+G.RegisterModule("gear", addonName)

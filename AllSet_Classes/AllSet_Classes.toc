@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: All Set [Classes]
+## Title-zhCN: All Set [职业助手]
+## Category: All Set
+## Group: AllSet
+## IconTexture: Interface\Icons\INV_Chest_Chain_04
+## Notes: 盗贼开锁与制毒、法师理解卷轴与发水、术士发糖、交易放箱。
+## Version: 2.5.0
+## Dependencies: AllSet
+## LoadOnDemand: 1
+
+ClassActions.lua
+Conjure.lua
+TradeGifts.lua
+PoisonBatch.lua

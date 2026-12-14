@@ -1,8 +1,14 @@
 ## Interface: 16001
-## Title: All Set - Wardrobe Data
+## Title: All Set [Wardrobe]
+## Title-zhCN: All Set [幻化间]
+## Category: All Set
+## Group: AllSet
 ## IconTexture: Interface\Icons\INV_Chest_Chain_04
-## Notes: All Set 幻化间 Beta 的外观索引，开启幻化间时自动加载。
-## Version: 2.4.4
+## Notes: 幻化间 Beta、玩家收藏、外观数据及地图追踪。
+## Version: 2.5.0
 ## Dependencies: AllSet
 ## LoadOnDemand: 1
+
 Data_Wardrobe.lua
+Wardrobe.lua
+Tab_Wardrobe.lua

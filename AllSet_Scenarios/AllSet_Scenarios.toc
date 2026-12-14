@@ -1,0 +1,36 @@
+## Interface: 16001
+## Title: All Set [Scenarios]
+## Title-zhCN: All Set [场景配装]
+## Category: All Set
+## Group: AllSet
+## IconTexture: Interface\Icons\INV_Chest_Chain_04
+## Notes: 双天赋换装、野外骑速、特攻配装与手动抗性套，换装前检查命中和套装。
+## Version: 2.5.0
+## Dependencies: AllSet
+## LoadOnDemand: 1
+
+Context.lua
+Catalog.lua
+ItemNames.lua
+SourceNames.lua
+RaidSources.lua
+Resistance.lua
+BiS.lua
+Inventory.lua
+Planner.lua
+Swap.lua
+Talents.lua
+TalentGroups.lua
+TalentCards.lua
+EquipmentManager.lua
+ManagerPanel.lua
+Outfits.lua
+World.lua
+Guide.lua
+ItemDisplay.lua
+PaperDoll.lua
+Module.lua
+FollowupDialog.lua
+HUD.lua
+OutfitEditor.lua
+Panel.lua

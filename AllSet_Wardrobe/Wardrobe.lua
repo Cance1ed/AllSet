@@ -1,4 +1,5 @@
-local _, G = ...
+local addonName = ...
+local G = AllSetCore
 local W = { revision = 0, pinCount = 0 }
 G.Wardrobe = W
 local TC = C_TransmogCollection
@@ -6,14 +7,12 @@ local DATA = G.WardrobeData or { sources = {}, models = {} }
 local sourceCache, byVisual, byDisplay, byItem, bySlot = {}, {}, {}, {}, {}
 local indexed, dbLoaded = false, false
 
--- The packed index lives in the LoadOnDemand AllSet_Wardrobe addon, so a disabled
--- studio never loads it. Only the enabled studio loads and expands these strings.
+-- The core loads this entire addon on demand. Only expand the index while
+-- the character's wardrobe is enabled, keeping the packed strings for reuse.
 function G.BuildWardrobeData()
-    if not AllSetPackedWardrobeData and C_AddOns and C_AddOns.LoadAddOn then
-        pcall(C_AddOns.LoadAddOn, "AllSet_Wardrobe")
-    end
     local packed = AllSetPackedWardrobeData
-    if not packed then return nil end
+    if type(packed) ~= "table" or type(packed.sources) ~= "string"
+        or type(packed.models) ~= "string" or type(packed.similar) ~= "string" then return nil end
     local data = {build = packed.build, sources = {}, models = {}, similar = {}}
     for line in packed.sources:gmatch("[^\n]+") do
         local fields = line:gmatch("%S+")
@@ -1829,7 +1828,6 @@ local function AttachInspect()
 end
 
 local frame = CreateFrame("Frame")
-frame:RegisterEvent("PLAYER_LOGIN")
 local wardrobeEvents = {
     "ADDON_LOADED", "INSPECT_READY", "GET_ITEM_INFO_RECEIVED",
     "TRANSMOG_COLLECTION_UPDATED",
@@ -1841,7 +1839,7 @@ local itemRefreshPending
 local collectionRefreshPending
 local enabled, hooksInstalled, generation = false, false, 0
 function W.ApplyEnabled()
-    local requested = AllSetDB and AllSetDB.wardrobeBeta == true
+    local requested = AllSetDB ~= nil and AllSetDB.wardrobeBeta == true
     if enabled == requested then return end
     enabled = requested
     generation = generation + 1
@@ -1859,7 +1857,7 @@ function W.ApplyEnabled()
     end
     DATA = G.WardrobeData or G.BuildWardrobeData()
     if not DATA then
-        print("|cffff7066All Set：|r未找到幻化数据插件 AllSet_Wardrobe，请确认它已安装并在插件列表中启用。")
+        print("|cffff7066All Set：|r幻化间的外观索引缺失或不完整，请重新安装 " .. addonName .. "。")
         DATA = {build = "", sources = {}, models = {}, similar = {}}
     end
     G.WardrobeData = DATA
@@ -1896,10 +1894,8 @@ function W.ApplyEnabled()
 end
 
 frame:SetScript("OnEvent", function(_, event, arg)
-    if event == "PLAYER_LOGIN" then
-        W.ApplyEnabled()
-    elseif not enabled then return
-    elseif event == "INSPECT_READY" then
+    if not enabled then return end
+    if event == "INSPECT_READY" then
         W.OnInspectReady(arg)
     elseif event == "ADDON_LOADED" then
         if arg == "Blizzard_InspectUI" then AttachInspect() end

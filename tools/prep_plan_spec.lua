@@ -17,7 +17,14 @@ function GetInventoryItemLink() end
 function GetInventoryItemID() end
 C_Item = {}
 G.UI = {}
-for _, file in ipairs({"Gear", "Data_Prep", "Prep", "SupplyPlan", "Scan", "Window"}) do loadAddon(file) end
+for _, file in ipairs({"Modules", "Gear", "Data_Prep", "Prep", "SupplyPlan", "Scan", "Window"}) do loadAddon(file) end
+for _, suffix in ipairs({"Gear", "Supplies", "Enchants"}) do
+    local name = "AllSet_" .. suffix
+    local private = {}
+    for line in io.lines(name .. "/" .. name .. ".toc") do
+        if line:match("%.lua$") then assert(loadfile(name .. "/" .. line))(name, private) end
+    end
+end
 
 do
     local oldSpell, oldLocale, oldItem, oldSearch = C_Spell, GetLocale, C_Item, G.RunAuctionatorSearch
@@ -804,7 +811,11 @@ function GetItemQualityColor()return 1,1,1,"ffffffff" end
 function GetInventorySlotInfo()return 1,1 end
 function GetScreenHeight() return 1080 end
 function GetPhysicalScreenSize() return 1920,1080 end
-loadAddon("UIKit"); loadAddon("Window"); loadAddon("Tab_Enchants"); loadAddon("Tab_Gear"); loadAddon("Tab_Supplies")
+loadAddon("UIKit"); loadAddon("Window")
+for _, suffix in ipairs({"Enchants", "Gear", "Supplies"}) do
+    local addon = "AllSet_" .. suffix
+    assert(loadfile(addon .. "/Tab_" .. suffix .. ".lua"))(addon, {})
+end
 local function upvalue(fn, key)
     for i=1,100 do
         local name,value=debug.getupvalue(fn,i)
@@ -1399,6 +1410,7 @@ do
     loadAddon("Tab_Settings")
     local enabled, builds = false, 0
     G.Wardrobe = {ApplyEnabled = function() enabled = AllSetDB.wardrobeBeta end}
+    G.RegisterModule("wardrobe", "AllSet_Wardrobe")
     G.Tabs.wardrobe = {Build = function() builds = builds + 1 end}
     G.RefreshUI = noop
     G.GetScanButtonState = function() return false, "扫描拍卖行" end

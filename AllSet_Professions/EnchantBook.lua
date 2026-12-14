@@ -1,11 +1,12 @@
-local _, G = ...
+local addonName, M = ...
+local G = AllSetCore
 local Workshop = G.Workshop
 local TS = C_TradeSkillUI
 local ENCHANTING = 333
 local recipes = Workshop.EnchantRecipes
 local soulbound = { [12735] = true, [12753] = true, [12938] = true, [13180] = true }
 local requested = {}
-local book, scheduled
+local book, scheduled, watcher
 local function Read(fn, ...)
     if not fn then return end
     local ok, value = pcall(fn, ...)
@@ -91,26 +92,32 @@ local function SaveBook()
     Workshop:RefreshConfigUI()
 end
 
-function Workshop:InitEnchantBook()
+function Workshop:ApplyEnchantBook()
+    if not self.professionsActive then
+        if watcher then watcher:UnregisterAllEvents() end
+        scheduled = nil
+        return
+    end
     AllSetDB.workshopBook = AllSetDB.workshopBook or {}
     book = AllSetDB.workshopBook
     book.learned = book.learned or {}
     SaveBook()
-    local watcher = CreateFrame("Frame")
+    watcher = watcher or CreateFrame("Frame")
     for _, event in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE",
         "TRADE_SKILL_DATA_SOURCE_CHANGED", "NEW_RECIPE_LEARNED", "SKILL_LINES_CHANGED" }) do
         watcher:RegisterEvent(event)
     end
     watcher:SetScript("OnEvent", function(_, event, id)
-        if not Workshop.active then return end
+        if not Workshop.professionsActive then return end
         if event == "NEW_RECIPE_LEARNED" and not Workshop.IsSecret(id) and recipes[id] then
             book.learned[id] = book.learned[id] or {}
         end
         if scheduled then return end
-        scheduled = true
+        local ticket = {}
+        scheduled = ticket
         C_Timer.After(0.12, function()
-            scheduled = false
-            if not Workshop.active then return end
+            if scheduled ~= ticket or not Workshop.professionsActive then return end
+            scheduled = nil
             if Workshop:HasEnchanting() then
                 SaveBook()
             elseif GetProfessions and GetProfessionInfo and GetProfessions() then

@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: All Set [Gear]
+## Title-zhCN: All Set [拍卖配装]
+## Category: All Set
+## Group: AllSet
+## IconTexture: Interface\Icons\INV_Chest_Chain_04
+## Notes: 拍卖行装备筛选、推荐与试穿。
+## Version: 2.5.0
+## Dependencies: AllSet
+
+Ranking.lua
+Tab_Gear.lua

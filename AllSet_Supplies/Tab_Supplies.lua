@@ -1,4 +1,5 @@
-local _, G = ...
+local addonName = ...
+local G = AllSetCore
 
 -------------------------------------------------------------------------------
 -- AllSet · Tab 2: 打本补给 (Raid Consumables & Leveling Supplies)
@@ -1165,3 +1166,5 @@ function M.Refresh()
         ui.footRight:SetText(selectedLvCat == 0 and "点击行勾选 · 换选查看候选" or "点击行选用或取消 · 右键单买")
     end
 end
+
+G.RegisterModule("supply", addonName)

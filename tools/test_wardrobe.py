@@ -11,7 +11,24 @@ if os.environ.get("LUPA_PATH"):
 from lupa.lua51 import LuaRuntime
 
 ROOT = Path(__file__).resolve().parents[1]
+WARDROBE = ROOT / "AllSet_Wardrobe"
 from build_wardrobe_data import similarity, build_similar
+
+
+def toc_files(toc):
+    for line in toc.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if line.endswith(".lua") and not line.startswith("#"):
+            yield toc.parent / line.replace("\\", "/")
+
+
+def database_toc(addon):
+    # Support both a source checkout under AllSet-Release and sibling addons.
+    for directory in (ROOT.parent, ROOT.parents[1] / "Interface" / "AddOns"):
+        path = directory / addon / (addon + ".toc")
+        if path.is_file():
+            return path
+    raise FileNotFoundError(f"Install {addon} beside the repository or under Interface/AddOns")
 
 # Only shared positive resources are evidence; shared empty fields are not.
 empty = (frozenset(), frozenset())
@@ -31,32 +48,32 @@ print("PASS: resource evidence, empty-resource rejection and same-slot candidate
 
 lua = LuaRuntime(unpack_returned_tuples=True)
 compile_lua = lua.eval("function(s,n) local f,e=loadstring(s,n); return f~=nil,e end")
-files = [line.strip() for line in (ROOT / "AllSet.toc").read_text(encoding="utf-8-sig").splitlines()
-         if line.strip().endswith(".lua")]
-files += ["AllSet_Wardrobe/" + line.strip() for line in
-          (ROOT / "AllSet_Wardrobe" / "AllSet_Wardrobe.toc").read_text(encoding="utf-8-sig").splitlines()
-          if line.strip().endswith(".lua")]
-for name in files:
-    ok, error = compile_lua((ROOT/name).read_text(encoding="utf-8-sig"), "@"+name)
+core_toc = ROOT / "AllSet.toc"
+wardrobe_toc = WARDROBE / "AllSet_Wardrobe.toc"
+metadata = wardrobe_toc.read_text(encoding="utf-8-sig").splitlines()
+assert "## Dependencies: AllSet" in metadata and "## LoadOnDemand: 1" in metadata
+assert "## Group: AllSet" in metadata
+wardrobe_files = list(toc_files(wardrobe_toc))
+assert [p.name for p in wardrobe_files] == ["Data_Wardrobe.lua", "Wardrobe.lua", "Tab_Wardrobe.lua"]
+assert not {p.name for p in wardrobe_files}.intersection(p.name for p in toc_files(core_toc))
+files = [p for toc in [core_toc, *sorted(ROOT.glob("AllSet_*/*.toc"))] for p in toc_files(toc)]
+for path in files:
+    name = path.relative_to(ROOT).as_posix()
+    ok, error = compile_lua(path.read_text(encoding="utf-8-sig"), "@"+name)
     assert ok, (name, error)
 print("PASS: all", len(files), "runtime Lua files compile under Lua 5.1")
 lua.execute((ROOT/"tools"/"wardrobe_spec.lua").read_text(encoding="utf-8"))
-load = lua.eval("function(s,n) local f=assert(loadstring(s,n)); f('AllSet', TEST_G) end")
-load((ROOT/"AllSet_Wardrobe"/"Data_Wardrobe.lua").read_text(encoding="utf-8"), "@Data_Wardrobe.lua")
-lua.execute("assert(TEST_G.WardrobeData == nil); TEST_G.WardrobeData = FIXTURE_DATA")
-load((ROOT/"Wardrobe.lua").read_text(encoding="utf-8"), "@Wardrobe.lua")
-lua.execute("REAL_DATA = TEST_G.BuildWardrobeData()")
-lua.execute("RunWardrobeSpecs()")
-load((ROOT/"Tab_Wardrobe.lua").read_text(encoding="utf-8"), "@Tab_Wardrobe.lua")
+# Run the real core loader and leave the three child chunks dormant until LoadAddOn.
+lua.execute((ROOT / "Modules.lua").read_text(encoding="utf-8-sig"), "AllSet", lua.globals().TEST_G)
+compile_chunk = lua.eval("function(s,n) local f=assert(loadstring(s,n)); return f end")
+chunks = [compile_chunk(p.read_text(encoding="utf-8-sig"), "@"+p.name) for p in wardrobe_files]
+lua.globals().RunWardrobeSpecs(lua.table_from(chunks))
 lua.execute("RunWardrobeUISpecs()")
 
 # Use the actual external database to check coordinate/relationship shapes and Chinese search.
+lua.execute("ForeverDB=nil; AllSetWardrobeDB=nil; AllSetDB={wardrobeBeta=true}; C_TransmogCollection.GetSourceInfo=function()end")
 for addon in ("ForeverDB", "ForeverDB_Locales"):
-    path = ROOT.parent / addon
-    for line in (path/(addon+".toc")).read_text(encoding="utf-8").splitlines():
-        if line.strip().endswith(".lua"):
-            lua.execute((path/line.strip()).read_text(encoding="utf-8-sig"))
-lua.execute("TEST_G.WardrobeData = REAL_DATA; AllSetWardrobeDB=nil; AllSetDB=nil; C_TransmogCollection.GetSourceInfo=function()end")
-load((ROOT/"Wardrobe.lua").read_text(encoding="utf-8"), "@Wardrobe.real.lua")
+    for path in toc_files(database_toc(addon)):
+        lua.execute(path.read_text(encoding="utf-8-sig"))
 lua.execute("RunWardrobeDataSpecs()")
 print("PASS: logic, UI wiring, real database shapes and model index")

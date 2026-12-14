@@ -11,8 +11,8 @@ local function upvalue(fn, key)
 end
 
 local G = upvalue(SlashCmdList.ALLSET, "G")
-assert(loadfile("Tab_Enchants.lua"))("AllSet", G)
-assert(loadfile("Tab_Gear.lua"))("AllSet", G)
+assert(loadfile("AllSet_Enchants/Tab_Enchants.lua"))("AllSet_Enchants", {})
+assert(loadfile("AllSet_Gear/Tab_Gear.lua"))("AllSet_Gear", {})
 local flyout = CreateFrame("Frame")
 EquipmentFlyoutFrame = flyout
 flyout.buttonFrame, flyout.NavigationFrame = CreateFrame("Frame"), CreateFrame("Frame")
@@ -119,6 +119,18 @@ for _, key in ipairs({"enchant", "gear"}) do
         arrow.scripts.OnEvent(arrow)
         assert(not flyout:IsShown() and not arrow.listening)
     end
+    assert(stage:OpenSlotPicker(10))
+    assert(flyout.button==arrow and requested==10 and arrow:GetID()==10)
+    assert(flyout.locations[1]==EQUIPMENTFLYOUT_PLACEINBAGS_LOCATION)
+    -- Moving from a list row to the left column crosses other doll slots.
+    buttons[1].scripts.OnEnter(buttons[1])
+    assert(flyout:IsShown() and arrow:GetID()==10, "crossing a slot closed the row picker")
+    flyout:Hide()
+    buttons[1].scripts.OnEnter(buttons[1])
+    assert(arrow:GetID()==buttons[1]._invSlot)
+    assert(not stage:OpenSlotPicker(77))
+    assert(stage:OpenSlotPicker(18))
+    flyout:Hide()
     options[18], equipped[18], message = nil, nil, nil
     arrow.scripts.OnClick(arrow)
     assert(not flyout:IsShown() and message:find("没有可换装备", 1, true))

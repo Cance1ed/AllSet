@@ -675,42 +675,6 @@ function G.SetEnchantChecked(slotKey, checked)
     G.RefreshEnchantAudit()
 end
 
-function G.SetEnchantPick(slotKey, spellID, autoCheck)
-    local db = G.EnsurePrepDB()
-    db.prepEnchantPicks[slotKey] = spellID
-    if autoCheck then
-        db.prepEnchantChecked[slotKey] = spellID
-    end
-    G.RefreshEnchantAudit()
-end
-
-function G.CheckAllMissingEnchants(includeAlt)
-    local db = G.EnsurePrepDB()
-    local added = 0
-    for _, row in ipairs(G.prepEnchantSlots or {}) do
-        if row.enchantable and row.selected then
-            if row.status == "missing" or (includeAlt and row.status == "alt") then
-                -- Skip slots whose enchant has zero buyable items/mats (e.g. reputation-only Argent Dawn shoulders)
-                local e = row.selected.ench
-                local buyable = (e.kind == "item" and e.itemID ~= nil)
-                    or (type(e.reagents) == "table" and #e.reagents > 0)
-                if buyable then
-                    db.prepEnchantChecked[row.key] = row.selected.spell
-                    added = added + 1
-                end
-            end
-        end
-    end
-    G.RefreshEnchantAudit()
-    return added
-end
-
-function G.ClearAllEnchantChecks()
-    local db = G.EnsurePrepDB()
-    db.prepEnchantChecked = {}
-    G.RefreshEnchantAudit()
-end
-
 -------------------------------------------------------------------------------
 -- Endgame Raid Consumables State, Profession / Weapon Detection & Smart Choice
 -- Optimizer (Mutually-Exclusive Live AH Price Comparison + P1/P2 Phase Gating)
@@ -1877,8 +1841,21 @@ function G.ClearRaidChecks()
 end
 
 function G.RefreshPrepData()
-    G.RefreshEnchantAudit()
-    G.RefreshRaidSupplies()
+    local db = G.EnsurePrepDB()
+    -- Existing selections still belong to the shared shopping list, even
+    -- when the corresponding page has been switched off or uninstalled.
+    if G.IsModuleEnabled("enchant") or next(db.prepEnchantChecked) then
+        G.RefreshEnchantAudit()
+    else
+        G.prepEnchantSlots, G.prepEnchantByKey = {}, {}
+        G.prepEnchantStats = { missing = 0, alt = 0, ok = 0, checked = 0 }
+    end
+    if G.IsModuleEnabled("supply") or next(db.prepRaidChecked) then
+        G.RefreshRaidSupplies()
+    else
+        G.prepRaidAll, G.prepRaidLists, G.prepRaidByID, G.prepRaidChoiceResults = {}, {}, {}, {}
+        G.prepRaidStats = { checked = 0, needItems = 0, estCost = 0, hiddenOptional = 0, hiddenP2 = 0 }
+    end
 end
 
 -------------------------------------------------------------------------------

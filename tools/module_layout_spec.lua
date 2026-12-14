@@ -1,0 +1,444 @@
+-- Simulate WoW's distinct per-addon namespaces, TOC ordering and native checkboxes.
+dofile("tools/prep_plan_spec.lua")
+local function noop() end
+local create = CreateFrame
+function CreateFrame(...)
+    local frame = create(...)
+    frame.UnregisterAllEvents, frame.UnregisterEvent = noop, noop
+    return frame
+end
+function InCombatLockdown() return false end
+function GetLocale() return "zhCN" end
+function UnitClass() return "法师", "MAGE" end
+function UnitName() return "Player" end
+function UnitLevel() return 60 end
+function GetRealZoneText() return "测试区域" end
+function IsInInstance() return false,"none" end
+function IsOutdoors() return true end
+function IsResting() return false end
+function UnitOnTaxi() return false end
+function IsMounted() return false end
+function UnitCanAttack() return false end
+DEFAULT_CHAT_FRAME = { AddMessage=noop }
+C_TradeSkillUI = {}
+C_SpellBook = { IsSpellKnown = function() return false end }
+local keys = {"enchant", "supply", "gear", "wardrobe", "professions", "classes", "scenarios"}
+local chunks = {}
+local function loadToc(addon, private)
+    if not chunks[addon] then
+        local dir = addon == "AllSet" and "" or addon .. "/"
+        local files = {}
+        for line in io.lines(dir .. addon .. ".toc") do
+            if line:match("%.lua$") then
+                files[#files + 1] = assert(loadfile(dir .. line:gsub("\\", "/")))
+            end
+        end
+        assert(#files > 0)
+        chunks[addon] = files
+    end
+    for _, file in ipairs(chunks[addon]) do file(addon, private) end
+end
+local function upvalue(fn, key)
+    for i=1,100 do
+        local name, val = debug.getupvalue(fn, i)
+        if not name then break end
+        if name == key then return val end
+    end
+    error("missing " .. key)
+end
+
+local function run(mask, coldStart)
+    local G, available, calls = {}, {}, {}
+    local cart, prefs, book = {}, { bagModifier="CTRL" }, { learned={} }
+    AllSetWindow, AllSetPackedWardrobeData, AllSetGlobalDB = nil, nil, {}
+    AllSetDB = {workshopEnabled=true, workshop=prefs, workshopBook=book,
+        wardrobeBeta=not coldStart, scenariosEnabled=not coldStart, cart=cart, cartSchemaVersion=2}
+    C_AddOns = {
+        DoesAddOnExist = function(name) return available[name] ~= nil end,
+        GetAddOnEnableState = function(name) return available[name] and 2 or 0 end,
+        IsAddOnLoaded = function(name) return calls[name] ~= nil end,
+        LoadAddOn = function(name)
+            assert(available[name] and not calls[name], name)
+            calls[name] = true
+            loadToc(name, {})
+            if name == "AllSet_Wardrobe" then
+                -- Data expansion and collection events have their own real-data tests.
+                G.Wardrobe.ApplyEnabled = noop
+            end
+            return true
+        end,
+    }
+    loadToc("AllSet", G)
+    assert(G == AllSetCore and not G.Wardrobe and not G.HasEnchanting)
+    for i, key in ipairs(keys) do
+        local def = G.Modules[key]
+        local on = math.floor(mask / 2^(i-1)) % 2 == 1
+        if on or i % 2 == 1 then available[def.addon] = on end
+        if on and not def.onDemand then loadToc(def.addon, {}) end
+    end
+    G.EnsureDefaults()
+    G.StartModules()
+    G.EnsureDefaults()
+    assert(AllSetDB.classesEnabled and AllSetDB.professionsEnabled)
+    assert(AllSetDB.cart == cart and AllSetDB.workshop == prefs and prefs.bagModifier == "CTRL")
+    assert(AllSetDB.workshopBook == book and not AllSetDB.workshopEnabled)
+    local resolve = upvalue(G.ToggleWindow, "ResolveTab")
+    for _, key in ipairs(keys) do
+        local def = G.Modules[key]
+        local on = available[def.addon] == true and not (coldStart and key=="scenarios")
+        assert(G.IsModuleLoaded(key) == on and G.IsModuleEnabled(key) == on, key)
+        if def.onDemand then assert((calls[def.addon] == true) == on, def.addon) end
+        if key ~= "classes" and key ~= "professions" then
+            assert(G.IsTabVisible(key) == on and (G.Tabs[key] ~= nil) == on)
+            assert(G.IsTabVisible(resolve(key)) and G.Tabs[resolve(key)])
+        end
+        if not available[def.addon] then
+            assert(G.ModuleUnavailable(key))
+            assert(not G.SetModuleEnabled(key, true))
+        end
+    end
+    assert(G.IsTabVisible("settings") and G.IsTabVisible("cart"))
+    assert(G.Workshop.classesActive == G.IsModuleEnabled("classes"))
+    assert(G.Workshop.professionsActive == G.IsModuleEnabled("professions"))
+    assert((G.RankGear ~= nil) == G.IsModuleEnabled("gear"))
+    assert((G.RankLevelingSupplies ~= nil) == G.IsModuleEnabled("supply"))
+    assert((G.CheckAllMissingEnchants ~= nil) == G.IsModuleEnabled("enchant"))
+    G.Rank()
+    G.RefreshPrepData()
+    assert(G.BuildUnifiedShoppingList().rows)
+    if mask == 0 then
+        G.UI.AnimateOpen = function(frame) frame:Show(); frame.scripts.OnShow(frame) end
+        SlashCmdList.ALLSET("")
+        assert(G.GetActiveTab() == "settings")
+        local switches = upvalue(G.Tabs.settings.Refresh, "switches")
+        for _, key in ipairs(keys) do assert(not switches[G.Modules[key].setting]:IsEnabled()) end
+        assert(not G.Tabs.settings.sceneButton:IsEnabled())
+        SlashCmdList.ALLSET("cart")
+        assert(G.GetActiveTab()=="cart")
+        for _, cmd in ipairs({"fm","gear","raid","mog","workshop","scene"}) do
+            SlashCmdList.ALLSET(cmd)
+            assert(G.GetActiveTab()=="settings")
+        end
+    end
+    if mask == 64 or mask == 127 then
+        local saved=C_Container
+        C_Container={GetContainerNumSlots=function() return 0 end}
+        G.UI.AnimateOpen = function(frame) AllSetWindow=frame; frame:Show(); frame.scripts.OnShow(frame) end
+        local config=G.Scenarios and G.Scenarios.DB()
+        local wardrobe=AllSetDB.wardrobeBeta
+        if not coldStart then assert(G.SetModuleEnabled("scenarios",false)) end
+        assert(AllSetDB.wardrobeBeta==wardrobe)
+        assert(G.IsTabVisible("wardrobe")== (mask==127))
+        SlashCmdList.ALLSET("scene")
+        assert(G.GetActiveTab()=="settings" and not G.IsModuleEnabled("scenarios"))
+        assert(AllSetWindow.summaryText:IsShown() and AllSetWindow.summaryText:GetText():find("启用并打开"))
+        if coldStart then assert(not calls.AllSet_Scenarios and not G.Scenarios) end
+        local button=G.Tabs.settings.sceneButton
+        assert(button:IsEnabled() and button.label:GetText()=="启用并打开")
+        button.scripts.OnClick(button)
+        assert(G.GetActiveTab()=="scenarios")
+        local s=G.Scenarios
+        if coldStart then config=s.DB() end
+        assert(s.DB()==config and AllSetDB.wardrobeBeta==wardrobe)
+        if mask==64 then
+            assert(not calls.AllSet_Wardrobe and not G.Wardrobe and not G.Tabs.wardrobe)
+        else
+            assert(G.SetModuleEnabled("wardrobe",false))
+            assert(G.IsTabVisible("scenarios") and G.IsModuleEnabled("scenarios") and s.DB()==config)
+        end
+        assert(not s.DB().auto and not AllSetWindow.quickBtn:IsShown())
+        local controls=upvalue(s.RefreshPanel,"f")
+        assert(#controls.slots==19 and controls.model)
+        assert(controls.cards[1]:IsShown() and not controls.feature:IsShown())
+        assert(not controls.remind:IsShown() and not controls.remindText:IsShown())
+        local scan=s.Scan
+        s.Scan=function()error("off pages should only read live equipment icons")end
+        for _,key in ipairs({"mount","special","resistance"}) do
+            controls[key].scripts.OnClick(controls[key])
+            assert(controls.feature:IsShown() and not controls.feature._checked)
+            assert(controls.host:IsShown() and not controls.right:IsShown())
+            assert(not controls.badge:IsShown() and not controls.legend:IsShown())
+            assert(not controls.save:IsShown() and not controls.restore:IsShown())
+            assert(not controls.sync:IsShown() and not controls.auto:IsShown() and not controls.floor:IsShown())
+            assert(not controls.select:IsShown() and not controls.encounter:IsShown())
+            for _,b in ipairs(controls.slots) do
+                assert(not b.scenePreview and not b.sceneGuideRow and not b.stBadge:IsShown())
+            end
+        end
+        s.Scan=scan
+        controls.special.scripts.OnClick(controls.special)
+        controls.feature.scripts.OnClick(controls.feature)
+        assert(s.FeatureEnabled("special") and not s.FeatureEnabled("resistance") and not s.FeatureEnabled("mount"))
+        assert(controls.right:IsShown() and controls.search:IsShown() and controls.auto:IsShown())
+        controls.talent.scripts.OnClick(controls.talent)
+        local beforeLock=InCombatLockdown
+        InCombatLockdown=function()return true end
+        s.RefreshPanel()
+        assert(controls.waiting:IsShown() and not controls.body:IsShown())
+        InCombatLockdown=beforeLock
+        s.RefreshPanel()
+        assert(controls.body:IsShown() and not controls.waiting:IsShown())
+        controls.talent.scripts.OnClick(controls.talent)
+        assert(not controls.context:IsShown() and not controls.search:IsShown())
+        assert(controls.cards[1]:IsShown() and controls.cards[2]:IsShown())
+        assert(controls.bind:IsShown() and controls.export:IsShown() and controls.export:IsEnabled())
+        assert(not controls.useSet and not controls.enableRow:IsShown() and not controls.auto:IsShown())
+        assert(not controls.floor:IsShown() and not controls.sync:IsShown())
+        assert(controls.cards[s.Group()].detail:GetText()=="当前穿戴 · 待保存")
+        assert(controls.bind.label:GetText()=="导入方案" and controls.export.label:GetText()=="保存")
+        if mask==127 and not coldStart then
+            local originalGroup,originalAPI,num=GetNumSpecGroups,C_SpecializationInfo,s.Group()
+            local other=3-num
+            local active,requested=num,nil
+            GetNumSpecGroups=function()return 2 end
+            C_SpecializationInfo={GetActiveSpecGroup=function()return active end,
+                SetActiveSpecGroup=function(id)requested=id end}
+            s.RefreshPanel()
+            local api,dropdown=C_EquipmentSet,G.UI.ShowDropdown
+            local entries,opened
+            local rows=upvalue(upvalue(s.RefreshPanel,"showList"),"rows")
+            controls.host.OpenSlotPicker=function(_,id)opened=id;return true end
+            for i,row in ipairs(rows) do
+                assert(row:IsShown() and row.change:IsShown() and row.change:IsEnabled())
+                row.change.scripts.OnClick(row.change)
+                assert(opened==G.inventorySlots[i])
+            end
+            local scan=s.Scan
+            local gloves={id=15063,slot=10,guid="devilsaur",icon=643,quality=3,name="魔暴龙皮手套",
+                reqLevel=53,indices={s.slotIndex[10]},scores={[10]=1},equipLoc="INVTYPE_HAND"}
+            local bagHand
+            s.Scan=function(...)
+                local inv=scan(...)
+                local hand=gloves
+                inv.worn[10]=hand;inv.byGuid[hand.guid]=hand;inv.owned[hand.id]={hand}
+                if bagHand then inv.byGuid[bagHand.guid]=bagHand;inv.owned[bagHand.id]={bagHand} end
+                return inv
+            end
+            s.RefreshPanel()
+            controls.next.scripts.OnClick(controls.next)
+            local handRow
+            for _,r in ipairs(rows)do if r.entry and r.entry.slot==10 then handRow=r end end
+            assert(handRow and handRow.entry.name=="魔暴龙皮手套" and handRow.change:IsEnabled())
+            local readID,loc,readGUID=GetInventoryItemID,ItemLocation,C_Item.GetItemGUID
+            GetInventoryItemID=function(_,s)if s==10 then return gloves.id end end
+            ItemLocation={CreateFromEquipmentSlot=function(_,s)return s end}
+            C_Item.GetItemGUID=function()return gloves.guid end
+            local ignore,setName,stored,changes={},"",nil,0
+            local locked=C_Item.IsLocked
+            C_Item.IsLocked=function()return false end
+            C_EquipmentSet={
+                GetEquipmentSetIDs=function()return stored and {0} or {} end,
+                GetEquipmentSetID=function(name)if name==setName then return 0 end end,
+                GetEquipmentSetInfo=function()return setName,1234,0,stored==gloves.id,1,1,0,0 end,
+                GetItemIDs=function()return {[10]=stored} end,
+                GetIgnoredSlots=function()local t={};for i=1,19 do t[i]=i~=10 end;return t end,
+                IsSlotIgnoredForSave=function(i)return ignore[i]==true end,
+                IgnoreSlotForSave=function(i)ignore[i]=true end,
+                UnignoreSlotForSave=function(i)ignore[i]=false end,
+                CreateEquipmentSet=function(name)setName=name;stored=gloves.id;changes=changes+1 end,
+                SaveEquipmentSet=function(id)assert(id==0);stored=gloves.id;changes=changes+1 end,
+            }
+            controls.export.scripts.OnClick(controls.export)
+            local editor=upvalue(s.EditOutfit,"editor")
+            assert(editor:IsShown() and not editor.switch:IsShown() and editor.custom:IsShown())
+            editor.name:SetText("测试手套")
+            editor.save.scripts.OnClick(editor.save)
+            assert(changes==1 and stored==15063 and setName=="测试手套" and config.groups[num].id==0 and config.groups[num].enabled)
+            bagHand=gloves
+            bagHand.slot,bagHand.bag,bagHand.index=nil,0,1
+            gloves={id=226828,slot=10,guid="darkmantle",icon=654,quality=4,name="暗幕手甲",scores={[10]=2}}
+            s.RefreshPanel()
+            controls.next.scripts.OnClick(controls.next)
+            assert(handRow.entry.name=="暗幕手甲" and handRow.entry.changed and handRow.entry.effect:find("魔暴龙皮手套"))
+            assert(stored==15063)
+            controls.export.scripts.OnClick(controls.export)
+            local update=upvalue(s.CloseTalentDialog,"dialog")
+            assert(update:IsShown() and changes==1)
+            update.submit.scripts.OnClick(update.submit)
+            assert(changes==2 and stored==226828 and config.groups[num].enabled)
+            controls.save.scripts.OnClick(controls.save)
+            update.submit.scripts.OnClick(update.submit)
+            assert(not config.groups[num] and stored==226828 and changes==2)
+            -- Existing native set and a disabled local snapshot from an old build.
+            -- Offer overwrite and allow a return to the typed draft.
+            stored,setName=15063,"test1"
+            local legacy={enabled=false,label="test1",icon=44,items={[10]={id=15063,guid="devilsaur"}}}
+            config.groups[num]=legacy
+            s.RefreshPanel()
+            assert(controls.resumeTalent:IsShown() and controls.resumeTalent:IsEnabled())
+            controls.resumeTalent.scripts.OnClick(controls.resumeTalent)
+            assert(legacy.enabled and config.groups[num]==legacy and legacy.items[10].id==15063)
+            assert(not controls.resumeTalent:IsShown() and changes==2 and stored==15063 and gloves.id==226828)
+            assert(s.EnableSaved("group:"..num,false))
+            s.RefreshPanel()
+            controls.export.scripts.OnClick(controls.export)
+            assert(editor.name:GetText()=="test1")
+            editor.custom:SetText("123456")
+            editor.custom.scripts.OnTextChanged(editor.custom,true)
+            editor.save.scripts.OnClick(editor.save)
+            assert(update:IsShown() and not editor:IsShown() and changes==2 and stored==15063)
+            assert(update.submit.label:GetText()=="确认覆盖" and update.desc:GetText():find("test1") and update.iconID==1234)
+            update.cancel.scripts.OnClick(update.cancel)
+            assert(not update:IsShown() and editor:IsShown() and editor.name:GetText()=="test1" and editor.icon==123456)
+            assert(config.groups[num]==legacy and not legacy.enabled and changes==2)
+            editor.name.scripts.OnEnterPressed(editor.name)
+            assert(update:IsShown() and changes==2)
+            update.submit.scripts.OnClick(update.submit)
+            assert(changes==3 and stored==226828 and config.groups[num].id==0 and config.groups[num].enabled)
+            assert(config.groups[num].icon==1234 and config.groups[num].name=="test1")
+            -- Delete the last C-window set. Save should offer to recreate it
+            -- with the old name and icon, capturing what is actually worn.
+            stored,setName=nil,""
+            s.RefreshPanel()
+            assert(not controls.saveAs:IsShown() and not s.Saved("group:"..num))
+            assert(not controls.cards[num].detail:GetText():find("已启用"))
+            controls.export.scripts.OnClick(controls.export)
+            assert(editor:IsShown() and editor.name:GetText()=="test1" and editor.icon==1234)
+            editor.save.scripts.OnClick(editor.save)
+            assert(changes==4 and stored==226828 and config.groups[num].enabled and s.Saved("group:"..num))
+            controls.save.scripts.OnClick(controls.save)
+            update.submit.scripts.OnClick(update.submit)
+            assert(not config.groups[num] and not editor:IsShown() and changes==4)
+            C_Item.IsLocked=locked
+            GetInventoryItemID,ItemLocation,C_Item.GetItemGUID=readID,loc,readGUID
+            s.Scan=scan
+            s.RefreshPanel()
+            G.UI.ShowDropdown=function(_,list) entries=list end
+            C_EquipmentSet={GetEquipmentSetIDs=function()return {0} end,
+                GetEquipmentSetInfo=function()return "角色方案",1234,0,false,1,0,1,0 end,
+                GetItemIDs=function()return {[13]=270275} end,GetIgnoredSlots=function()return {} end}
+            controls.bind.scripts.OnClick(controls.bind)
+            assert(entries[2].text=="角色方案")
+            entries[2].onClick()
+            local d=upvalue(s.CloseTalentDialog,"dialog")
+            assert(not config.groups[num] and d:IsShown() and d.iconID==1234)
+            d.submit.scripts.OnClick(d.submit)
+            local binding=config.groups[s.Group()]
+            assert(binding.id==0 and binding.icon==1234 and binding.enabled and #s.OutfitList()==1)
+            C_EquipmentSet.GetEquipmentSetInfo=function()return "角色方案",5678,0,false,1,0,1,0 end
+            assert(s.OutfitList()[1].icon==5678)
+            assert(not controls.enableRow:IsShown())
+            controls.cards[other].scripts.OnClick(controls.cards[other])
+            assert(not requested and controls.target:GetText():find(tostring(other)))
+            controls.bind.scripts.OnClick(controls.bind)
+            entries[2].onClick()
+            assert(d.iconID==5678)
+            d.submit.scripts.OnClick(d.submit)
+            assert(not requested and config.groups[num]==binding and config.groups[other].icon==5678)
+            assert(not controls.apply:IsEnabled() and not controls.floor:IsShown())
+            assert(not rows[1].change:IsEnabled())
+            local activate=controls.activate
+            assert(activate:IsShown() and activate:IsEnabled() and activate.label:GetText()=="启用天赋 "..other)
+            activate.scripts.OnClick(activate)
+            assert(requested==other and s.Group()==num and controls.cards[num].current:IsShown())
+            requested=nil
+            controls.cards[num].scripts.OnClick(controls.cards[num])
+            controls.cards[other].iconButton.scripts.OnClick(controls.cards[other].iconButton)
+            assert(requested==other and s.Group()==num and controls.target:GetText():find(tostring(num)))
+            active=other; s.RefreshPanel()
+            assert(controls.target:GetText():find(tostring(other)))
+            assert(activate.label:GetText()=="启用天赋 "..num and controls.cards[other].current:IsShown())
+            assert(s.RemoveSaved("group:"..other))
+            GetNumSpecGroups,C_SpecializationInfo=originalGroup,originalAPI
+            s.RefreshPanel()
+            assert(s.RemoveSaved("group:"..s.Group()))
+            C_EquipmentSet,G.UI.ShowDropdown=api,dropdown
+        end
+        assert(controls.remind:IsShown() and not config.skipTalentPrompt)
+        controls.remind.scripts.OnClick(controls.remind)
+        assert(config.skipTalentPrompt)
+        controls.remind.scripts.OnClick(controls.remind)
+        assert(not config.skipTalentPrompt)
+        controls.saved.scripts.OnClick(controls.saved)
+        assert(not controls.activate:IsShown() and not controls.resumeTalent:IsShown())
+        assert(not controls.cards[1]:IsShown() and not controls.bind:IsShown())
+        assert(controls.savedMenu:IsShown() and not controls.remind:IsShown())
+        controls.mount.scripts.OnClick(controls.mount)
+        assert(not controls.right:IsShown() and not controls.feature._checked)
+        controls.feature.scripts.OnClick(controls.feature)
+        assert(controls.title:GetText():find("骑速") and not controls.floor:IsShown())
+        controls.special.scripts.OnClick(controls.special)
+        assert(controls.title:GetText():find("特攻") and controls.search:IsShown())
+        local entries,dropdown=nil,G.UI.ShowDropdown
+        G.UI.ShowDropdown=function(_,rows) entries=rows end
+        controls.resistance.scripts.OnClick(controls.resistance)
+        assert(not controls.feature._checked and not controls.right:IsShown())
+        controls.feature.scripts.OnClick(controls.feature)
+        assert(not controls.auto:IsShown() and controls.manual:IsShown() and controls.encounter:IsShown())
+        assert(controls.summary:GetText():find("装备火抗") and controls.title:GetText():find("火焰抗性"))
+        controls.select.scripts.OnClick(controls.select)
+        assert(#entries==5 and entries[1].sub:match("%d+ / %d+"))
+        controls.encounter.scripts.OnClick(controls.encounter)
+        assert(#entries==16)
+        for _,e in ipairs(entries) do if e.text:find("寒嚎") then e.onClick() end end
+        assert(controls.title:GetText():find("寒嚎") and controls.summary:GetText():find("冰抗"))
+        assert(controls.warning.text:GetText():find("暴风雪") and not controls.empty:IsShown())
+        controls.filter.scripts.OnClick(controls.filter)
+        entries[2].onClick()
+        assert(controls.empty:IsShown())
+        controls.feature.scripts.OnClick(controls.feature)
+        assert(not controls.right:IsShown() and not controls.manual:IsShown())
+        assert(not s.FeatureEnabled("resistance") and s.FeatureEnabled("mount"))
+        controls.special.scripts.OnClick(controls.special)
+        assert(controls.feature._checked and controls.right:IsShown())
+        assert(controls.auto:IsShown() and not controls.manual:IsShown() and not controls.encounter:IsShown())
+        controls.select.scripts.OnClick(controls.select)
+        local forest,night
+        for _,e in ipairs(entries) do
+            assert(e.sub:match("%d+ / %d+"),e.text)
+            if e.text=="森林与草原" then forest=e end
+            if e.text=="翁布里诺斯" then night=e end
+        end
+        assert(forest and night and not forest.sub:match("0 / 0$"))
+        forest.onClick()
+        controls.search:SetText("270275")
+        controls.search.scripts.OnTextChanged(controls.search)
+        local row=upvalue(upvalue(s.RefreshPanel,"showList"),"rows")[1]
+        assert(row.entry.id==270275 and row.status:GetText()=="待获取")
+        assert(row.progress:GetText()==forest.sub and row.info:GetText():find("拯救沙普比克"))
+        assert(row.entry.progressText:find("森林与草原 · 已获部位 "..forest.sub,1,true))
+        assert(not row.info:GetText():find("Sharpbeak"))
+        local show=s.ShowItemTip
+        local called=false
+        s.ShowItemTip=function(owner,r)called=owner==row and r.id==270275 end
+        row.scripts.OnEnter(row)
+        assert(called)
+        s.ShowItemTip=show
+        G.UI.ShowDropdown=dropdown
+        controls.special.scripts.OnClick(controls.special)
+        controls.search:SetText("月织护腿")
+        controls.search.scripts.OnTextChanged(controls.search)
+        assert(controls.page:GetText():find("1 件") and not controls.empty:IsShown())
+        controls.search:SetText("银色复仇者")
+        controls.search.scripts.OnTextChanged(controls.search)
+        assert(controls.page:GetText():find("1 件") and not controls.empty:IsShown())
+        controls.search:SetText("银色复仇者不存在")
+        controls.search.scripts.OnTextChanged(controls.search)
+        assert(controls.empty:IsShown())
+        SlashCmdList.ALLSET("settings")
+        assert(button.label:GetText()=="打开配装")
+        SlashCmdList.ALLSET("scene")
+        assert(G.GetActiveTab()=="scenarios" and s.DB()==config)
+        assert(s.FeatureEnabled("mount") and s.FeatureEnabled("special") and not s.FeatureEnabled("resistance"))
+        C_Container=saved
+        AllSetWindow:Hide()
+    end
+    if mask==127 then
+        for _, key in ipairs(keys) do
+            assert(G.SetModuleEnabled(key, false))
+            assert(not G.IsModuleEnabled(key))
+        end
+        G.InitModuleSettings(AllSetDB)
+        assert(not AllSetDB.professionsEnabled and not AllSetDB.classesEnabled)
+        assert(not G.Workshop.active and AllSetDB.cart == cart and AllSetDB.workshopBook == book)
+        for _, key in ipairs(keys) do assert(G.SetModuleEnabled(key, true)) end
+        assert(G.Workshop.active and G.IsTabVisible("wardrobe"))
+    end
+end
+
+for mask = 0, 127 do run(mask) end
+run(64,true) -- first use with only the core and Scenarios installed
+local db = {workshopEnabled=true, professionsEnabled=false}
+AllSetCore.InitModuleSettings(db)
+assert(db.classesEnabled and db.professionsEnabled == false)
+print("PASS: 128 addon combinations, native disable/missing, core-only navigation, legacy settings and live switches")

@@ -3,6 +3,15 @@ local Workshop, UI = G.Workshop, G.UI
 local L = Workshop.L
 local content, recording, resetPending, resetDone
 local controls = {}
+-- The bag modifier belongs to both modules. Other controls have one owner.
+local owner = {
+    bagDisenchant = "professionsActive", disenchantModifier = "professionsActive",
+    tradeEnchant = "professionsActive", tradeEnabled = "classesActive",
+    tradeHotkey = "classesActive", tradeMacroMode = "classesActive",
+    customerHelper = "classesActive", poisonHotkey = "classesActive",
+    soundEnabled = "classesActive", autoWhisperMisplaced = "classesActive",
+    autoWhisperDone = "classesActive", tradeGifts = "classesActive",
+}
 local IGNORE = {
     LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true,
     LALT = true, RALT = true, UNKNOWN = true, LeftButton = true, RightButton = true,
@@ -69,7 +78,7 @@ local function Row(parent, key, y, label, hint, reserved, dependency)
 end
 
 local function RefreshBindings()
-    Workshop:RefreshPoisonBatch()
+    if Workshop.classesActive then Workshop:RefreshPoisonBatch() end
     if TradeFrame and TradeFrame:IsShown() then Workshop:RefreshTradeUI() end
 end
 
@@ -85,6 +94,7 @@ local function StopRecording()
 end
 
 local function Save(key, value)
+    if not Workshop.active or (owner[key] and not Workshop[owner[key]]) then return end
     StopRecording()
     resetPending, resetDone = false, false
     Workshop.db[key] = value
@@ -239,35 +249,62 @@ function Workshop:BuildSettings(page, back)
 
     local ench = Section(false, 296, 109, L.CFG_SEC_ENCHANT)
     Toggle(ench, "tradeEnchant", 48, L.CFG_TRADE_ENCHANT, L.CFG_ENCHANT_HINT)
-    local poison = Section(false, 415, nil, L.CFG_SEC_POISON)
+    local role = select(2, UnitClass("player"))
+    local gifts = role == "MAGE" or role == "WARLOCK"
+    local zh = GetLocale():match("^zh")
+    local title = role == "MAGE" and (zh and "法师补给" or "Mage water") or (zh and "术士补给" or "Healthstones")
+    local poison = Section(false, 415, nil, gifts and title or L.CFG_SEC_POISON)
     Hotkey(poison, "poisonHotkey", 48, L.CFG_POISON_HOTKEY, L.CFG_POISON_HINT)
+    local giftLabel = role == "MAGE" and (zh and "交易发水" or "Offer water") or (zh and "交易发糖" or "Offer stones")
+    local tip = zh and "按对方等级选档，点击后放入交易栏。" or "Choose the best usable rank for the recipient."
+    Toggle(poison, "tradeGifts", 48, giftLabel, tip)
+    controls.tradeGifts:SetShown(gifts)
+    controls.poisonHotkey:SetShown(not gifts)
+    if gifts then
+        local prep = Button(poison, 98, zh and "提前制作" or "Prepare", function()
+            if Workshop.classesActive then Workshop.Gifts.OpenPrep() end
+        end)
+        prep:SetPoint("TOPRIGHT", -14, -4)
+        prep._tipTitle = role == "MAGE" and "/prep water" or "/prep stone"
+        prep._tipBody = zh and "选择友方玩家可按其等级制作，无目标时按自己等级制作。" or "Target a friendly player or prepare for yourself."
+        content.prep = prep
+    end
 
     local alerts = Section(true, 296, nil, L.CFG_SEC_ALERTS)
     Toggle(alerts, "soundEnabled", 48, L.CFG_TRADE_SOUND, L.CFG_SOUND_HINT)
     Toggle(alerts, "autoWhisperMisplaced", 108, L.CFG_AUTO_WHISPER_MIS, L.CFG_MIS_HINT, "tradeEnabled")
     Toggle(alerts, "autoWhisperDone", 168, L.CFG_AUTO_WHISPER_DON, L.CFG_DONE_HINT, "tradeEnabled")
-    content.trade, content.enchant = trade, ench
+    content.trade, content.enchant, content.poison, content.alerts = trade, ench, poison, alerts
     return content
 end
 
 function Workshop:RefreshConfigUI()
     if not content or not content:IsShown() then return end
+    if recording and not self.classesActive then StopRecording() end
     content.updateHeader()
     self:CheckConflicts()
+    local classes, professions = self.classesActive, self.professionsActive
+    controls.bagEnabled.note:SetText(not classes and L.CFG_PROFESSION_BAG
+        or not professions and L.CFG_CLASS_BAG or L.CFG_BAG_HINT)
+    controls.bagDisenchant.note:SetText(professions and L.CFG_BAG_DE_HINT or L.CFG_PROFESSIONS_OFF)
     controls.bagModifier.note:SetText(L.CFG_MOD_HINT:format(self:GetModifierLabel()))
     local hint = self.db.disenchantModifier == "FOLLOW" and L.CFG_DE_FOLLOW or L.CFG_DE_HINT
     controls.disenchantModifier.note:SetText(hint:format(self:GetModifierLabel(self.SPELL_DISENCHANT)))
-    content.trade.status:SetText(self:CanPickLock() and L.CFG_ROLE_ROGUE or L.CFG_ROLE_OTHER)
+    content.trade.status:SetText(not classes and L.CFG_CLASSES_OFF
+        or self:CanPickLock() and L.CFG_ROLE_ROGUE or L.CFG_ROLE_OTHER)
+    content.poison.status:SetText(classes and "" or L.CFG_CLASSES_OFF)
+    if content.prep then content.prep:SetShown(classes) end
+    content.alerts.status:SetText(classes and "" or L.CFG_CLASSES_OFF)
     local book = AllSetDB.workshopBook
-    local status = L.CFG_NO_ENCHANT
-    if self:HasEnchanting() then
+    local status = professions and L.CFG_NO_ENCHANT or L.CFG_PROFESSIONS_OFF
+    if professions and book and self:HasEnchanting() then
         local count = 0
         for _ in pairs(book.learned) do count = count + 1 end
         status = book.synced and L.CFG_ENCHANTER:format(count) or L.CFG_NEED_SYNC
     end
     content.enchant.status:SetText(status)
     for key, row in pairs(controls) do
-        local enabled = not row.dependency or self.db[row.dependency]
+        local enabled = (not owner[key] or self[owner[key]]) and (not row.dependency or self.db[row.dependency])
         if key == "disenchantModifier" and not self.db.bagEnabled then enabled = false end
         row:SetEnabled(enabled)
         row:SetAlpha(enabled and 1 or 0.45)
@@ -278,7 +315,7 @@ end
 function Workshop:OnConfigChanged()
     self:RefreshConfigUI()
     if not content or not content:IsShown() then self:CheckConflicts() end
-    self:HideBagOverlay()
+    self:ResetBagTarget()
     RefreshBindings()
 end
 
@@ -287,5 +324,5 @@ function Workshop:IsRecordingHotkey()
 end
 
 function Workshop:RecordPoisonKey()
-    if self:OpenSettings() then StartRecording(controls.poisonHotkey.binding) end
+    if self.classesActive and self:OpenSettings() then StartRecording(controls.poisonHotkey.binding) end
 end

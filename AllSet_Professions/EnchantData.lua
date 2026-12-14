@@ -1,4 +1,5 @@
-local _, G = ...
+local addonName, M = ...
+local G = AllSetCore
 local Workshop = G.Workshop
 
 -- Forever 1.60.1. Fallback when the character's own schematic isn't available.

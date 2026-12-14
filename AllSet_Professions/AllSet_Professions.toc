@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: All Set [Professions]
+## Title-zhCN: All Set [专业助手]
+## Category: All Set
+## Group: AllSet
+## IconTexture: Interface\Icons\INV_Chest_Chain_04
+## Notes: 交易附魔、配方同步、缺料清单和装备分解。
+## Version: 2.5.0
+## Dependencies: AllSet
+## LoadOnDemand: 1
+
+Disenchant.lua
+EnchantData.lua
+EnchantBook.lua
+TradeEnchant.lua

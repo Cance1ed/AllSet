@@ -1,3 +1,49 @@
+# All Set 2.5.0
+
+## 中文
+
+- 场景配装默认打开「天赋换装」。野外骑速、特攻配装、元素抗性各有独立开关，按角色保存，初始关闭。关闭时只保留左侧穿戴预览和开启入口。原方案会保留，重新开启后可继续使用。
+- 插件列表新增 All Set 分组。核心保留设置、购物清单和共享数据，附魔体检、打本补给、拍卖配装、幻化间、专业助手和职业助手可独立启停。
+- 随身工坊拆为两个助手。专业助手提供交易附魔、缺料清单和装备分解。职业助手提供盗贼开锁与制毒、法师理解卷轴和交易放箱。两个助手共用交易侧栏和背包快捷操作。
+- 职业助手新增法师发水和术士发糖。制作按已学法术选档，发放按背包库存选档，两者都取对方能用的最高等级。每次点击放入一组水或一颗治疗石，交易仍由双方确认。可通过 `/prep water` 或 `/prep stone` 提前制作。
+- 输入 `/prep settings` 可按角色选择模块。原随身工坊开关会迁移到两个助手，已有按键、配方、收藏、清单和缓存保留。
+- 两个助手和整个幻化间按需加载。关闭配装或补给后会跳过相应的推荐计算。缺少模块时，其他页面仍可使用。
+- 新增「场景配装」，可为双天赋绑定装备，按户外骑乘、地形、首领和怪物类型检索特攻。可选手动挡和自动挡。骑速套下马还原，战斗配装优先保住套装与命中，风险方案需手动确认。
+- 天赋换装、野外骑速、特攻配装、元素抗性和我的方案分别展示，共用角色模型和装备栏。悬浮图标可拖动，支持自选方案图标、悬停切换和右键选择模式。按物品 ID 补充简体中文装备名。
+- 在 C 键装备管理中删除方案后，失效的天赋绑定会暂停。再次点「保存」可沿用原名和图标，用当前穿戴重建。新方案通过核对后自动绑定并启用。
+- 「元素抗性」支持火焰、冰霜、自然、暗影、奥术五系和 15 条首领场景，可比较装备抗性、查看缺件并保存。启用后可从悬浮菜单手动换装，自动挡不会套用抗性方案。
+- 天赋换装完成后，自动挡在继续更换特攻装备前会先询问。可为当前角色记住选择，也可在天赋换装页恢复询问。
+- 天赋方案可直接导入或保存到 C 键装备管理，保存或导入后自动启用，覆盖已有方案需确认。切天赋时即使处于手动挡也会换上绑定的装备。骑速、特攻和自定义方案仍需勾选启用。
+- 保存或另存为时，输入已有名称可确认覆盖，保留该方案的图标和忽略部位。修复乘坐飞行路线时无法手动穿回已保存方案的问题。
+- 特攻分类和装备行增加已获部位进度，补充中文首领和任务来源。悬停显示游戏原生物品提示，修复装备品质颜色和状态文字中外露的颜色代码。
+- 天赋页点卡片名称配置对应天赋，点图标或「启用天赋」切换天赋。停用的旧方案可直接启用。当前天赋默认显示身上装备，左右两侧同步刷新，每行可直接「换选」并对照已保存的装备。
+- 手动换装、自动换装和还原完成后，悬浮图标下方会显示方案和更换件数，随后淡出。
+- 导入角色方案沿用原图标，自定义方案使用原生装备管理图库。左侧装备栏按品质显示边框，骑速和特攻页区分可替换、待获取与无提升部位。已穿的单件骑速加成也会计入比较。
+- 增加专精目标装、任务奖励与掉落指引。可读取 Naowh、无限副本手册和 ForeverDB 已启用的资料。场景配装有独立设置卡和顶部标签，无需启用幻化间。首次输入 `/prep scene` 后可点「启用并打开」。
+- 升级请将 8 个文件夹放到 `Interface/AddOns` 下并完全重启游戏。适用于魔兽世界无限服 1.60.1，Auctionator 为可选依赖。
+
+## English
+
+- Scenarios opens on the talent tab. Outdoor riding, situational gear and resistance gear now have independent per-character switches, all off by default. A closed page shows only worn gear and its switch. Saved sets stay available for later use.
+- All Set now groups seven optional add-ons under one core. Enchants, Supplies, Gear, Wardrobe, Professions, Classes and Scenarios can be enabled independently. The core retains settings, the shopping list and shared data.
+- Workshop now has two assistants. Professions handles trade enchanting, missing reagents and disenchanting. Classes handles rogue lockpicking and poisons, mage scrolls and lockbox placement. Both share the same trade panel and bag shortcuts.
+- Mages and warlocks can make water or healthstones and offer them in trade. Each action selects the highest rank the recipient can use from your learned spells or bag inventory. Offer one stack of water or one stone per click. Both players confirm the trade. Use `/prep water` or `/prep stone` to prepare in advance.
+- Choose modules for each character in `/prep settings`. Both assistants inherit the previous Workshop switch. Shortcuts, recipes, collections, lists and caches are preserved.
+- The assistants and the full Wardrobe load on demand. Disabling Gear or Supplies skips the corresponding ranking work. Missing modules no longer leave empty tabs.
+- Scenarios adds talent group presets, outdoor riding gear, conditional item search and optional automatic swaps. Dismounting restores riding gear. Combat builds check set bonuses and hit before swapping. Risky changes require manual confirmation.
+- Talent, riding, situational, resistance and saved outfits have separate views with the shared character model and equipment slots. Hover the movable indicator to switch enabled outfits, choose custom icons and right-click its grip to change modes. Simplified Chinese gear labels use verified item IDs.
+- Removing an Equipment Manager set pauses the affected talent binding. Save again to rebuild it from worn gear with its previous name and icon. The binding resumes once the client confirms the new set.
+- The manual resistance view covers Fire, Frost, Nature, Shadow and Arcane with 15 encounter entries. Compare gear, find missing pieces and save a set. Enabling a resistance set adds it to the hover menu for manual use only.
+- Automatic mode asks before replacing a newly equipped talent outfit with situational pieces. Remember this choice per character or turn the prompt back on in the talent view.
+- Import or save a talent set in Equipment Manager to enable it immediately. Updates require confirmation. Switching talents equips the bound set even in manual mode. Riding, situational and custom outfits still require explicit activation.
+- Enter an existing name to update that set after confirmation, keeping its icon and ignored slots. You can now manually equip a saved outfit during a flight path.
+- Situational categories and gear rows show owned slots out of known slots. Hover for native item tooltips. Fixed quality colors, stray color codes and missing Simplified Chinese quest and boss labels.
+- Select a talent card to edit its binding. Click the icon or the activation button to switch talents. You can also reactivate a disabled talent outfit. The active talent shows your current gear with a picker on each row and a comparison against saved items. Imported sets keep their Equipment Manager icons. Custom outfits use the native icon library.
+- After a manual swap, automatic swap or gear restoration, a fading message beneath the floating icon shows the outfit and the number of pieces changed.
+- Equipment slots now show quality borders. Riding and situational views highlight upgrade opportunities and dim unrelated slots. Riding comparisons account for known bonuses on currently equipped items.
+- Use `/prep scene` to review specialization targets, quest rewards and acquisition paths. Scenarios has its own settings card and tab and works without Wardrobe. Optional integrations read installed Naowh, DungeonsForever and ForeverDB data.
+- Install all eight folders side by side in `Interface/AddOns` and restart the game completely. For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.4.4
 
 ## 中文

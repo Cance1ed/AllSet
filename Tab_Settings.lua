@@ -1,66 +1,125 @@
 local _, G = ...
 local UI = G.UI
-local M, switches = {}, {}
+local M, switches, rows = {}, {}, {}
 local pageHost, overview, workshop
 G.Tabs.settings = M
 
-local options = {
-    { key = "showPlayerModels", name = "3D 人物预览", description = "在附魔体检、拍卖配装和幻化试衣镜中显示角色模型。" },
-    { key = "wardrobeBeta", tab = "wardrobe", name = "幻化间 Beta", description = "启用外观库、NPC 穿搭、玩家收藏和地图追踪。" },
-    { key = "gearTabEnabled", tab = "gear", name = "拍卖配装", description = "显示拍卖配装入口，不影响购物清单或扫描缓存。" },
-    { key = "auctionSearchEnabled", name = "拍卖行扫描与搜索", description = "需要 Auctionator；关闭后仍可检查附魔、选择补给和使用本地清单。" },
-    { key = "workshopEnabled", name = "随身工坊", description = "交易附魔与缺料清单、背包和交易开锁、毒药批量制造。" },
+local sceneOption = {
+    module = "scenarios", name = "双天赋、野外骑速与首领特攻",
+    description = "启用后显示悬浮图标，拖动左上角方框定位，右键切换自动或手动。",
 }
-
-local function SetOption(key, value)
-    if key == "workshopEnabled" and InCombatLockdown() then
-        G.Workshop:Print(G.Workshop.L.ERR_IN_COMBAT)
-        M.Refresh()
-        return
+local sections = {
+    { title = G.Modules.scenarios.title, y = 48, height = 120, launcher = "scenarios", options = {sceneOption} },
+    { title = "备战与收藏", y = 178, height = 332, options = {
+        { module = "enchant", description = "检查装备附魔，汇总所需材料。" },
+        { module = "supply", description = "管理团本套餐和升级补给。" },
+        { module = "gear", description = "从拍卖行扫描结果中推荐装备。" },
+        { module = "wardrobe", description = "查看外观、NPC 穿搭与玩家收藏。" },
+    } },
+    { title = "随身工坊", right = true, y = 48, height = 226, launcher = "workshop", options = {
+        { module = "professions", description = "交易附魔、缺料清单和装备分解。" },
+        { module = "classes", description = "盗贼开锁制毒、法师读卷发水、术士发糖、交易放箱。" },
+    } },
+    { title = "通用设置", right = true, y = 284, height = 226, options = {
+        { key = "showPlayerModels", name = "3D 人物预览", description = "在附魔、配装和幻化试衣镜中显示角色模型。" },
+        { key = "auctionSearchEnabled", name = "拍卖行扫描与搜索", description = "需要 Auctionator，关闭后仍可使用本地清单。" },
+    } },
+}
+local options = {}
+for _, section in ipairs(sections) do
+    for _, option in ipairs(section.options) do
+        if option.module then
+            local def = G.Modules[option.module]
+            option.key, option.name = def.setting, option.name or def.title
+        end
+        options[#options+1] = option
     end
-    AllSetDB[key] = value
-    if key == "workshopEnabled" then G.Workshop:ApplyEnabled() end
-    local studio = G.Tabs.wardrobe
-    if key == "wardrobeBeta" then G.Wardrobe.ApplyEnabled() end
+end
+
+local function SetOption(option, value)
+    local key = option.key
+    if option.module then
+        local ok, problem = G.SetModuleEnabled(option.module, value)
+        if not ok then
+            M.Refresh()
+            if problem then G.Toast(problem, "warn") end
+            return false
+        end
+    else
+        AllSetDB[key] = value
+    end
     if key == "showPlayerModels" then UI.ApplyPlayerModelSetting() end
-    if not value and (key == "wardrobeBeta" or key == "showPlayerModels") and studio and studio.ReleasePreview then
-        studio.ReleasePreview()
+    if not value and (key == "wardrobeBeta" or key == "showPlayerModels") then
+        local studio = G.Tabs.wardrobe
+        if studio and studio.ReleasePreview then studio.ReleasePreview() end
     end
     G.RefreshUI()
+    return true
+end
+
+local function OpenScenarios()
+    if not G.IsModuleEnabled("scenarios") and not SetOption(sceneOption, true) then return end
+    G.SelectTab("scenarios", false)
+end
+
+local function Section(right, y, height, title)
+    local card = UI.MakeGlassCard(overview)
+    card:SetPoint("TOPLEFT", overview, right and "TOP" or "TOPLEFT", right and 5 or 0, -y)
+    card:SetPoint("BOTTOMRIGHT", overview, right and "TOPRIGHT" or "TOP", right and 0 or -5, -y-height)
+    UI.MakeSectionTitle(card, 18, -15, title)
+    local rule = UI.MakeGlowRule(card, 100, 0.55)
+    rule:SetPoint("TOPLEFT", 18, -42)
+    rule:SetPoint("TOPRIGHT", -18, -42)
+    return card
+end
+
+local function OptionRow(parent, option, y)
+    local row = CreateFrame("Button", nil, parent)
+    row:SetPoint("TOPLEFT", 18, -y)
+    row:SetPoint("TOPRIGHT", -18, -y)
+    row:SetHeight(70)
+    local name = UI.MakeLabel(row, 14, 1, 1, 1)
+    name:SetPoint("TOPLEFT", 0, -8)
+    name:SetText(option.name)
+    local desc = UI.MakeLabel(row, 12, 0.72, 0.78, 0.84)
+    desc:SetPoint("TOPLEFT", 0, -31)
+    desc:SetPoint("TOPRIGHT", -58, -31)
+    desc:SetJustifyH("LEFT")
+    desc:SetWordWrap(true)
+    local switch = UI.MakeSwitch(row, function(value) SetOption(option, value) end)
+    switch:SetPoint("RIGHT", -3, 0)
+    row:SetScript("OnClick", function() switch:Click() end)
+    row.desc = desc
+    rows[option.key], switches[option.key] = row, switch
 end
 
 function M.Build(page)
-    local card = UI.MakeGlassCard(page)
-    pageHost, overview = page, card
+    pageHost = page
+    overview = CreateFrame("Frame", nil, page)
+    overview:SetAllPoints()
     page:HookScript("OnHide", function() M.ShowOverview() end)
-    card:SetAllPoints()
-    local title = UI.MakeLabel(card, 16, 1, 1, 1)
-    title:SetPoint("TOPLEFT", 20, -18)
+    local title = UI.MakeLabel(overview, 16, 1, 1, 1)
+    title:SetPoint("TOPLEFT", 4, -12)
     title:SetText("当前角色设置")
-    for i, option in ipairs(options) do
-        local key = option.key
-        local row = CreateFrame("Button", nil, card)
-        local top = -58 - (i - 1) * 74
-        row:SetPoint("TOPLEFT", 20, top)
-        row:SetPoint("TOPRIGHT", -20, top)
-        row:SetHeight(62)
-        local name = UI.MakeLabel(row, 14, 1, 1, 1)
-        name:SetPoint("TOPLEFT", 0, -6)
-        name:SetText(option.name)
-        local desc = UI.MakeLabel(row, 12, 0.72, 0.78, 0.84)
-        desc:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -6)
-        desc:SetText(option.description)
-        local switch = UI.MakeSwitch(row, function(value) SetOption(key, value) end)
-        switch:SetPoint("RIGHT", -8, 0)
-        switches[key] = switch
-        if key == "workshopEnabled" then
-            M.workshopDesc, M.workshopText = desc, option.description
-            local button = UI.MakeButton(row, 112, 28, "工坊设置", "default")
-            button:SetPoint("RIGHT", switch, "LEFT", -16, 0)
-            button:SetScript("OnClick", function() G.Workshop:OpenSettings() end)
-            M.workshopButton = button
+    UI.RegisterTitle(title, false)
+    local note = UI.MakeLabel(overview, 12, 0.72, 0.78, 0.84)
+    note:SetPoint("LEFT", title, "RIGHT", 16, 0)
+    note:SetText("更改自动保存。关闭模块会保留已有设置和购物清单。")
+    for _, section in ipairs(sections) do
+        local card = Section(section.right, section.y, section.height, section.title)
+        local step = math.floor((section.height - 48) / #section.options)
+        for i, option in ipairs(section.options) do
+            OptionRow(card, option, 48 + (i-1)*step)
         end
-        row:SetScript("OnClick", function() switch:Click() end)
+        if section.launcher == "scenarios" then
+            M.sceneButton = UI.MakeButton(card, 108, 26, "启用并打开", "primary")
+            M.sceneButton:SetPoint("TOPRIGHT", -14, -8)
+            M.sceneButton:SetScript("OnClick", OpenScenarios)
+        elseif section.launcher == "workshop" then
+            M.workshopButton = UI.MakeButton(card, 108, 26, "工坊设置", "default")
+            M.workshopButton:SetPoint("TOPRIGHT", -14, -8)
+            M.workshopButton:SetScript("OnClick", function() G.Workshop:OpenSettings() end)
+        end
     end
 end
 
@@ -73,7 +132,7 @@ function M.ShowOverview()
 end
 
 function M.OpenWorkshop()
-    if not G.Workshop.active then return false end
+    if not G.Workshop or not G.Workshop.active then return false end
     if not pageHost or not pageHost:IsVisible() then G.ToggleWindow("settings") end
     if not pageHost then return false end
     if not workshop then workshop = G.Workshop:BuildSettings(pageHost, M.ShowOverview) end
@@ -88,19 +147,25 @@ function M.Refresh()
         if not G.Workshop.active then M.ShowOverview() else G.Workshop:RefreshConfigUI() end
         return
     end
-    if M.workshopButton and G.Workshop then
-        local external = G.Workshop:StandaloneLoaded()
-        M.workshopButton:SetShown(G.Workshop.active == true)
-        M.workshopDesc:SetText(external and AllSetDB.workshopEnabled
-            and "检测到独立版 QuickLock，请停用独立版并重载界面以使用随身工坊。"
-            or M.workshopText)
-    end
+    if M.workshopButton then M.workshopButton:SetShown(G.Workshop ~= nil and G.Workshop.active == true) end
     for _, option in ipairs(options) do
-        local switch = switches[option.key]
+        local key, module = option.key, option.module
+        local row, switch = rows[key], switches[key]
         if switch then
-            local enabled = (option.tab and G.IsTabVisible(option.tab))
-                or (not option.tab and AllSetDB[option.key] == true)
-            switch:SetChecked(enabled, false)
+            local blocked = module and G.ModuleUnavailable(module)
+            if module == "classes" and G.Workshop and G.Workshop:StandaloneLoaded() then
+                blocked = "请停用独立版 QuickLock，然后重载界面。"
+            end
+            local enabled = module and G.IsModuleEnabled(module) or (not module and AllSetDB[key] == true)
+            if option == sceneOption then
+                M.sceneButton:SetEnabled(not blocked)
+                M.sceneButton.label:SetText(blocked and "暂不可用" or enabled and "打开配装" or "启用并打开")
+            end
+            row.desc:SetText(blocked or option.description)
+            row:SetEnabled(not blocked)
+            row:SetAlpha(blocked and 0.72 or 1)
+            switch:SetEnabled(not blocked)
+            switch:SetChecked(not blocked and enabled or false, false)
         end
     end
 end

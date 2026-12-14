@@ -15,7 +15,7 @@ local L = zh and {
     enchant = "NaowhForever 和工坊都启用了交易附魔，建议只保留一个面板。",
     same = "交易开锁与制毒都使用 %s，建议分别绑定。",
     bound = "%s（%s）已有绑定「%s」，工坊生效时可能暂时覆盖它。",
-    legacy = "检测到独立版 QuickLock，工坊已暂停。请停用独立版后重载界面。",
+    legacy = "检测到独立版 QuickLock，职业助手已暂停。请停用独立版后重载界面。",
 } or {
     check = "Check conflicts", warning = "Conflicts (%d)", title = "Workshop conflicts",
     clear = "No known conflicts for this character.", refresh = "Click to check again and print the results.",
@@ -30,7 +30,7 @@ local L = zh and {
     enchant = "Both NaowhForever and Workshop show trade enchants. Consider keeping just one panel.",
     same = "Trade lockpicking and poison crafting both use %s. Choose separate keys.",
     bound = "%s (%s) may temporarily override '%s'.",
-    legacy = "QuickLock is active. Disable it and reload to use Workshop.",
+    legacy = "QuickLock is active. Disable it and reload to use Class Tools.",
 }
 W.ConflictText = L
 
@@ -71,15 +71,17 @@ local function Scan()
     local db, nf = W.db, type(_G.NaowhForever) == "table" and _G.NaowhForever
     local result = { lines = {}, tips = {} }
     local function add(text) result.lines[#result.lines + 1] = text end
-    local pick = W:CanPickLock()
+    local pick = W.classesActive and W:CanPickLock()
     if db.bagEnabled then
         local spells = {}
         local function use(spell, name)
             if spell then spells[#spells + 1] = { id = spell, name = name, key = W:ModifierFor(spell) } end
         end
         use(pick and W.SPELL_PICK_LOCK, L.lock)
-        use(W:GetComprehensionSpell(), L.scroll)
-        use(db.bagDisenchant and W:CanDisenchant() and W.SPELL_DISENCHANT, L.de)
+        if W.classesActive then use(W:GetComprehensionSpell(), L.scroll) end
+        if W.professionsActive and db.bagDisenchant and W:CanDisenchant() then
+            use(W.SPELL_DISENCHANT, L.de)
+        end
         local function overlap(source, key, only)
             local names = {}
             for _, s in ipairs(spells) do
@@ -111,7 +113,8 @@ local function Scan()
         end
     end
     local settings = nf and Field(nf.Professions, "Settings")
-    if db.tradeEnchant and type(settings) == "table" and Loaded("NaowhForever_Professions") and W:HasEnchanting()
+    if W.professionsActive and db.tradeEnchant and type(settings) == "table"
+        and Loaded("NaowhForever_Professions") and W:HasEnchanting()
         and Read(settings.Get, "enabled") and Read(settings.Get, "tradeEnchants")
         and not Read(nf.GamepadStandDown) then add(L.enchant) end
     local function hotkey(key, label)
@@ -121,7 +124,8 @@ local function Scan()
         return key
     end
     local unlock = pick and db.tradeEnabled and hotkey(db.tradeHotkey, W.L.CFG_TRADE_HOTKEY)
-    local poison = select(2, UnitClass("player")) == "ROGUE" and hotkey(db.poisonHotkey, W.L.CFG_POISON_HOTKEY)
+    local poison = W.classesActive and select(2, UnitClass("player")) == "ROGUE"
+        and hotkey(db.poisonHotkey, W.L.CFG_POISON_HOTKEY)
     if unlock and unlock == poison then add(L.same:format(unlock)) end
     return result
 end
@@ -169,8 +173,13 @@ function W:ShowConflictReport(tooltip)
     tooltip:AddLine(L.refresh, 0.7, 0.75, 0.8, true)
 end
 
+local watcher
 function W:InitConflictWatch()
-    local watcher = CreateFrame("Frame")
+    if not self.active then
+        if watcher then watcher:UnregisterAllEvents() end
+        return
+    end
+    watcher = watcher or CreateFrame("Frame")
     for _, event in ipairs({"PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "ADDON_LOADED",
         "UPDATE_BINDINGS", "SPELLS_CHANGED", "SKILL_LINES_CHANGED", "TRADE_SHOW"}) do
         watcher:RegisterEvent(event)

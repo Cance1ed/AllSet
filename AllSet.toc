@@ -1,12 +1,16 @@
 ## Interface: 16001
 ## Title: All Set
+## Title-zhCN: All Set [核心]
+## Category: All Set
 ## IconTexture: Interface\Icons\INV_Chest_Chain_04
-## Notes: 附魔 · 补给 · 配装。/prep 打开备战助手，/prep settings 可开启随身工坊和幻化间。
-## Version: 2.4.4
+## Notes: 核心、购物清单与模块管理。输入 /prep settings 设置当前角色。
+## Version: 2.5.0
 ## X-Curse-Project-ID: 1855608
 ## OptionalDeps: Auctionator, EllesmereUI, Syndicator, HandyNotes
 ## SavedVariables: AllSetGlobalDB, AllSetWardrobeDB
 ## SavedVariablesPerCharacter: AllSetDB
+
+Modules.lua
 Gear.lua
 Data_Prep.lua
 Prep.lua
@@ -15,19 +19,10 @@ Scan.lua
 UIKit.lua
 Window.lua
 Tab_Settings.lua
-Tab_Enchants.lua
-Tab_Supplies.lua
-Tab_Gear.lua
 Tab_Cart.lua
-Wardrobe.lua
-Tab_Wardrobe.lua
 Modules\Workshop\Core.lua
 Modules\Workshop\BagUnlock.lua
-Modules\Workshop\EnchantData.lua
-Modules\Workshop\EnchantBook.lua
 Modules\Workshop\Conflicts.lua
-Modules\Workshop\TradeEnchant.lua
 Modules\Workshop\TradeUnlock.lua
-Modules\Workshop\PoisonBatch.lua
 Modules\Workshop\Config.lua
 Modules\Workshop\Module.lua
