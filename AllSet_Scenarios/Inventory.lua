@@ -106,7 +106,11 @@ local function describe(link, ctx, bag, index, slot)
         item.bindRisk = not (C_Item.IsBound and C_Item.IsBound(location))
     end
     local unique = C_Item.GetItemUniquenessByID or C_Item.GetItemUniqueness
-    if unique then
+    local groupName = S.Catalog[id] and S.Catalog[id].uniqueGroup
+    if groupName then
+        -- The client may only report per-item uniqueness before both tips are cached.
+        item.unique = "group:"..groupName
+    elseif unique then
         local only, category, limit, group = unique(id)
         if category and (limit or 1) == 1 then item.unique = "c"..tostring(group or category)
         elseif only then item.unique = "i"..id end

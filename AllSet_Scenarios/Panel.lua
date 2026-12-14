@@ -165,11 +165,15 @@ local function bindMenu(self)
     local entries={{text="从角色装备管理导入 · 天赋 "..group,isHeader=true}}
     for _,set in ipairs(sets) do
         local id,name=set.id,set.name
-        entries[#entries+1]={text=name,sub=set.equipped and "已穿戴" or (set.lost or 0)>0 and "缺件" or nil,
-            checked=prior and prior.id==id and prior.name==name,onClick=function()
+        local conflict,owner=S.BindingConflict(group,set)
+        entries[#entries+1]={text=name,disabled=conflict~=nil,
+            sub=owner and ("天赋 %d 已绑定"):format(owner) or set.equipped and "已穿戴" or (set.lost or 0)>0 and "缺件" or nil,
+            checked=prior and prior.id==id and prior.name==name,onClick=not conflict and function()
                 if not validTarget(ctx,group,prior) then return S.Notify("天赋或方案已改变，请重新选择。") end
                 local current,reason=S.ManagerSetInfo(id)
                 if not current or current.name~=name then return S.Notify(reason or "角色方案已变化，请重新选择。") end
+                local taken=S.BindingConflict(group,current)
+                if taken then return S.Notify(taken) end
                 local equip=group==ctx.group and not current.equipped
                 local hint=("将「%s」绑定到天赋 %d 并启用。"):format(name,group)
                     ..(equip and "同时穿上此方案，套装效果和命中可能改变。" or "当前穿戴不变。")
@@ -488,7 +492,7 @@ local function saveTalent(asNew)
     editorOptions={talent=true,title=asNew and "另存为角色方案" or "保存到角色装备管理",
         name=rebuild and prior.name or not asNew and prior and (prior.label or prior.name) or title,
         icon=rebuild and prior.icon or prior and S.OutfitIcon(prior) or info.icon,
-        hint=("将身上 %d 件装备保存到 C 键，绑定到%s并启用。输入已有名称可确认覆盖。"):format(sync and prior.count or snapshot.count,title),
+        hint=("将 %d 件装备保存到 C 键，绑定到%s并启用。另一栏天赋已绑定的方案不能覆盖。"):format(sync and prior.count or snapshot.count,title),
         onSave=function(name,icon)return commit(name,icon)end}
     S.EditOutfit(f.parent,editorOptions)
 end
@@ -717,7 +721,8 @@ showList=function()
             local piece=pin and not r.preview and G.shortSlots[S.slotIndex[pin]] or r.piece
             b.piece:SetText((r.rank and ("BiS #"..r.rank.."    ") or "")..piece)
             b.status:SetText(r.status)
-            if item and not r.changed then b.status:SetTextColor(0.44,0.91,0.78)
+            if r.unavailable then b.status:SetTextColor(0.70,0.75,0.81)
+            elseif item and not r.changed then b.status:SetTextColor(0.44,0.91,0.78)
             else b.status:SetTextColor(1,0.81,0.47) end
             S.RefreshItemTip(b,r)
         end

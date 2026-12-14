@@ -90,8 +90,19 @@ function S.CaptureGroup(inv,group)
     return {items=items,count=count,enabled=true}
 end
 
+-- Only a native binding owns a C-key set. A disabled binding still owns it,
+-- but a local draft or an old ID reused for a different set does not.
+function S.BindingConflict(group,set)
+    local owner=3-group
+    local other=S.DB().groups[owner]
+    if other and other.id~=nil and other.id==set.id and other.name==set.name then
+        return ("该方案已绑定天赋 %d。请选择其他方案或换个名称保存。"):format(owner),owner
+    end
+end
+
 function S.BindGroup(ctx,id,expectedName,group)
     if not Valid(ctx) or type(id) ~= "number" then return false, "请选择天赋栏和游戏装备方案。" end
+    if S.SavingTalent and S.SavingTalent() then return false,"正在核对角色装备方案，请稍候。" end
     if S.Busy() or InCombatLockdown and InCombatLockdown() then return false, "请等脱战或换装完成。" end
     if S.Group()~=ctx.group then return false, "当前天赋栏已变化，请刷新。" end
     group=group or ctx.group
@@ -99,6 +110,8 @@ function S.BindGroup(ctx,id,expectedName,group)
     local set, reason = S.ManagerSetInfo(id)
     if not set then return false, reason end
     if expectedName and expectedName~=set.name then return false,"装备方案已变化，请重新选择。" end
+    local conflict=S.BindingConflict(group,set)
+    if conflict then return false,conflict end
     local items,err=S.ManagerContents(id)
     if not items then return false,err end
     if not next(items) then return false,"这个角色方案没有可用部位。" end

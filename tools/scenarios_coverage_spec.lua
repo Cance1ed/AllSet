@@ -29,4 +29,15 @@ inv.owned[104]={{guid="e",bag=2}}
 assert(S.SlotCoverage(inv).forest.have==3)
 inv.owned[103][1].unique,inv.owned[104][1].unique="same","same"
 assert(S.SlotCoverage(inv).forest.have==2)
+S.Catalog={
+    [13209]={slot=13,tags={"undead"},uniqueGroup="黎明饰品"},
+    [19812]={slot=13,tags={"undead"},uniqueGroup="黎明饰品"},
+}
+inv.owned={[13209]={{guid="seal"}},[19812]={{guid="rune"}}}
+local paired=S.SlotCoverage(inv).undead.slots[13]
+assert(paired.total==1 and paired.have==1,"one slot for mutually exclusive choices")
+S.Catalog[13544]={slot=13,tags={"undead"}}
+inv.owned[13544]={{guid="other"}}
+paired=S.SlotCoverage(inv).undead.slots[13]
+assert(paired.total==2 and paired.have==2,"another compatible trinket still counts")
 print("scenarios_coverage_spec: ok")

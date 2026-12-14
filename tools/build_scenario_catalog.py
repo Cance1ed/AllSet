@@ -482,6 +482,10 @@ def single_items(db):
         if not values or item in (282631, 287010) or kind == "mana":
             entry["manual"] = True
         catalog[item] = entry
+    # Quest choices and equip limits are separate facts. Check both before
+    # adding a pair. https://wuxianwow.com/quest/5213 and Forever items 13209, 19812.
+    for item, other in ((13209, 19812), (19812, 13209)):
+        catalog[item].update(choiceQuest=5213, choiceWith=other, uniqueGroup="黎明饰品")
     return catalog
 
 

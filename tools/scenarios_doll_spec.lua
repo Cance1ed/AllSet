@@ -116,6 +116,19 @@ assert(not s[10].sceneGuideRow,"an existing 5% riding bonus cannot be improved b
 inv.ctx.tags.winter=true
 S.PaintScenarioSlots(f,inv,none,"mount",nil,"mount")
 assert(s[10].sceneGuideRow.id==284266,"winter's 6% gloves can improve 5%")
+-- A caster reward already selected cannot make the melee choice an upgrade.
+inv.owned[19812]={{guid="rune",slot=14}}
+f.guideRows=S.Guide(inv,"undead","13209","match")
+assert(#f.guideRows==1 and f.guideRows[1].status=="互斥")
+S.PaintScenarioSlots(f,inv,none,"special",nil,"undead")
+assert(not s[13].sceneGuideRow and not s[14].sceneGuideRow,"no upgrade marker for an exclusive reward")
+inv.owned[19812]=nil
+inv.ctx.spec.weights.SPELL_POWER=1
+f.guideRows=S.Guide(inv,"undead","5213","match")
+assert(#f.guideRows==2)
+S.PaintScenarioSlots(f,inv,none,"special",nil,"undead")
+assert(s[13].sceneGuideRow and not s[14].sceneGuideRow,"only one trinket slot for the Dawn choices")
+assert(#S.Guide(inv,"undead","5213","goal")==1,"one Dawn target even with mixed stat weights")
 f.guideRows=nil
 riding.warnings={"需要确认"}
 S.PaintScenarioSlots(f,inv,riding,"mount",nil,"mount")

@@ -358,10 +358,20 @@ local function run(mask, coldStart)
             controls.cards[other].scripts.OnClick(controls.cards[other])
             assert(not requested and controls.target:GetText():find(tostring(other)))
             controls.bind.scripts.OnClick(controls.bind)
-            entries[2].onClick()
-            assert(d.iconID==5678)
+            assert(entries[2].disabled and not entries[2].onClick and entries[2].sub:find("天赋 "..num))
+            assert(not config.groups[other] and not d:IsShown())
+            C_EquipmentSet.GetEquipmentSetIDs=function() return {0,3} end
+            C_EquipmentSet.GetEquipmentSetInfo=function(id)
+                return id==0 and "角色方案" or "独立方案",5678,id,false,1,0,1,0
+            end
+            controls.bind.scripts.OnClick(controls.bind)
+            local available=entries[2].text=="独立方案" and entries[2] or entries[3]
+            assert(available.onClick and not available.disabled)
+            available.onClick()
+            assert(d:IsShown() and d.iconID==5678)
             d.submit.scripts.OnClick(d.submit)
-            assert(not requested and config.groups[num]==binding and config.groups[other].icon==5678)
+            assert(not requested and config.groups[num]==binding and config.groups[other].id==3)
+            assert(config.groups[other].icon==5678 and binding.id==0)
             assert(not controls.apply:IsEnabled() and not controls.floor:IsShown())
             assert(rows[1].change:IsEnabled() and controls.page:GetText():find("17 件"))
             local activate=controls.activate

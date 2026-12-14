@@ -60,14 +60,43 @@ assert(S.BindGroup(ctx,0,"战斗"))
 local first=db.groups[1]
 assert(first.enabled and S.GroupPlan(inv).count==1)
 S.TalentGroupInfo=function(group)return {available=group==2} end
-assert(S.BindGroup(ctx,0,"战斗",2))
-assert(db.groups[2] and db.groups[2].id==0 and db.groups[1]==first)
+-- ID 0 is a valid native set. Pausing an outfit does not give up its binding.
+local bound,conflict=S.BindGroup(ctx,0,"战斗",2)
+assert(not bound and conflict:find("天赋 1") and not db.groups[2] and db.groups[1]==first)
+first.enabled=false
+assert(not S.BindGroup(ctx,0,"战斗",2) and not db.groups[2])
+first.enabled=true
+sets[7]={name="副本",icon=334,items={[1]=91},ignored={}}
+assert(S.BindGroup(ctx,7,"副本",2))
+assert(not S.BindGroup(ctx,7,"副本",1) and db.groups[1]==first)
+assert(not S.BindGroup(ctx,0,"战斗",2) and db.groups[2].id==7 and writes==0)
+do
+    -- A shared binding made by an older release must keep both outfits.
+    local separate,read=db.groups[2],C_EquipmentSet.GetItemIDs
+    local legacy={id=0,name="战斗",icon=888,enabled=true,copies={[1]={id=93,guid="other"}}}
+    db.groups[2]=legacy
+    C_EquipmentSet.GetItemIDs=function() return nil end
+    S.CheckTalentBindings()
+    assert(db.groups[2]==legacy and db.groups[1]==first and writes==0)
+    local ok,why,token=S.SaveGroup(inv,1)
+    assert(not ok and not token and why:find("天赋 2") and writes==0)
+    C_EquipmentSet.GetItemIDs=read
+    S.CheckTalentBindings()
+    local split=db.groups[2]
+    assert(split~=legacy and not split.id and split.pendingSync and split.enabled,"split old shared set")
+    assert(split.items[1].guid=="other" and split.count==1 and not split.items[5])
+    assert(split.icon==333 and split.label~="战斗" and db.groups[1]==first and writes==0)
+    S.CheckTalentBindings()
+    assert(db.groups[2]==split,"split only once")
+    db.groups[2]=separate
+end
 assert(S.CaptureGroup(inv,2).items[1].guid=="hat" and db.groups[1]==first)
 local second=db.groups[2]
 S.TalentGroupInfo=function()return {available=false} end
 assert(not S.BindGroup(ctx,0,"战斗",2) and not S.SaveGroup(inv,2))
 assert(not S.SaveGroup(inv,3) and not S.BindGroup(ctx,0,"战斗",3))
 assert(db.groups[2]==second and db.groups[1]==first)
+db.groups[2],sets[7]=nil,nil
 assert(S.GroupPlan(inv) and db.groups[1].enabled==true)
 local plan=S.BindingPlan(inv,db.groups[1],{manual=true,permanent=true})
 assert(plan.count==1 and plan.changes[1].guid=="other" and not plan.boundItems[5])
@@ -93,6 +122,19 @@ local previous=db.groups[1]
 local originalName=sets[0].name
 sets[0].name="Test1"
 local before=writes
+do
+    local _,_,pending=S.SaveGroup(inv,1,"test1",777,nil,true)
+    assert(pending and pending.id==0)
+    db.groups[2]={id=0,name="Test1",enabled=false,copies={[1]={id=93,guid="other"}}}
+    local ok,why,token=S.SaveGroup(inv,1," test1 ",777,pending,true)
+    assert(not ok and why:find("天赋 2") and not token and writes==before,"recheck owner on confirmation")
+    ok,why,token=S.SaveGroup(inv,1," TEST1 ",777,nil,true)
+    assert(not ok and why:find("天赋 2") and not token,"no overwrite prompt for another group's set")
+    ok,why,token=S.ExportGroup(ctx,0)
+    assert(not ok and why:find("天赋 2") and not token)
+    assert(db.groups[1]==previous and db.groups[2].copies[1].guid=="other" and writes==before)
+    db.groups[2]=nil
+end
 local accepted,description,overwrite=S.SaveGroup(inv,1," test1 ",777,nil,true)
 assert(not accepted and overwrite and description:find("Test1") and overwrite.id==0 and writes==before)
 assert(db.groups[1]==previous and not S.SaveGroup(inv,1,"新名称",777,nil,true))
@@ -189,6 +231,8 @@ local prior,count=db.groups[1],writes
 assert(S.SaveGroup(inv,1,"延迟",444,nil,true)==nil)
 assert(S.SavingTalent() and db.groups[1]==prior and writes==count+1)
 assert(not S.SaveGroup(inv,1,"延迟",444,nil,true) and writes==count+1)
+S.TalentGroupInfo=function()return {available=true} end
+assert(not S.BindGroup(ctx,1,"延迟",2) and not db.groups[2],"do not claim a pending write")
 visible=true
 table.remove(timers,1)()
 assert(not S.SavingTalent() and db.groups[1].name=="延迟" and db.groups[1].enabled and writes==count+1)
@@ -239,10 +283,32 @@ S.Group=function() return ctx.group end
 assert(S.GroupPlan(inv).changes[1].guid=="other")
 assert(not S.SaveGroup(inv,2,"副天赋",666,nil,false,true) and writes==beforeSync)
 worn[1],other.slot,other.bag,other.index=other,1,nil,nil
+local pendingSync=db.groups[2]
+local synced,why,confirm=S.SaveGroup(inv,2,base.name,666,nil,false,true)
+assert(not synced and why:find("天赋 1") and not confirm and writes==beforeSync)
+assert(db.groups[2]==pendingSync and db.groups[1]==base and pendingSync.pendingSync)
 sets={}
 assert(S.SaveGroup(inv,2,"副天赋",666,nil,false,true))
 assert(writes==beforeSync+1 and sets[1].items[1]==93 and sets[1].ignored[5] and db.groups[1]==base)
 assert(db.groups[2].id==1 and not db.groups[2].pendingSync)
+-- Native imports can lack instance GUIDs. Split without an extra write,
+-- then resolve a single verified worn copy when syncing to a new set.
+sets={[0]={name="天赋 2",icon=555,items={[1]=93,[5]=94},ignored={[5]=true}}}
+db.groups={{id=0,name="天赋 2",enabled=true},{id=0,name="天赋 2",enabled=false}}
+S.CheckTalentBindings()
+local copy=db.groups[2]
+assert(copy.pendingSync and not copy.enabled and copy.label~="天赋 2" and not copy.items[1].guid)
+inv.owned[93][2]={id=93,guid="ambiguous"}
+assert(not S.SaveGroup(inv,2,copy.label,copy.icon,nil,false,true))
+assert(writes==beforeSync+1 and db.groups[2]==copy)
+inv.owned[93][2]=nil
+assert(S.SaveGroup(inv,2,copy.label,copy.icon,nil,false,true))
+assert(writes==beforeSync+2 and db.groups[1].id==0 and db.groups[2].id==1)
+assert(db.groups[2].copies[1].guid=="other" and sets[1].ignored[5])
+assert(not S.BindGroup(ctx,0,"天赋 2",2))
+assert(S.RemoveSaved("group:1"))
+assert(S.BindGroup(ctx,0,"天赋 2",2),"detaching the owner releases the set")
+assert(db.groups[2].id==0 and not db.groups[1] and writes==beforeSync+2)
 C_EquipmentSet=nil
 assert(#S.ManagerSets()==0 and not S.ExportGroup(ctx))
 print("scenarios_manager_spec: ok")

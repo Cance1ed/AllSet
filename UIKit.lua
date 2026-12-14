@@ -1660,6 +1660,7 @@ function UI.ShowDropdown(anchor, entries, width, anchorMode)
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", 4, -6 - (i - 1) * rowH)
             row:SetPoint("TOPRIGHT", -4, -6 - (i - 1) * rowH)
+            row:SetAlpha(item.disabled and 0.60 or 1)
             if item.isHeader then
                 row:EnableMouse(false)
                 row.bg:SetColorTexture(0, 0, 0, 0)
@@ -1672,14 +1673,15 @@ function UI.ShowDropdown(anchor, entries, width, anchorMode)
                 row.label:SetText(("|c%s%s|r"):format(UI.AccentHex(0.20), item.text or ""))
                 row.sub:Hide()
             else
-                row:EnableMouse(true)
+                row:EnableMouse(not item.disabled)
                 row.label:ClearAllPoints()
                 row.label:SetPoint("LEFT", 26, 0)
                 row.label:SetWidth(0)
                 row.label:SetText(item.text or "")
                 -- Reserve the title's natural width before the description takes the remaining space.
                 local titleWidth = math.ceil(row.label:GetStringWidth()) + 3
-                row.label:SetWidth(math.min(titleWidth, w - 50))
+                local reserved = item.disabled and item.sub and 76 or 0
+                row.label:SetWidth(math.min(titleWidth, w - 50 - reserved))
                 row.sub:SetText(item.sub or "")
                 row.sub:SetShown(item.sub ~= nil and item.sub ~= "")
                 row.check:SetShown(item.checked and true or false)
@@ -1704,6 +1706,7 @@ function UI.ShowDropdown(anchor, entries, width, anchorMode)
                     end
                 end)
                 row:SetScript("OnClick", function()
+                    if item.disabled then return end
                     dd.blocker:Hide()
                     if item.onClick then item.onClick() end
                 end)
