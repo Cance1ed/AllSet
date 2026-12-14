@@ -219,6 +219,8 @@ notice:fire("OnUpdate",1.1)
 assert(notice.alpha<1 and notice.alpha>0)
 S.ShowSwapNotice({restore=true},1)
 assert(h.notice==notice and notice.alpha==1 and notice.title.text:find("还原") and notice.title.text:find("1 件"))
+S.ShowSwapNotice({restore=true,activeDefense=true},1)
+assert(notice.name.text:find("主动防御") and notice.title.text:find("还原"))
 notice:fire("OnUpdate",3)
 assert(not notice:IsShown() and h:IsShown())
 h.y=34

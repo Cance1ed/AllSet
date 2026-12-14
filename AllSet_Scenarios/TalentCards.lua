@@ -86,7 +86,7 @@ function S.RenderTalentCards(cards,infos,selected,active)
             if enabled then card.detail:SetTextColor(0.58,0.95,0.83)
             else card.detail:SetTextColor(1,0.81,0.52) end
         else
-            card.detail:SetText(card.active and "当前穿戴 · 待保存" or "未导入方案")
+            card.detail:SetText(card.active and "当前穿戴 · 待保存" or "点击编辑配装")
             card.detail:SetTextColor(0.78,0.84,0.92)
         end
     end

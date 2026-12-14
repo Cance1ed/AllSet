@@ -104,7 +104,7 @@ function S.PaintScenarioSlots(f,inv,plan,section,selected,focus)
         local slot=b._invSlot
         local swap,lead=changes[slot],leads[slot]
         b.scenePreview,b.sceneGuideRow=swap,lead
-        if talent then
+        if talent and not plan.editing then
             b.scenePreview=nil
             paintIcon(b,inv.worn[slot],false)
         elseif guide then
@@ -139,7 +139,7 @@ function S.PaintScenarioSlots(f,inv,plan,section,selected,focus)
         f.legend:SetText((review>0 and "换 需核对" or "★ 可替换").."   升 待获取   灰色 无提升")
     elseif talent then
         f.badge:SetText(plan.count>0 and ("差异 %d 件"):format(plan.count) or "当前穿戴")
-        f.legend:SetText("当前穿戴   改 与方案不同   箭头换装")
+        f.legend:SetText(plan.editing and "方案预览   改 与身上不同   箭头换选" or "当前穿戴   改 与方案不同   箭头换装")
     else
         f.badge:SetText(("替换 %d 件"):format(plan.count))
         f.legend:SetText("换 · 预计替换   点击部位筛选   箭头换装")

@@ -22,6 +22,35 @@ local function readable(value)
     if issecretvalue and issecretvalue(value) then return nil end
     return value
 end
+
+-- Forever's 10-yard hostile item range checks (LibRangeCheck-3.0). Only
+-- query the range, never use an item. nil is unknown, not out of range.
+local tenYardItems,requested={9606,9618},{}
+function S.DefenseRange()
+    local attackable=UnitCanAttack("player","target")
+    if issecretvalue and issecretvalue(attackable) then return nil,true end
+    if not attackable then return false,false end
+    local dead=UnitIsDeadOrGhost("target")
+    if issecretvalue and issecretvalue(dead) then return nil,true end
+    if dead then return false,false end
+    local check=C_Item and C_Item.IsItemInRange or IsItemInRange
+    if check then
+        for _,id in ipairs(tenYardItems) do
+            if C_Item and C_Item.IsItemDataCachedByID and not C_Item.IsItemDataCachedByID(id)
+                and C_Item.RequestLoadItemDataByID then
+                if not requested[id] then
+                    requested[id]=true
+                    C_Item.RequestLoadItemDataByID(id)
+                end
+            else
+                local ok,value=pcall(check,id,"target")
+                if ok and readable(value)~=nil then return value==true or value==1,true end
+            end
+        end
+    end
+    return nil,true
+end
+
 local localized = {["野兽"]="beast",["龙类"]="dragonkin",["恶魔"]="demon",["元素生物"]="elemental",
     ["巨人"]="giant",["亡灵"]="undead",["人型生物"]="humanoid",["机械"]="mechanical"}
 function S.Context()

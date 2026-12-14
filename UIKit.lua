@@ -2005,7 +2005,7 @@ local function AttachQuickEquip(stage, slots)
     arrow._allSetQuickEquip = true
     arrow.label:SetFontObject(UI.Font(10))
     arrow._tipAnchor = "ANCHOR_RIGHT"
-    arrow._tooltipFn = function(tip) tip:SetText(arrow.slot._short .. " · 快速换装") end
+    arrow._tooltipFn = function(tip) tip:SetText(arrow.slot._short .. (stage.onPickSlot and " · 选择方案装备" or " · 快速换装")) end
     arrow:SetFrameLevel(stage:GetFrameLevel() + 16)
     arrow:Hide()
 
@@ -2028,6 +2028,10 @@ local function AttachQuickEquip(stage, slots)
 
     local function ToggleQuickEquip(self)
         G.HideAllTooltips()
+        if stage.onPickSlot then
+            if flyout.button==self then flyout:Hide() end
+            return stage.onPickSlot(self:GetID(),self)
+        end
         if flyout:IsShown() and flyout.button == self then
             flyout:Hide()
             return
@@ -2089,6 +2093,11 @@ local function AttachQuickEquip(stage, slots)
         ShowArrow(slot)
     end
     for _, slot in ipairs(slots) do slot:HookScript("OnEnter", OnSlotEnter) end
+    function stage:CloseSlotPicker()
+        if flyout.button==arrow then flyout:Hide() end
+        arrow.slot=nil
+        arrow:Hide()
+    end
     function stage:OpenSlotPicker(id)
         for _,slot in ipairs(slots) do
             if slot._invSlot==id then

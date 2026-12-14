@@ -203,7 +203,7 @@ function S.ShowSwapNotice(plan,count)
     local outfit=plan.outfitKey and S.Saved(plan.outfitKey)
     local name=outfit and (outfit.label or outfit.name)
     if not name then
-        name=plan.restore and "原先穿戴" or plan.mount and "野外骑速"
+        name=plan.activeDefense and "主动防御" or plan.restore and "原先穿戴" or plan.mount and "野外骑速"
             or plan.resistance and S.Resistances[plan.resistance].name
             or plan.outfitKey and plan.outfitKey:match("^group:") and ("天赋 "..plan.outfitKey:sub(-1))
             or S.SceneLabel(plan.ctx)

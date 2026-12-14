@@ -60,7 +60,7 @@ local function evaluate(inv, selection, flags)
         local old = worn[slot]
         if not (old and old.guid == item.guid or not old and item.empty) then
             local before = old or {empty=true,slot=slot}
-            local ok, reason = S.Eligible(item,slot,ctx)
+            local ok, reason = S.Eligible(item,slot,ctx,flags.otherGroup)
             if not ok and not flags.restore then insert(plan.blocked,item.name.." · "..reason) end
             if item.bindRisk then insert(plan.blocked,item.name.." 可能绑定，请先手动穿戴确认") end
             if item.empty then final[slot]=nil else final[slot]=item end

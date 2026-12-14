@@ -261,24 +261,44 @@ end
 local function Pause(reason)
     active = nil
     S.Notify(reason)
-    S.Queue()
+    -- A dismount or talent event may already have fired while busy.
+    S.Queue(0)
     return false, reason
 end
 
 local NextStep
-local function Verify(job, step, attempts)
-    if active ~= job or job.db.swapPending ~= step then return end
+local function Confirmed(job, step)
+    -- Events and fallback timers can arrive in either order, even after the
+    -- next slot has started. Only the outstanding receipt can advance the job.
+    if active ~= job or job.db.swapPending ~= step then return true end
     local now = Worn(step.slot)
-    if now and not now.locked and Same(now, step.to) then
-        Commit(job.db, step)
-        job.index = job.index + 1
-        return NextStep(job)
-    end
+    if not now or now.locked or not Same(now, step.to) then return false end
+    Commit(job.db, step)
+    job.index = job.index + 1
+    NextStep(job)
+    return true
+end
+
+function S.OnEquipmentChanged(slot)
+    local job = active
+    local step = job and job.db.swapPending
+    if not step or slot ~= step.slot or job.checking == step then return end
+    job.checking = step
+    -- Leave the equipment event (and any synchronous cursor move) first.
+    C_Timer.After(0, function()
+        if job.checking ~= step then return end
+        job.checking = nil
+        Confirmed(job, step)
+    end)
+end
+
+local function Verify(job, step, attempts)
+    if Confirmed(job, step) then return end
     if attempts == 0 then
         if InCombatLockdown() then return Pause("战斗中暂停换装，脱战后再核对。") end
         return Stop("未确认换装成功，已停止后续操作。请检查装备限制、背包或绑定提示。")
     end
-    C_Timer.After(0.15, function() Verify(job, step, attempts-1) end)
+    C_Timer.After(attempts > 12 and 0.05 or 0.15, function() Verify(job, step, attempts-1) end)
 end
 
 NextStep = function(job)
@@ -286,7 +306,7 @@ NextStep = function(job)
     if not step then
         active = nil
         if S.OnSwapComplete then S.OnSwapComplete(job.plan,#job.steps) end
-        S.Queue()
+        S.Queue(0)
         return true
     end
     local reason, transient = Ready(job.plan)
@@ -305,7 +325,9 @@ NextStep = function(job)
     job.db.swapPending = step
     local ok, sent = pcall(Move, step, bag, index)
     if not ok or not sent then return Stop("换装请求未能发出，请检查装备限制后重试。") end
-    C_Timer.After(0.15, function() Verify(job, step, 12) end)
+    -- Three quick checks, then twelve slower ones. Keep the full 1.95 s
+    -- confirmation window for delayed updates or a missing equipment event.
+    C_Timer.After(0.05, function() Verify(job, step, 14) end)
     return true
 end
 

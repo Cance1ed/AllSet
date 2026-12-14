@@ -129,6 +129,10 @@ for _, key in ipairs({"enchant", "gear"}) do
     buttons[1].scripts.OnEnter(buttons[1])
     assert(arrow:GetID()==buttons[1]._invSlot)
     assert(not stage:OpenSlotPicker(77))
+    local picked
+    stage.onPickSlot=function(slot) picked=slot end
+    assert(stage:OpenSlotPicker(10) and picked==10 and not EquipmentFlyoutFrame:IsShown())
+    stage.onPickSlot=nil
     assert(stage:OpenSlotPicker(18))
     flyout:Hide()
     options[18], equipped[18], message = nil, nil, nil

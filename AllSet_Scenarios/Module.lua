@@ -1,6 +1,7 @@
 local G, S = AllSetCore, AllSetCore.Scenarios
 local frame = CreateFrame("Frame")
 local generation, group, pendingGroup, failed, notice, paused = 0
+local queuedAt, lastMounted
 local afterTalent,question,accepted
 local function dismiss(keepTalent)
     if question and S.HideFollowup then S.HideFollowup() end
@@ -54,6 +55,47 @@ function S.OnSwapFailure(text)
     failed=text
 end
 
+-- Poll only the selected target. Run the inventory planner on a transition,
+-- never on every range sample. The hold is transient and per ride.
+local defenseTicker,clearSince
+local function stopDefense()
+    if defenseTicker then defenseTicker:Cancel(); defenseTicker=nil end
+    S.defending,clearSince=nil,nil
+end
+
+local function sampleDefense()
+    local near,track=S.DefenseRange()
+    if near then
+        S.defending,clearSince=true,nil
+    elseif near==nil then
+        clearSince=nil
+    elseif S.defending then
+        local now=GetTime()
+        clearSince=clearSince or now
+        if now-clearSince>=2 then S.defending,clearSince=nil,nil end
+    end
+    if not track and not S.defending then stopDefense(); return false end
+    return true
+end
+
+local function pollDefense()
+    local db=S.DB()
+    if not db.activeDefense or not db.auto or not S.FeatureEnabled("mount") or not IsMounted()
+        or InCombatLockdown() or UnitAffectingCombat("player") or UnitIsDeadOrGhost("player") then
+        stopDefense()
+        return
+    end
+    local previous=S.defending
+    sampleDefense()
+    if previous~=S.defending then S.Queue(0) end
+end
+
+function S.SetActiveDefense(on)
+    S.DB().activeDefense=on==true
+    if not on then stopDefense() end
+    S.Queue(0)
+end
+
 function S.CanContinueSwap(plan)
     if not G.IsModuleEnabled("scenarios") then return false end
     if plan.restore then return true end
@@ -64,6 +106,7 @@ function S.CanContinueSwap(plan)
     -- A manually selected talent set stays valid across flight-path zones.
     if (plan.savedKind=="talent" or plan.resistance) and not plan.automatic then return ctx.group==plan.ctx.group end
     if plan.automatic and (not S.DB().auto or not S.CanAutoUse(ctx,plan.outfitKey)) then return false end
+    if plan.automatic and plan.mount and S.DB().activeDefense and (S.defending or S.DefenseRange()) then return false end
     return plan.scene==S.SceneKey(ctx)
 end
 
@@ -123,6 +166,7 @@ function S.SetFeatureEnabled(kind,on)
     local db=S.DB()
     db.features=db.features or {}
     db.features[kind]=on==true
+    if kind=="mount" and not on then stopDefense() end
     if kind=="special" and not on then dismiss() end
     if S.RefreshHUD then S.RefreshHUD() end
     S.Queue()
@@ -134,6 +178,7 @@ function S.SetAutomatic(on)
     if (db.auto==true)==(on==true) then return end
     dismiss()
     db.auto=on==true
+    if not db.auto then stopDefense() end
     if db.auto then
         if db.managed and not db.managed.manualOnly then db.managed.automatic=true; db.managed.key=nil end
         S.Notify("已开启自动换装。请关闭其他插件中重复的换装功能。")
@@ -189,6 +234,28 @@ local function allowFollowup(ctx,scene,plan)
     return false
 end
 
+-- Riding swaps only need saved candidates and the pieces they displaced.
+-- Talent bindings can change in the character pane, and old pins have no ID.
+-- In either case use the full scan, as for all user-facing previews.
+local function ridingBagIDs(db,ctx,originals)
+    if pendingGroup or db.swapPending or not (ctx.tags.mount or db.managed and db.managed.mount) then return end
+    if ctx.tags.mount and S.NeedsRidingImport and S.NeedsRidingImport(ctx) then return end
+    local ids={}
+    for _,item in pairs(originals) do
+        if item.id then ids[item.id]=true elseif not item.empty then return end
+    end
+    for key,outfit in pairs(db.outfits or {}) do
+        if S.CanAutoUse(ctx,key) then
+            if not outfit.items then return end
+            for _,item in pairs(outfit.items) do
+                if not item.id then return end
+                ids[item.id]=true
+            end
+        end
+    end
+    return ids
+end
+
 local function automatic(ctx,inv)
     local db,scene = S.DB(),S.SceneKey(ctx)
     if afterTalent and afterTalent~=ctx.profileID then dismiss() end
@@ -200,9 +267,15 @@ local function automatic(ctx,inv)
     if not next(originals) then db.managed=nil; managed=nil end
     if managed and managed.manualOnly and not pendingGroup then dismiss(); return end
     if failed or paused==scene and not pendingGroup then dismiss(); return end
-    if pendingGroup and next(originals) or managed and (managed.mount and not ctx.tags.mount or managed.automatic and db.auto and
+    local defend=S.defending and ctx.tags.mount and db.auto
+    local restoreRide=defend and managed and managed.mount and managed.automatic
+    if defend and not restoreRide and not pendingGroup then return end
+    inv=inv or S.Scan(ctx,nil,ridingBagIDs(db,ctx,originals))
+    if restoreRide or pendingGroup and next(originals) or managed and (managed.mount and not ctx.tags.mount or managed.automatic and db.auto and
         (managed.key~=scene or managed.outfitKey and not S.CanAutoUse(ctx,managed.outfitKey))) then
-        return S.Run(S.RestorePlan(inv),false,true)
+        local restore=S.RestorePlan(inv)
+        restore.activeDefense=restoreRide or nil
+        return S.Run(restore,false,true)
     end
     if pendingGroup then
         dismiss()
@@ -222,7 +295,7 @@ local function automatic(ctx,inv)
         if preset then afterTalent=db.auto and ctx.profileID or nil; db.selected="group:"..ctx.group end
         pendingGroup=nil
     end
-    if not db.auto or managed and not managed.automatic then return end
+    if defend or not db.auto or managed and not managed.automatic then return end
     if not next(ctx.tags) then dismiss(); return end
     local other=S.Conflict(ctx)
     if other then dismiss(true); return alert(other.."，All Set 已暂停，避免重复切换。") end
@@ -244,18 +317,22 @@ end
 
 local function hasAutomaticOutfit(db,ctx)
     if not next(ctx.tags) then return false end
+    if ctx.tags.mount and S.NeedsRidingImport and S.NeedsRidingImport(ctx) then return true end
     for key in pairs(db.outfits or {}) do
         if S.CanAutoUse(ctx,key) then return true end
     end
     return false
 end
 
-local function update()
+local function update(urgent)
     if not G.IsModuleEnabled("scenarios") then return end
-    if S.RefreshHUD then S.RefreshHUD() end
+    lastMounted=IsMounted and IsMounted()
     if S.Busy() or InCombatLockdown() or UnitAffectingCombat and UnitAffectingCombat("player") then
         dismiss(true)
-        if showing() then S.RefreshPanel() end
+        if S.RefreshHUD then S.RefreshHUD() end
+        -- The combat flag may clear a frame later than lockdown. Retry once.
+        if urgent and not S.Busy() and not InCombatLockdown() then S.Queue(0.1) end
+        if not urgent and showing() then S.RefreshPanel() end
         return
     end
     local db=S.DB()
@@ -269,29 +346,56 @@ local function update()
     end
     group=current
     if not db.auto then dismiss() end
-    if not pendingGroup and not db.auto and not db.managed and not showing() then return end
+    if not pendingGroup and not db.auto and not db.managed and not showing() then
+        if S.RefreshHUD then S.RefreshHUD() end
+        return
+    end
     local ctx=S.Context()
-    local currentInv=showing() and S.RefreshPanel()
+    local watchRide=db.activeDefense and db.auto and ctx.tags.mount and S.FeatureEnabled("mount")
+    local eligible=(watchRide or not pendingGroup and not db.managed) and hasAutomaticOutfit(db,ctx)
+    if watchRide and (eligible or db.managed and db.managed.mount) and not UnitIsDeadOrGhost("player") then
+        if sampleDefense() and not defenseTicker then
+            defenseTicker=C_Timer.NewTicker(0.1,pollDefense)
+        end
+    else
+        stopDefense()
+    end
+    if S.RefreshHUD then S.RefreshHUD() end
+    -- Do not build the whole recommendations panel before a time-sensitive move.
+    local currentInv=not urgent and showing() and S.RefreshPanel()
     if (not pendingGroup and not db.auto and not db.managed) or UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")
         or UnitOnTaxi("player") then dismiss(true); return end
-    if not pendingGroup and not db.managed and not hasAutomaticOutfit(db,ctx) then
+    if not pendingGroup and not db.managed and not eligible then
         S.lastScene,paused=nil,nil
         dismiss()
         return
     end
-    if UnitCastingInfo and (UnitCastingInfo("player") or UnitChannelInfo("player")) then return S.Queue(0.6) end
+    if UnitCastingInfo and (UnitCastingInfo("player") or UnitChannelInfo("player")) then
+        return S.Queue(urgent and 0.05 or 0.35)
+    end
     if (GetCursorInfo and GetCursorInfo()) or (SpellIsTargeting and SpellIsTargeting()) then
         dismiss(true)
         if db.managed or pendingGroup or afterTalent then S.Queue(0.6) end
         return
     end
-    automatic(ctx,currentInv or S.Scan(ctx))
+    automatic(ctx,currentInv)
 end
 
 function S.Queue(delay)
+    -- A bag/target update must not postpone a mount, dismount or talent switch.
+    delay=delay or 0.35
+    local due=(GetTime and GetTime() or 0)+delay
+    if queuedAt and queuedAt<=due then return end
+    queuedAt=due
     generation=generation+1
     local ticket=generation
-    C_Timer.After(delay or 0.35,function() if ticket==generation then update() end end)
+    C_Timer.After(delay,function()
+        if ticket~=generation then return end
+        queuedAt=nil
+        local urgent=delay==0
+        update(urgent)
+        if urgent and not S.Busy() and showing() then S.RefreshPanel() end
+    end)
 end
 
 function S.OnTalentBindingChanged(target)
@@ -303,8 +407,10 @@ end
 local repaintPending=false
 
 frame:SetScript("OnEvent",function(_,event,unit)
-    -- Gear changes should be visible even while a burst of inventory events
-    -- keeps rescheduling the more expensive automatic decision.
+    if event=="PLAYER_EQUIPMENT_CHANGED" and S.Busy() then
+        return S.OnEquipmentChanged(unit)
+    end
+    -- Keep the panel responsive for manual gear changes too.
     if event=="PLAYER_EQUIPMENT_CHANGED" and showing() and not repaintPending then
         repaintPending=true
         C_Timer.After(0.05,function()
@@ -312,7 +418,10 @@ frame:SetScript("OnEvent",function(_,event,unit)
             if showing() and not S.Busy() then S.RefreshPanel() end
         end)
     end
-    if event=="PLAYER_REGEN_DISABLED" then dismiss(true) end
+    if event=="PLAYER_REGEN_DISABLED" then dismiss(true); stopDefense() end
+    if event=="PLAYER_TARGET_CHANGED" and S.DB().activeDefense and S.DB().auto and S.FeatureEnabled("mount") and IsMounted() then
+        return S.Queue(0)
+    end
     if event=="PLAYER_FLAGS_CHANGED" and unit~="player" then return end
     if (event=="EQUIPMENT_SETS_CHANGED" or event=="PLAYER_ENTERING_WORLD") and S.CheckTalentBindings then
         S.CheckTalentBindings()
@@ -323,14 +432,25 @@ frame:SetScript("OnEvent",function(_,event,unit)
         G.InvalidateSpecCache()
     elseif event=="PLAYER_TALENT_UPDATE" or event=="ACTIVE_TALENT_GROUP_CHANGED" or event=="TRAIT_CONFIG_UPDATED" then
         G.InvalidateSpecCache()
-        return S.Queue(0.7)
+        return S.Queue(group~=S.Group() and 0 or 0.1)
+    elseif event=="PLAYER_MOUNT_DISPLAY_CHANGED" then
+        S.Queue(0)
+        -- The display event can precede the actual flag. Avoid another scan
+        -- if the first frame or a subsequent event already saw the new state.
+        return C_Timer.After(0.1,function()
+            if G.IsModuleEnabled("scenarios") and lastMounted~=IsMounted() then S.Queue(0) end
+        end)
+    elseif event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_CONTROL_GAINED" then
+        return S.Queue(0)
     end
     S.Queue()
 end)
 
 function S.ApplyEnabled()
     dismiss()
+    stopDefense()
     pendingGroup=nil
+    queuedAt=nil
     generation=generation+1
     frame:UnregisterAllEvents()
     if G.IsModuleEnabled("scenarios") and S.CheckTalentBindings then S.CheckTalentBindings() end

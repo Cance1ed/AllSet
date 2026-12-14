@@ -133,7 +133,7 @@ local function describe(link, ctx, bag, index, slot)
     return item
 end
 
-function S.Scan(ctx, load)
+function S.Scan(ctx, load, bagIDs)
     local bis = S.ReadBiS(ctx.key,ctx.class,load)
     local inv = {worn={}, bags={}, owned={}, byGuid={}, bis=bis, ctx=ctx}
     if not S.enchants then
@@ -158,7 +158,10 @@ function S.Scan(ctx, load)
     for bag = 0, NUM_BAG_SLOTS or 4 do
         for n = 1, C_Container.GetContainerNumSlots(bag) do
             local info = C_Container.GetContainerItemInfo(bag,n)
-            if info and info.hyperlink then
+            -- Keep every copy of a candidate. Exact GUID matching and lock,
+            -- enchant and binding checks still run immediately before moving.
+            if info and info.hyperlink and (not bagIDs or (issecretvalue and issecretvalue(info.itemID))
+                or not info.itemID or bagIDs[info.itemID]) then
                 local item = describe(info.hyperlink,ctx,bag,n)
                 if item then
                     item.locked = info.isLocked
@@ -171,7 +174,7 @@ function S.Scan(ctx, load)
     return inv
 end
 
-function S.Eligible(item,slot,ctx)
+function S.Eligible(item,slot,ctx,otherGroup)
     if item.empty then return true end
     if item.incomplete or item.locked then return false,"物品锁定或资料未载入" end
     if item.unmet then return false,item.unmet end
@@ -183,6 +186,13 @@ function S.Eligible(item,slot,ctx)
     local index = S.slotIndex[slot]
     for _, i in ipairs(item.indices) do
         if i == index and G.IsItemEligibleForSlot(item,i,UnitLevel("player"),ctx.class,false,ctx.spec) then return true end
+        -- The other talent may use a shield or a different weapon setup.
+        -- The actual equip path checks the newly active spec again.
+        if otherGroup and i==index then
+            for _,spec in pairs(G.GEAR_SPEC_BY_KEY or {}) do
+                if spec.class==ctx.class and G.IsItemEligibleForSlot(item,i,UnitLevel("player"),ctx.class,false,spec) then return true end
+            end
+        end
     end
     return false,"部位、职业或武器类型不符"
 end

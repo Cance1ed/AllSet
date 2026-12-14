@@ -89,7 +89,10 @@ end
 function S.RemoveSaved(key)
     local db=S.DB()
     if S.Busy() then return false,"请等待换装完成。" end
-    if not S.Saved(key) then return false,"方案已移除。" end
+    local v=S.Saved(key)
+    if not v then return false,"方案已移除。" end
+    local owner=v.ridingProfile and db.profiles[v.ridingProfile]
+    if owner then owner.pins.mount=nil end
     local group=groupOf(key)
     if group then db.groups[group]=nil else outfits()[key]=nil end
     for _,profile in pairs(db.profiles or {}) do
@@ -100,6 +103,79 @@ function S.RemoveSaved(key)
     if db.selected==key then db.selected=nil end
     changed()
     return true
+end
+
+-- Each talent/spec owns one editable riding set. Reuse its ID and never
+-- copy additional suggestions from the optimizer into an explicit pin.
+local function ridingKey(ctx)
+    return "mount:"..ctx.profileID
+end
+
+local function hasRidingPins(ctx)
+    return S.FeatureEnabled("mount") and ctx.profile and ctx.profile.pins
+        and ctx.profile.pins.mount and next(ctx.profile.pins.mount)~=nil
+end
+
+function S.NeedsRidingImport(ctx)
+    return hasRidingPins(ctx) and not outfits()[ridingKey(ctx)]
+end
+
+local function storeRiding(inv,pins)
+    local ctx=inv.ctx
+    local key=ridingKey(ctx)
+    local prior=outfits()[key]
+    local items,count,icon={},0,nil
+    for _,slot in ipairs(G.inventorySlots) do
+        local guid=pins[slot]
+        if guid then
+            local it=inv.byGuid[guid]
+            if not it then return nil,G.shortSlots[S.slotIndex[slot]].." · 指定的骑速装备不在背包或身上。" end
+            items[slot]={guid=guid,id=it.id}
+            icon=icon or it.icon
+            count=count+1
+        end
+    end
+    if count==0 then return nil,"没有可用的骑速部位。" end
+    outfits()[key]={kind="mount",tag="mount",ridingProfile=ctx.profileID,enabled=true,
+        label=prior and prior.label or ("骑速 · 天赋 %d · %s"):format(ctx.group,ctx.spec.short or ctx.spec.name or "指定装备"),
+        icon=prior and prior.icon or icon or defaults.mount,items=items,count=count}
+    return key
+end
+
+function S.SetRidingPins(inv,pins)
+    local ctx=inv.ctx
+    if not S.FeatureEnabled("mount") or S.Busy() or InCombatLockdown() or S.Context().profileID~=ctx.profileID then
+        return false,"天赋或换装状态已变化，请稍后重新指定。"
+    end
+    local key=ridingKey(ctx)
+    if next(pins) then
+        local saved,reason=storeRiding(inv,pins)
+        if not saved then return false,reason end
+        ctx.profile.pins.mount=pins
+        if ctx.profile.preferred then ctx.profile.preferred.mount=nil end
+    else
+        ctx.profile.pins.mount=nil
+        if outfits()[key] then return S.RemoveSaved(key) end
+    end
+    local managed=S.DB().managed
+    if managed and managed.automatic and managed.mount then managed.key=nil end
+    changed()
+    return true
+end
+
+-- A 2.5.0 pin contains only an instance GUID. Wait for the matching
+-- inventory scan to recover its item ID. Never revive a disabled outfit.
+function S.RidingSelection(inv,preview)
+    local ctx=inv.ctx
+    if not hasRidingPins(ctx) then return end
+    local key=ridingKey(ctx)
+    local v=S.Saved(key)
+    if not v then
+        local created,why=storeRiding(inv,ctx.profile.pins.mount)
+        if created and S.RefreshHUD then S.RefreshHUD() end
+        return created,why
+    end
+    if v.enabled or preview then return key end
 end
 
 -- Custom outfits are full snapshots. Context outfits store just their chosen
@@ -117,8 +193,12 @@ function S.SaveOutfit(inv,plan,name,icon,enabled,tag)
     for _,slot in ipairs(G.inventorySlots) do
         local worn=inv.worn[slot]
         local item=not plan and worn or plan and (plan.changes[slot] or plan.selection and plan.selection[slot])
+        if plan and plan.mount and plan.boundItems then
+            local bound=plan.boundItems[slot]
+            item=bound and inv.byGuid[bound.guid]
+        end
         if not item and kind=="resistance" and S.ResistValue(worn,tag)>0 then item=worn end
-        if plan and not item and worn and ((worn.data and S.Matches(worn.data,tags))
+        if plan and not plan.boundItems and not item and worn and ((worn.data and S.Matches(worn.data,tags))
             or (worn.enhancement and S.Matches(worn.enhancement,tags))) then item=worn end
         if item and not item.empty then
             if not item.guid or not inv.byGuid[item.guid] or inv.byGuid[item.guid].id~=item.id then
@@ -219,7 +299,9 @@ function S.CanAutoUse(ctx,key)
     local group=groupOf(key)
     if group then return group==ctx.group end
     if not v.items or not next(v.items) then return false end
-    if ctx.tags.mount then return v.kind=="mount" end
+    if ctx.tags.mount then
+        return v.kind=="mount" and (not v.ridingProfile or v.ridingProfile==ctx.profileID)
+    end
     if v.kind~="special" then return false end
     -- An explicit per-profile preference can reuse a preset made on another spec.
     local prefs=ctx.profile.preferred
@@ -235,6 +317,16 @@ end
 function S.AutomaticPlan(inv)
     local ctx=inv.ctx
     local _,preferred=S.Preferred(ctx)
+    if ctx.tags.mount and not preferred then
+        local key,reason=S.RidingSelection(inv)
+        if reason then return nil,reason end
+        if key and S.CanAutoUse(ctx,key) then
+            local exact=S.SavedPlan(inv,key)
+            local why=exact.blocked[1] or exact.warnings[1]
+            if why then return nil,"指定骑速装备 · "..why end
+            return exact
+        end
+    end
     local best,issue
     for _,entry in ipairs(S.OutfitList()) do
         local key=entry.key
@@ -271,6 +363,7 @@ local function equipped(v,slots,boundEquipped)
 end
 
 function S.SceneLabel(ctx)
+    if S.defending and ctx.tags.mount then return "主动防御" end
     if ctx.tags.mount and S.FeatureEnabled("mount") then return "野外骑乘" end
     if not S.FeatureEnabled("special") then return ctx.zone and ctx.zone~="" and ctx.zone or "日常" end
     local tags={}
