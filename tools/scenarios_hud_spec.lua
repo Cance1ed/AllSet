@@ -112,11 +112,11 @@ S.RefreshCombatTarget()
 h:fire("OnUpdate",0.016)
 assert(h.scripts.OnUpdate==sampler and h.speed:IsShown(),"target refresh must return control to the speed display")
 local lines=h.popup.speedLines
-assert(lines[1].text:find("179%%") and lines[1].text:find("219%%"))
+assert(lines[1].text:find("+19%",1,true) and lines[1].text:find("179%%") and lines[1].text:find("219%%"))
 assert(lines[2].text:find("玫瑰") and lines[3].text:find("1小时"))
 function S.RideSpeed()return nil end
 h:fire("OnUpdate",0.25)
-assert(not h.speed.text:find("219"))
+assert(h.speed.text=="移速未测")
 state.rideTags=nil
 S.RefreshHUD()
 assert(not h.speed:IsShown() and not lines[1]:IsShown() and not h.scripts.OnUpdate)

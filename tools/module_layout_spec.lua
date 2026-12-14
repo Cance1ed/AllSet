@@ -111,6 +111,18 @@ local function run(mask, coldStart)
         SlashCmdList.ALLSET("")
         assert(G.GetActiveTab() == "settings")
         local switches = upvalue(G.Tabs.settings.Refresh, "switches")
+        local sw = assert(switches.versionNotices)
+        assert(sw._checked and AllSetDB.versionNotices)
+        sw.scripts.OnClick(sw)
+        G.EnsureDefaults()
+        assert(not AllSetDB.versionNotices)
+        local msg
+        DEFAULT_CHAT_FRAME.AddMessage=function(_,s)msg=s end
+        SlashCmdList.ALLSET("version")
+        assert(msg:find(G.VERSION,1,true) and msg:find("已关闭") and G.GetActiveTab()=="settings")
+        DEFAULT_CHAT_FRAME.AddMessage=noop
+        sw.scripts.OnClick(sw)
+        assert(AllSetDB.versionNotices)
         for _, key in ipairs(keys) do assert(not switches[G.Modules[key].setting]:IsEnabled()) end
         assert(not G.Tabs.settings.sceneButton:IsEnabled())
         SlashCmdList.ALLSET("cart")

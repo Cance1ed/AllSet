@@ -23,6 +23,7 @@ local sections = {
     { title = "通用设置", right = true, y = 284, height = 226, options = {
         { key = "showPlayerModels", name = "3D 人物预览", description = "在附魔、配装和幻化试衣镜中显示角色模型。" },
         { key = "auctionSearchEnabled", name = "拍卖行扫描与搜索", description = "需要 Auctionator，关闭后仍可使用本地清单。" },
+        { key = "versionNotices", name = "新版本提醒", description = "与公会和队友交换版本号，发现新版时仅提醒自己。" },
     } },
 }
 local options = {}
@@ -49,6 +50,7 @@ local function SetOption(option, value)
         AllSetDB[key] = value
     end
     if key == "showPlayerModels" then UI.ApplyPlayerModelSetting() end
+    if key == "versionNotices" then G.ApplyVersionNotices() end
     if not value and (key == "wardrobeBeta" or key == "showPlayerModels") then
         local studio = G.Tabs.wardrobe
         if studio and studio.ReleasePreview then studio.ReleasePreview() end
@@ -73,11 +75,11 @@ local function Section(right, y, height, title)
     return card
 end
 
-local function OptionRow(parent, option, y)
+local function OptionRow(parent, option, y, step)
     local row = CreateFrame("Button", nil, parent)
     row:SetPoint("TOPLEFT", 18, -y)
     row:SetPoint("TOPRIGHT", -18, -y)
-    row:SetHeight(70)
+    row:SetHeight(math.min(70, step))
     local name = UI.MakeLabel(row, 14, 1, 1, 1)
     name:SetPoint("TOPLEFT", 0, -8)
     name:SetText(option.name)
@@ -109,7 +111,7 @@ function M.Build(page)
         local card = Section(section.right, section.y, section.height, section.title)
         local step = math.floor((section.height - 48) / #section.options)
         for i, option in ipairs(section.options) do
-            OptionRow(card, option, 48 + (i-1)*step)
+            OptionRow(card, option, 48 + (i-1)*step, step)
         end
         if section.launcher == "scenarios" then
             M.sceneButton = UI.MakeButton(card, 108, 26, "启用并打开", "primary")

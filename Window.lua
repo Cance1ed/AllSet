@@ -2234,7 +2234,9 @@ SLASH_ALLSET1 = "/prep"
 SLASH_ALLSET2 = "/bh"
 SlashCmdList.ALLSET = function(msg)
     local cmd = strtrim(msg or ""):lower()
-    if cmd == "water" or cmd == "stone" or cmd == "做糖" or cmd == "做水" then
+    if cmd == "version" or cmd == "版本" then
+        G.PrintVersion()
+    elseif cmd == "water" or cmd == "stone" or cmd == "做糖" or cmd == "做水" then
         local w = G.Workshop
         if w and w.classesActive and w.Gifts.Role() then
             w.Gifts.OpenPrep()

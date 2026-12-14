@@ -1317,6 +1317,7 @@ function G.EnsureDefaults()
     if db.sortAsc == nil then db.sortAsc = false end
     if db.dockToAH == nil then db.dockToAH = true end
     if db.auctionSearchEnabled == nil then db.auctionSearchEnabled = true end
+    if db.versionNotices == nil then db.versionNotices = true end
     if db.showPlayerModels == nil then db.showPlayerModels = false end
     G.InitModuleSettings(db)
 
@@ -1402,6 +1403,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         prepDirty, gearDirty = true, true
         if G.InitUI then G.InitUI() end
         G.StartModules()
+        if G.ApplyVersionNotices then G.ApplyVersionNotices() end
 
         local fullEvents = Auctionator and Auctionator.FullScan and Auctionator.FullScan.Events
         local incEvents = Auctionator and Auctionator.IncrementalScan and Auctionator.IncrementalScan.Events
