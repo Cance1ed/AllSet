@@ -89,4 +89,54 @@ assert(S.OutfitIcon(binding)==current and not S.HUDState().entries[1].active)
 C_EquipmentSet=nil
 assert(S.EditSaved("group:1","改名",555,true) and binding.icon==current)
 assert(S.OutfitList()[1].icon==current and not S.HUDState().entries[1].active)
+-- Log in with Subtlety after saving a Combat-only carrot on 2.5.3.
+local main,alt="1/ROGUE:combat","2/ROGUE:subtlety"
+local old="mount:"..main
+local function legacy(id,slot,guid)
+    return {kind="mount",tag="mount",ridingProfile=id,items={[slot]={guid=guid,id=11122}},
+        count=1,enabled=true,icon=134010,label="骑速 · 天赋 1 · 战斗"}
+end
+local function oldDB()
+    return {groups={},features={mount=true},profiles={
+        [main]={pins={mount={[13]="carrot"},undead={[1]="B"}},floor=8},
+        [alt]={pins={},floor=5}},outfits={[old]=legacy(main,13,"carrot")}}
+end
+db=oldDB()
+ctx={profileID=alt,profile=db.profiles[alt],group=2,tags={mount=true}}
+db.selected,db.managed=old,{mount=true,outfitKey=old}
+S.MigrateRiding()
+local ride=S.RidingSelection({ctx=ctx,byGuid={}})
+assert(ride and S.CanAutoUse(ctx,ride) and S.Saved(ride).items[13].guid=="carrot",
+    "migrate a saved pin even when signed into the other talent")
+assert(S.Saved(ride).icon==134010 and not S.Saved(ride).label:find("战斗"))
+assert(db.selected==ride and db.managed.outfitKey==ride and #S.OutfitList(true)==1)
+assert(db.profiles[main].pins.undead[1]=="B" and db.profiles[alt].floor==5)
+assert(S.RemoveSaved(ride))
+S.MigrateRiding()
+assert(not S.RidingSelection({ctx=ctx,byGuid={}},true) and not S.NeedsRidingImport(),"clearing a shared pin must stick")
+db=oldDB()
+local other="mount:"..alt
+db.outfits[other]=legacy(alt,14,"other")
+db.outfits[other].label="我的骑乘"
+db.selected=other
+db.profiles[main].preferred={mount=other,undead="special"}
+local combat={profileID=main,profile=db.profiles[main],group=1,tags={mount=true}}
+ctx.profile=db.profiles[alt]
+S.MigrateRiding()
+S.MigrateRiding()
+local shared=S.RidingSelection({ctx=ctx,byGuid={}})
+assert(S.Saved(shared).label=="我的骑乘" and S.Saved(shared).items[14].guid=="other")
+assert(#S.OutfitList()==1 and #S.OutfitList(true)==2 and not S.Saved(old).enabled)
+assert(S.RidingProfile().pins.mount[14]=="other" and not S.RidingProfile().pins.mount[13])
+assert(select(2,S.Preferred(ctx))==shared and combat.profile.preferred.undead=="special",
+    "a previously preferred ride is shared across both groups")
+S.SetPreferred(ctx,shared)
+assert(not S.Preferred(combat))
+S.SetPreferred(combat,shared)
+assert(select(2,S.Preferred(ctx))==shared)
+assert(S.RemoveSaved(shared) and not S.Preferred(ctx) and not S.RidingSelection({ctx=ctx,byGuid={}}))
+db=oldDB()
+db.outfits[old].enabled=false
+S.MigrateRiding()
+assert(not S.RidingSelection({ctx=ctx,byGuid={}}) and #S.OutfitList()==0 and #S.OutfitList(true)==1)
 print("scenarios_outfits_spec: ok")

@@ -8,7 +8,7 @@ local function dismiss(keepTalent)
     question,accepted=nil,nil
     if not keepTalent then afterTalent=nil end
 end
-local events = {"PLAYER_ENTERING_WORLD","PLAYER_MOUNT_DISPLAY_CHANGED","ZONE_CHANGED","ZONE_CHANGED_INDOORS",
+local events = {"PLAYER_LEAVING_WORLD","PLAYER_ENTERING_WORLD","PLAYER_MOUNT_DISPLAY_CHANGED","ZONE_CHANGED","ZONE_CHANGED_INDOORS",
     "ZONE_CHANGED_NEW_AREA","PLAYER_TARGET_CHANGED","INSTANCE_ENCOUNTER_ENGAGE_UNIT","PLAYER_REGEN_ENABLED",
     "PLAYER_UPDATE_RESTING","PLAYER_EQUIPMENT_CHANGED","BAG_UPDATE_DELAYED","ACTIVE_TALENT_GROUP_CHANGED",
     "PLAYER_TALENT_UPDATE","TRAIT_CONFIG_UPDATED","PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_CONTROL_GAINED",
@@ -36,14 +36,14 @@ function S.SceneKey(ctx)
         end
     end
     table.sort(keys)
-    -- Crossing a city boundary keeps the same riding set unless its regional bonuses change.
-    local zone=ctx.tags.mount and "" or ctx.zone
-    return ctx.profileID.."/"..zone.."/"..table.concat(keys,",")
+    -- Riding is character-wide. A bound talent change still replaces the
+    -- baseline through pendingGroup, independently of this scene key.
+    local scope=ctx.tags.mount and "mount" or ctx.profileID.."/"..ctx.zone
+    return scope.."/"..table.concat(keys,",")
 end
 
 function S.Pins(ctx,focus)
-    if focus then return ctx.profile.pins[focus] end
-    if ctx.tags.mount then return ctx.profile.pins.mount end
+    if focus or ctx.tags.mount then return S.SceneProfile(ctx,focus).pins[focus or "mount"] end
     local result,keys={},{}
     for tag in pairs(ctx.tags) do keys[#keys+1]=tag end
     table.sort(keys)
@@ -246,6 +246,7 @@ local function ridingBagIDs(db,ctx,originals)
     for _,item in pairs(originals) do
         if item.id then ids[item.id]=true elseif not item.empty then return end
     end
+    if ctx.tags.mount then S.RidingBagIDs(ids,ctx.tags) end
     for key,outfit in pairs(db.outfits or {}) do
         if S.CanAutoUse(ctx,key) then
             if not outfit.items then return end
@@ -266,6 +267,7 @@ local function automatic(ctx,inv)
     end
     local originals=S.Originals()
     local managed=db.managed
+    if managed and managed.mount and db.swapPending then return end
     if not next(originals) then db.managed=nil; managed=nil end
     if managed and managed.manualOnly and not pendingGroup then dismiss(); return end
     if failed or paused==scene and not pendingGroup then dismiss(); return end
@@ -273,9 +275,15 @@ local function automatic(ctx,inv)
     local restoreRide=defend and managed and managed.mount and managed.automatic
     if defend and not restoreRide and not pendingGroup then return end
     inv=inv or S.Scan(ctx,nil,ridingBagIDs(db,ctx,originals))
+    local sameRide=managed and managed.mount and ctx.tags.mount and managed.key and managed.outfitKey
+        and S.CanAutoUse(ctx,managed.outfitKey)
     if restoreRide or pendingGroup and next(originals) or managed and (managed.mount and not ctx.tags.mount or managed.automatic and db.auto and
-        (managed.key~=scene or managed.outfitKey and not S.CanAutoUse(ctx,managed.outfitKey))) then
+        (managed.key~=scene and not sameRide or managed.outfitKey and not S.CanAutoUse(ctx,managed.outfitKey))) then
         local restore=S.RestorePlan(inv)
+        if not ctx.tags.mount and S.rideCheck and S.rideCheck.managed==managed then
+            if restore.blocked[1] then return end
+            restore.settling=true
+        end
         restore.activeDefense=restoreRide or nil
         return S.Run(restore,false,true)
     end
@@ -384,6 +392,7 @@ local function update(urgent)
 end
 
 function S.Queue(delay)
+    if S.loadingWorld then return end
     -- A bag/target update must not postpone a mount, dismount or talent switch.
     delay=delay or 0.35
     local due=(GetTime and GetTime() or 0)+delay
@@ -408,7 +417,37 @@ end
 
 local repaintPending=false
 
+-- Loading screens can hide the dismount event. Check only the cheap flags
+-- while they settle, and let the normal planner validate the actual gear.
+local rideDelays={0.1,0.2,0.4,0.8,1.2}
+local function recheckRide()
+    local managed=S.DB().managed
+    if not (managed and managed.mount) then return end
+    local token={managed=managed}
+    local index=1
+    local function check()
+        if S.rideCheck~=token then return end
+        if S.DB().managed~=managed then S.rideCheck=nil; return end
+        index=index+1
+        if rideDelays[index] then C_Timer.After(rideDelays[index],check) else S.rideCheck=nil end
+        if not InCombatLockdown() and not UnitAffectingCombat("player") and not S.IsRiding() and not S.Busy() then
+            S.Queue(0)
+        end
+    end
+    S.rideCheck=token
+    C_Timer.After(rideDelays[index],check)
+end
+
 frame:SetScript("OnEvent",function(_,event,unit)
+    if event=="PLAYER_LEAVING_WORLD" then
+        S.loadingWorld=true
+        queuedAt,S.rideCheck=nil,nil
+        generation=generation+1
+        stopDefense()
+        return
+    elseif event=="PLAYER_ENTERING_WORLD" then
+        S.loadingWorld=nil
+    elseif S.loadingWorld then return end
     if event=="PLAYER_EQUIPMENT_CHANGED" and S.Busy() then
         return S.OnEquipmentChanged(unit)
     end
@@ -432,6 +471,7 @@ frame:SetScript("OnEvent",function(_,event,unit)
     if event=="PLAYER_ENTERING_WORLD" then
         group=S.Group()
         G.InvalidateSpecCache()
+        recheckRide()
     elseif event=="PLAYER_TALENT_UPDATE" or event=="ACTIVE_TALENT_GROUP_CHANGED" or event=="TRAIT_CONFIG_UPDATED" then
         G.InvalidateSpecCache()
         return S.Queue(group~=S.Group() and 0 or 0.1)
@@ -443,6 +483,7 @@ frame:SetScript("OnEvent",function(_,event,unit)
             if G.IsModuleEnabled("scenarios") and lastMounted~=IsMounted() then S.Queue(0) end
         end)
     elseif event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_CONTROL_GAINED" then
+        recheckRide()
         return S.Queue(0)
     end
     S.Queue()
@@ -451,10 +492,12 @@ end)
 function S.ApplyEnabled()
     dismiss()
     stopDefense()
+    S.rideCheck,S.loadingWorld=nil,nil
     pendingGroup=nil
     queuedAt=nil
     generation=generation+1
     frame:UnregisterAllEvents()
+    if G.IsModuleEnabled("scenarios") and S.MigrateRiding then S.MigrateRiding() end
     if G.IsModuleEnabled("scenarios") and S.CheckTalentBindings then S.CheckTalentBindings() end
     if S.RefreshHUD then S.RefreshHUD() end
     if G.IsModuleEnabled("scenarios") then

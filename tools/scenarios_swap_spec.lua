@@ -299,7 +299,7 @@ C_SpecializationInfo={GetActiveSpecGroup=function() return group end}
 function G.IsModuleEnabled() return true end
 function G.RegisterModule() end
 function G.NormalizeStats() return {} end
-function G.DetectBestGearSpecKey() return "ROGUE:assassination" end
+function G.DetectBestGearSpecKey() return "ROGUE:combat" end
 function GetHitModifier() return 0 end
 CR_HIT_MELEE=6
 function GetCombatRatingBonus() return 8 end
@@ -307,7 +307,7 @@ function C_Item.GetItemStats() return {} end
 function C_Item.GetItemInfo(link) return "饰品",link,3,60,0,nil,nil,nil,"INVTYPE_TRINKET",1,nil,4,0,2 end
 function C_Item.GetItemInfoInstant(link) return tonumber(link:match("item:(%d+)")),nil,nil,"INVTYPE_TRINKET",1,4,0 end
 C_TooltipInfo={GetHyperlink=function() return {lines={{leftText="饰品"},{leftText="装备"}}} end}
-for _,file in ipairs({"Context","Catalog","RaidSources","BiS","Inventory","Planner","Swap","Talents","Module"}) do
+for _,file in ipairs({"Context","Catalog","RaidSources","BiS","Inventory","Riding","Planner","Swap","Talents","Module"}) do
     dofile("AllSet_Scenarios/"..file..".lua")
 end
 S=G.Scenarios
@@ -316,6 +316,7 @@ local hudRefreshes=0
 function S.RefreshHUD() hudRefreshes=hudRefreshes+1 end
 bag={item(11122,"carrot"),item(274648,"rose"),item(999,"group2")}
 S.DB().auto=true
+S.DB().regionalRide=false
 S.DB().features={mount=true,special=true}
 local realScan,scans=S.Scan,0
 S.Scan=function(...) scans=scans+1;return realScan(...) end
@@ -332,8 +333,11 @@ local function ride(value)
     settle()
 end
 ride(false)
-local profile=S.Context().profile
-profile.pins.mount={[13]="carrot"}
+S.Context().profile.pins.mount={[13]="carrot"}
+S.ApplyEnabled()
+settle()
+local profile=S.RidingProfile()
+assert(profile.pins.mount and profile.pins.mount[13]=="carrot","carry forward 2.5.0 GUID-only pins")
 -- A frame-based clock lets us check actual timer deadlines, including bursts
 -- of ordinary bag events arriving around a higher-priority scene transition.
 local function timed(run)
@@ -386,8 +390,6 @@ function C_Item.GetItemStats(link)
     if link==bag[3].link then unrelated=unrelated+1 end
     return stats(link)
 end
-local profileTwo={profileID="2/ROGUE:assassination",profile={pins={}},tags={mount=true},group=2}
-assert(not S.CanAutoUse(profileTwo,pinKey),"do not leak pinned gear to a different talent group")
 local otherKey=S.SaveOutfit(S.Scan(S.Context()),S.Plan(S.Scan(S.Context()),"mount"),"另一套",123,true,"mount")
 settle()
 assert(otherKey and swaps==1 and gear[14].guid=="second","the higher-scoring set must not override explicit pins")
@@ -435,6 +437,231 @@ do
     ride(false)
     assert(swaps==start+2 and gear[13].guid=="base" and gear[14].guid=="second" and not next(S.Originals()))
     GetRealZoneText,IsResting,IsOutdoors=zone,rest,outside
+    swaps=start
+end
+-- One explicitly saved base and a free second trinket. The regional layer
+-- may change without ever unequipping or overwriting the pinned carrot.
+do
+    local zone,start=GetRealZoneText,swaps
+    S.DB().regionalRide=nil
+    function GetRealZoneText()return "铁炉堡" end
+    ride(true)
+    assert(swaps==start+1 and gear[13].guid=="carrot")
+    function GetRealZoneText()return "塔纳利斯" end
+    handler(nil,"ZONE_CHANGED_NEW_AREA")
+    settle()
+    assert(swaps==start+2 and gear[13].guid=="carrot" and gear[14].guid=="rose",
+        "entering the desert should equip only Desert Rose")
+    assert(S.Saved(pinKey).count==1 and not S.Saved(pinKey).items[14])
+    function GetRealZoneText()return "铁炉堡" end
+    handler(nil,"ZONE_CHANGED_NEW_AREA")
+    settle()
+    assert(swaps==start+3 and gear[13].guid=="carrot" and gear[14].guid=="second",
+        "leaving the desert must only restore trinket 2")
+    ride(false)
+    assert(swaps==start+4 and gear[13].guid=="base" and not next(S.Originals()))
+    GetRealZoneText,swaps=zone,start
+    S.DB().regionalRide=false
+end
+-- Switch talents for the last boss and ride in Ironforge on the way home.
+-- Only the riding pins are shared. The new talent's trinket is the baseline.
+do
+    local start,lookup,instance,zone,rest=swaps,G.DetectBestGearSpecKey,IsInInstance,GetRealZoneText,IsResting
+    function G.DetectBestGearSpecKey() return group==2 and "ROGUE:subtlety" or lookup() end
+    function IsInInstance() return true,"party" end
+    S.DB().groups[2]={items={[13]={id=999,guid="group2"}},count=1,enabled=true}
+    group=2
+    handler(nil,"ACTIVE_TALENT_GROUP_CHANGED")
+    settle()
+    assert(gear[13].guid=="group2")
+    handler(nil,"PLAYER_LEAVING_WORLD")
+    IsInInstance=instance
+    function GetRealZoneText() return "铁炉堡" end
+    function IsResting() return true end
+    handler(nil,"PLAYER_ENTERING_WORLD")
+    settle()
+    ride(true)
+    assert(gear[13].guid=="carrot" and gear[14].guid=="second" and S.DB().selected==pinKey,
+        "Subtlety should use the other group's pinned carrot in a city")
+    assert(not S.Context().profile.pins.mount and not S.DB().outfits["mount:2/ROGUE:subtlety"])
+    ride(false)
+    assert(gear[13].guid=="group2" and swaps==start+3,"dismount must restore Subtlety's own trinket")
+    assert(S.SetRidingPins(S.Scan(S.Context()),{[14]="carrot"}))
+    settle()
+    assert(S.Saved(pinKey).items[14] and not S.Saved(pinKey).items[13],
+        "editing on Subtlety must change the same character-wide riding set")
+    S.DB().groups[2]=nil
+    gear[13],bag[3]=bag[3],gear[13]
+    G.DetectBestGearSpecKey,GetRealZoneText,IsResting=lookup,zone,rest
+    group=1
+    handler(nil,"ACTIVE_TALENT_GROUP_CHANGED")
+    settle()
+    ride(true)
+    assert(gear[14].guid=="carrot" and gear[13].guid=="base" and #S.OutfitList()==1)
+    local sent=swaps
+    group=2
+    handler(nil,"ACTIVE_TALENT_GROUP_CHANGED")
+    settle()
+    assert(swaps==sent and gear[14].guid=="carrot","unbound talent changes must not cycle the riding set")
+    group=1
+    handler(nil,"ACTIVE_TALENT_GROUP_CHANGED")
+    settle()
+    ride(false)
+    assert(S.SetRidingPins(S.Scan(S.Context()),{[13]="carrot"}))
+    settle()
+    -- A talent with a real binding first changes the baseline under the ride.
+    S.DB().groups[2]={items={[13]={id=999,guid="group2"}},count=1,enabled=true}
+    ride(true)
+    group=2
+    handler(nil,"ACTIVE_TALENT_GROUP_CHANGED")
+    settle()
+    assert(gear[13].guid=="carrot" and S.Originals()[13].guid=="group2")
+    ride(false)
+    assert(gear[13].guid=="group2" and gear[14].guid=="second")
+    S.DB().groups[2]=nil
+    gear[13],bag[3]=bag[3],gear[13]
+    group=1
+    handler(nil,"ACTIVE_TALENT_GROUP_CHANGED")
+    settle()
+    swaps=start
+end
+-- A portal can swallow the dismount event. Both combat flags can lag behind
+-- the world and regen events, with no later event to drive the restore.
+do
+    local instance,inCombat,start=IsInInstance,UnitAffectingCombat,swaps
+    ride(true)
+    timed(function(advance)
+        combat=true
+        handler(nil,"PLAYER_REGEN_DISABLED")
+        handler(nil,"PLAYER_LEAVING_WORLD")
+        function IsInInstance() return true,"party" end
+        handler(nil,"PLAYER_ENTERING_WORLD")
+        mounted=false
+        advance(.4)
+        assert(gear[13].guid=="carrot" and swaps==start+1)
+        combat=false
+        function UnitAffectingCombat() return true end
+        handler(nil,"PLAYER_REGEN_ENABLED")
+        advance(.35)
+        assert(gear[13].guid=="carrot" and swaps==start+1,"wait for combat to actually end")
+        UnitAffectingCombat=inCombat
+        advance(.6)
+        assert(gear[13].guid=="base" and gear[14].guid=="second" and swaps==start+2,
+            "restore the original trinket after a combat portal even without a dismount event")
+        assert(not next(S.Originals()))
+    end)
+    IsInInstance,swaps=instance,start
+end
+-- An outgoing world can report empty equipment before the instance loads.
+-- Do not treat that transient state as the player taking the carrot off.
+do
+    local instance,start=IsInInstance,swaps
+    ride(true)
+    timed(function(advance)
+        combat=true
+        handler(nil,"PLAYER_REGEN_DISABLED")
+        handler(nil,"PLAYER_LEAVING_WORLD")
+        local equipped=gear
+        gear,mounted,combat={},false,false
+        handler(nil,"PLAYER_REGEN_ENABLED")
+        advance(.45)
+        function IsInInstance() return true,"raid" end
+        handler(nil,"PLAYER_ENTERING_WORLD")
+        advance(.4)
+        gear=equipped
+        advance(.55)
+        assert(gear[13].guid=="base" and swaps==start+2,"keep the original through the loading screen")
+    end)
+    IsInInstance,swaps=instance,start
+end
+-- The player can remain mounted inside a dungeon. Only the actual dismount
+-- should trigger a restore, even if the equipment is still loading then.
+do
+    local instance,start=IsInInstance,swaps
+    ride(true)
+    timed(function(advance)
+        combat=true
+        handler(nil,"PLAYER_REGEN_DISABLED")
+        handler(nil,"PLAYER_LEAVING_WORLD")
+        function IsInInstance() return true,"party" end
+        combat=false
+        handler(nil,"PLAYER_ENTERING_WORLD")
+        advance(.5)
+        assert(gear[13].guid=="carrot" and swaps==start+1,"keep riding gear while still mounted inside")
+        mounted=false
+        gear[13].locked=true
+        advance(.4)
+        assert(gear[13].guid=="carrot" and swaps==start+1,"wait for the equipped slot to unlock")
+        gear[13].locked=false
+        handler(nil,"BAG_UPDATE_DELAYED")
+        advance(.7)
+        assert(gear[13].guid=="base" and swaps==start+2,"restore when the original becomes usable")
+    end)
+    IsInInstance,swaps=instance,start
+end
+-- The original trinket in the bag can unlock later than the equipped one.
+do
+    local start=swaps
+    ride(true)
+    timed(function(advance)
+        handler(nil,"PLAYER_LEAVING_WORLD")
+        mounted=false
+        bag[1].locked=true
+        handler(nil,"PLAYER_ENTERING_WORLD")
+        advance(.45)
+        assert(gear[13].guid=="carrot" and swaps==start+1)
+        bag[1].locked=false
+        advance(.55)
+        assert(gear[13].guid=="base" and swaps==start+2,"unlocking the bag item must not require a second dismount")
+    end)
+    swaps=start
+end
+-- Enter the portal between sending a swap and its confirmation. The receipt
+-- must survive, but a manual replacement during the next ride must win.
+do
+    local start=swaps
+    timed(function(advance)
+        mounted=true
+        handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+        advance(.02)
+        assert(S.Busy() and gear[13].guid=="carrot")
+        handler(nil,"PLAYER_LEAVING_WORLD")
+        advance(.25)
+        mounted=false
+        handler(nil,"PLAYER_ENTERING_WORLD")
+        advance(.5)
+        assert(gear[13].guid=="base" and swaps==start+2 and not next(S.Originals()))
+    end)
+    ride(true)
+    timed(function(advance)
+        handler(nil,"PLAYER_LEAVING_WORLD")
+        mounted=false
+        handler(nil,"PLAYER_ENTERING_WORLD")
+        gear[13],bag[3]=bag[3],gear[13]
+        handler(nil,"PLAYER_EQUIPMENT_CHANGED",13)
+        advance(3)
+        assert(gear[13].guid=="group2" and swaps==start+3 and not next(S.Originals()),
+            "a delayed restore must never overwrite the player's manual choice")
+    end)
+    gear[13],bag[1],bag[3]=bag[1],bag[3],gear[13]
+    swaps=start
+end
+-- Rechecking an unsent move is safe. A sent but rejected one must stop.
+do
+    local start=swaps
+    ride(true)
+    timed(function(advance)
+        handler(nil,"PLAYER_LEAVING_WORLD")
+        mounted,refused=false,true
+        handler(nil,"PLAYER_ENTERING_WORLD")
+        advance(3)
+        assert(gear[13].guid=="carrot" and swaps==start+2 and S.Originals()[13].guid=="base",
+            "do not send the rejected restore twice")
+    end)
+    refused=false
+    S.Resume()
+    settle()
+    assert(gear[13].guid=="base" and swaps==start+3)
     swaps=start
 end
 assert(S.EnableSaved(pinKey,false))
