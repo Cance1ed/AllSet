@@ -5,7 +5,7 @@
 local S = AllSetCore.Scenarios
 
 S.Tags = {
-    ["mount"] = "野外骑乘",
+    ["mount"] = "骑乘中",
     ["winter"] = "冬泉谷",
     ["plague"] = "东西瘟疫之地",
     ["forest"] = "森林与草原",

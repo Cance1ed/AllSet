@@ -150,15 +150,15 @@ assert(chosen=="set8")
 
 -- Keep the icon and open menu synchronized with the actual three core skins.
 state.entries={}
-state.scene,state.icon="野外骑乘",900
+state.scene,state.icon="骑乘中",900
 S.RefreshHUD()
-assert(h.icon.texture==900 and h.scene.text=="野外骑乘")
+assert(h.icon.texture==900 and h.scene.text=="骑乘中")
 state.scene="黑石深渊暗炉城北门"
 S.RefreshHUD()
 assert(h:GetHeight()>61,"long scene labels must not be clipped to a single short line")
-state.scene="野外骑乘"
+state.scene="骑乘中"
 h:fire("OnEnter")
-assert(h.scene.text=="野外骑乘" and h:GetHeight()==61)
+assert(h.scene.text=="骑乘中" and h:GetHeight()==61)
 assert(p:IsShown() and not p.rows[1]:IsShown() and p.hint.text:find("保存"))
 for _,theme in ipairs({"blizz_classic","blizz_modern","glass"}) do
     AllSetCore.UI.SetTheme(theme)

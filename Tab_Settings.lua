@@ -5,7 +5,7 @@ local pageHost, overview, workshop
 G.Tabs.settings = M
 
 local sceneOption = {
-    module = "scenarios", name = "双天赋、野外骑速与首领特攻",
+    module = "scenarios", name = "双天赋、骑速换装与首领特攻",
     description = "启用后显示悬浮图标，拖动左上角方框定位，右键切换自动或手动。",
 }
 local sections = {

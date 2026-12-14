@@ -53,6 +53,10 @@ end
 
 local localized = {["野兽"]="beast",["龙类"]="dragonkin",["恶魔"]="demon",["元素生物"]="elemental",
     ["巨人"]="giant",["亡灵"]="undead",["人型生物"]="humanoid",["机械"]="mechanical"}
+function S.IsRiding()
+    return IsMounted() and not UnitOnTaxi("player")
+end
+
 function S.Context()
     local db, group = S.DB(), S.Group()
     local _, class = UnitClass("player")
@@ -62,9 +66,8 @@ function S.Context()
     local profile = db.profiles[profileID] or {pins={}}
     db.profiles[profileID] = profile
     local tags, zone, sub = {}, GetRealZoneText() or "", GetSubZoneText and GetSubZoneText() or ""
-    local inside, kind = IsInInstance()
-    local public = not inside and kind == "none" and IsOutdoors() and not IsResting() and not UnitOnTaxi("player")
-    if public and IsMounted() then tags.mount = true end
+    local _, kind = IsInInstance()
+    if S.IsRiding() then tags.mount = true end
     if IsSwimming and IsSwimming() then tags.swim = true end
     local area, instance = GetZoneText and GetZoneText(), GetInstanceInfo and GetInstanceInfo()
     for tag, names in pairs(S.Zones) do
@@ -93,7 +96,7 @@ function S.Context()
     end
     local mode = spec.role == "spell" and "spell" or class == "HUNTER" and "ranged" or "melee"
     return {class=class, spec=spec, key=key, profile=profile, group=group, profileID=profileID,
-        tags=tags, zone=zone, sub=sub, boss=boss, public=public, instance=kind, mode=mode,
+        tags=tags, zone=zone, sub=sub, boss=boss, instance=kind, mode=mode,
         floor=profile.floor or (spec.role == "heal" and 0 or mode == "spell" and 17 or 8)}
 end
 
