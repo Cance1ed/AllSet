@@ -271,6 +271,84 @@ W:RefreshTradeUI()
 assert(not enchants.next:IsShown() and casts == 2 and clicks == 2)
 print("PASS: slot 7 enchant, stale trade, materials, native action isolation and shopping list")
 
+-- Reproduce a cached necklace recipe before opening Enchanting. Recheck
+-- against a live, personal book and the actual slot-7 click handlers.
+do
+    local restoreSpell, restoreBag, restoreInfo, restoreLink = spell, inventory, C_Item.GetItemInfoInstant, link
+    local restoreReq, restoreSchema, restoreTrade = ts.GetRecipeRequirements, ts.GetRecipeSchematic, GetTradeTargetItemInfo
+    local previous, previousClicks = casts, clicks
+    spell, link, owned = 1249057, "item:13091:0", false
+    book.learned[spell] = {name="附魔项链 - 法术强度"}
+    local rule = W.EnchantRecipes[spell]
+    assert(rule[4] == 11145)
+    inventory = {[16207]=1}
+    for id,qty in pairs(rule[5]) do inventory[id]=qty end
+    C_Item.GetItemInfoInstant = function() return 13091,nil,nil,"INVTYPE_NECK",nil,4,0 end
+    GetTradeTargetItemInfo = function(i) assert(i==7); return "项链",nil,1,3,true,nil,13091 end
+    W:RefreshTradeUI()
+    assert(first.row.id==spell and first.row.ready and not first.row.tool,
+        "Runed Arcanite Rod must cover Runed Truesilver Rod in a cached recipe")
+    local req = {{name="符文真银棒", type=1, met=false}}
+    ts.GetRecipeRequirements = function() return req end
+    press()
+    assert(casts==previous+1 and clicks==previousClicks+1, "live rod check blocked the slot-7 click")
+    local function row()
+        return W:EnchantOptions({loc="NECK",class=4,sub=0},spell)[1]
+    end
+    req[1].name="Runed Truesilver Rod"
+    assert(row().ready)
+    req[2]={name="附魔台",type=0,met=false}
+    assert(row().tool=="附魔台" and not row().ready)
+    req[2]={name="其他工具",type=1,met=false}
+    assert(row().tool=="其他工具" and not row().ready)
+    req[2]={name="指定区域",type=2,met=false}
+    assert(row().tool=="指定区域" and not row().ready)
+    req[2]=nil
+    -- A reusable tool belonging to the recipe never becomes a shopping-list reagent.
+    ts.GetRecipeSchematic=function()
+        local slots={{reagents={{itemID=11145}},quantityRequired=1}}
+        for mat,n in pairs(rule[5]) do slots[#slots+1]={reagents={{itemID=mat}},quantityRequired=n} end
+        return {reagentSlotSchematics=slots}
+    end
+    assert(row().ready and #row().materials==5)
+    inventory[11175]=4
+    assert(row().missing==1 and row().buyable==1 and not row().ready)
+    inventory[11175]=5
+    W:RefreshTradeUI()
+    press(function() inventory[16207]=nil end)
+    assert(casts==previous+1 and clicks==previousClicks+1 and first.row.tool)
+    req={}
+    ts.GetRecipeSchematic=restoreSchema
+    owned=false
+    book.learned[spell].items={[11145]=1,[11175]=5}
+    inventory[16207]=1
+    assert(row().ready and #row().materials==1)
+    inventory[16207]=nil
+    book.learned[spell].items=nil
+    inventory[16206]=1 -- a plain Arcanite Rod is not a runed tool
+    assert(not row().ready)
+    local rods={6218,6339,11130,11145,16207}
+    for required,id in ipairs({1248459,13622,1248497,20011,23802}) do
+        local entry = W.EnchantRecipes[id]
+        assert(entry[4]==rods[required] and entry[1]=="WRIST")
+        local before=book.learned[id]
+        book.learned[id]={name="腕部附魔"}
+        for held,tool in ipairs(rods) do
+            inventory={[tool]=1}
+            for mat,n in pairs(entry[5]) do inventory[mat]=n end
+            local option=W:EnchantOptions({loc="WRIST",class=4,sub=1},id)[1]
+            assert(option.ready==(held>=required) and option.missing==0, required.."/"..held)
+        end
+        book.learned[id]=before
+    end
+    book.learned[spell]=nil
+    ts.GetRecipeRequirements, ts.GetRecipeSchematic, GetTradeTargetItemInfo=restoreReq,restoreSchema,restoreTrade
+    spell, inventory, C_Item.GetItemInfoInstant, link=restoreSpell,restoreBag,restoreInfo,restoreLink
+    owned=true
+    W:RefreshTradeUI()
+end
+print("PASS: Forever rod tiers, cached and live necklace enchant, other requirements and click recheck")
+
 -- Switch between trading roles and skins without recreating secure controls.
 do
     local rogue = upvalue(W.RefreshTradeUI, "rogueBox")

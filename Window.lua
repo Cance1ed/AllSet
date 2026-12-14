@@ -1,7 +1,7 @@
 local _, G = ...
 
 -- /reload can keep the previous session's TOC metadata after an update.
-G.VERSION = "2.4.3"
+G.VERSION = "2.4.4"
 
 -------------------------------------------------------------------------------
 -- AllSet · Main Atmospheric Glass Window Shell

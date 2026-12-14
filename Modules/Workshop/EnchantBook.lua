@@ -160,20 +160,78 @@ local function BagCount(id)
     return Read(fn, id, false, false, false) or 0
 end
 
-local function Requirements(id, rod, current)
-    -- The client knows about equivalent tools. When its requirements are
-    -- unavailable use the exact runed rod listed by the Forever recipe.
-    local requirements = current and Read(TS.GetRecipeRequirements, id)
-    if requirements and #requirements > 0 then
-        for _, r in ipairs(requirements) do
-            if r.met == false then return r.name or rod end
+-- Forever enchanting tools are cumulative. These are the runed items,
+-- not the similarly named unenchanted rods used to make them.
+local rods = {6218, 6339, 11130, 11145, 16207}
+local rank = {}
+for i, item in ipairs(rods) do rank[item] = i end
+local rodNames = {
+    [6218]  = {"符文铜棒", "符文銅棒", "Runed Copper Rod"},
+    [6339]  = {"符文银棒", "符文銀棒", "Runed Silver Rod"},
+    [11130] = {"符文金棒", "Runed Golden Rod"},
+    [11145] = {"符文真银棒", "符文真銀棒", "Runed Truesilver Rod"},
+    [16207] = {"符文奥金棒", "符文奧金棒", "Runed Arcanite Rod"},
+}
+
+local function HighestRod()
+    for i = #rods, 1, -1 do
+        if BagCount(rods[i]) > 0 then return i end
+    end
+    return 0
+end
+
+-- Some schematics and older cached entries include the tool among the
+-- reagents. Do not edit the saved recipe or treat a tool-only list as free.
+local function Reagents(items, fallback)
+    if not items or not next(items) then return fallback end
+    for item in pairs(items) do
+        if rank[item] then
+            local consumables = {}
+            for mat, count in pairs(items) do
+                if not rank[mat] then consumables[mat] = count end
+            end
+            return next(consumables) and consumables or fallback
         end
+    end
+    return items
+end
+
+local function IsRodRequirement(r, rod)
+    local toolType = Enum and Enum.RecipeRequirementType and Enum.RecipeRequirementType.Totem or 1
+    if r.type ~= nil and r.type ~= toolType then return false end
+    if r.itemID then return r.itemID == rod end
+    if type(r.name) ~= "string" then return false end
+    local name = r.name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):match("^%s*(.-)%s*$")
+    if name == "" then return false end
+    for _, alias in ipairs(rodNames[rod] or {}) do
+        if name == alias then return true end
+    end
+    return name == Read(C_Item and C_Item.GetItemNameByID, rod)
+end
+
+local function Requirements(id, rod, current, highest)
+    local requirements = current and Read(TS.GetRecipeRequirements, id)
+    local liveRodMet = false
+    if requirements then
+        for _, r in ipairs(requirements) do
+            if IsRodRequirement(r, rod) then
+                liveRodMet = r.met == true
+            elseif r.met == false then
+                -- A higher rod cannot satisfy a different tool, focus or location.
+                return r.name or rod
+            end
+        end
+    end
+    if liveRodMet then return end
+    local minimum = rank[rod]
+    if minimum then
+        if highest < minimum then return rod end
     elseif BagCount(rod) < 1 then
         return rod
     end
 end
 
-local function CheckRecipe(id, rule, current, foreign)
+local function CheckRecipe(id, rule, current, foreign, highest)
     local saved = book.learned[id]
     local info = not foreign and TS and Read(TS.GetRecipeInfo, id)
     if current and info and not info.learned then return end
@@ -183,9 +241,9 @@ local function CheckRecipe(id, rule, current, foreign)
         requested[id] = true
         C_Spell.RequestLoadSpellData(id)
     end
-    local items = current and Materials(id) or saved and saved.items or rule[5]
+    local items = Reagents(current and Materials(id) or saved and saved.items, rule[5])
     local row = { id = id, name = name or ("#" .. id), skill = rule[3], target = rule[1],
-        tool = Requirements(id, rule[4], current), materials = {}, missing = 0, buyable = 0 }
+        tool = Requirements(id, rule[4], current, highest), materials = {}, missing = 0, buyable = 0 }
     for item, qty in pairs(items) do
         local have = BagCount(item)
         local need = math.max(0, qty - have)
@@ -208,10 +266,12 @@ function Workshop:EnchantOptions(item, onlyID)
     local rows, ready, missing = {}, 0, 0
     local applicable = false
     local current, foreign = OwnBook(), ForeignBook()
+    -- Every list refresh and pre-cast recheck gets a fresh bag snapshot.
+    local highest = HighestRod()
     for id, rule in pairs(recipes) do
         if (not onlyID or onlyID == id) and Fits(rule, item) then
             applicable = true
-            local row = CheckRecipe(id, rule, current, foreign)
+            local row = CheckRecipe(id, rule, current, foreign, highest)
             if row then
                 if row.ready then ready = ready + 1 end
                 if row.missing > 0 then missing = missing + 1 end
