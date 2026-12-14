@@ -211,7 +211,7 @@ local function run(mask, coldStart)
                 local inv=scan(...)
                 local hand=gloves
                 inv.worn[10]=hand;inv.byGuid[hand.guid]=hand;inv.owned[hand.id]={hand}
-                if bagHand then inv.byGuid[bagHand.guid]=bagHand;inv.owned[bagHand.id]={bagHand} end
+                if bagHand then inv.byGuid[bagHand.guid]=bagHand;inv.owned[bagHand.id]={bagHand};inv.bags[#inv.bags+1]=bagHand end
                 return inv
             end
             s.RefreshPanel()
@@ -256,6 +256,43 @@ local function run(mask, coldStart)
             assert(update:IsShown() and changes==1)
             update.submit.scripts.OnClick(update.submit)
             assert(changes==2 and stored==226828 and config.groups[num].enabled)
+            -- The inactive group starts populated, but changes only its own
+            -- selection. Even the left-hand picker cannot equip a live item.
+            local original=config.groups[num]
+            local menuBefore=G.UI.ShowDropdown
+            G.UI.ShowDropdown=function(_,list)entries=list end
+            controls.cards[other].scripts.OnClick(controls.cards[other])
+            assert(controls.page:GetText():find("17 件") and rows[1].change:IsEnabled())
+            controls.next.scripts.OnClick(controls.next)
+            local function findHand()
+                for _,r in ipairs(rows)do if r.entry and r.entry.slot==10 then return r end end
+            end
+            local altHand=findHand()
+            assert(altHand.entry.name=="暗幕手甲" and altHand.change:IsEnabled())
+            opened=nil
+            altHand.change.scripts.OnClick(altHand.change)
+            local option
+            for _,e in ipairs(entries) do if e.text:find("魔暴龙皮手套") then option=e end end
+            assert(option and not opened and not requested)
+            option.onClick()
+            assert(findHand().entry.name=="魔暴龙皮手套" and gloves.id==226828 and not config.groups[other])
+            assert(controls.apply:IsEnabled() and controls.apply.label:GetText():find("撤销"))
+            controls.apply.scripts.OnClick(controls.apply)
+            assert(findHand().entry.name=="暗幕手甲")
+            assert(controls.host.onPickSlot)
+            controls.host.onPickSlot(10,altHand.change)
+            for _,e in ipairs(entries)do if e.text:find("魔暴龙皮手套") then e.onClick() end end
+            controls.export.scripts.OnClick(controls.export)
+            assert(editor:IsShown())
+            editor.name:SetText("副天赋测试")
+            editor.save.scripts.OnClick(editor.save)
+            local saved=config.groups[other]
+            assert(saved and saved.enabled and saved.items[10].guid=="devilsaur" and saved.pendingSync)
+            assert(config.groups[num]==original and not requested and stored==226828 and changes==2)
+            controls.cards[num].scripts.OnClick(controls.cards[num])
+            assert(not controls.host.onPickSlot)
+            assert(s.RemoveSaved("group:"..other))
+            G.UI.ShowDropdown=menuBefore
             controls.save.scripts.OnClick(controls.save)
             update.submit.scripts.OnClick(update.submit)
             assert(not config.groups[num] and stored==226828 and changes==2)
@@ -326,7 +363,7 @@ local function run(mask, coldStart)
             d.submit.scripts.OnClick(d.submit)
             assert(not requested and config.groups[num]==binding and config.groups[other].icon==5678)
             assert(not controls.apply:IsEnabled() and not controls.floor:IsShown())
-            assert(not rows[1].change:IsEnabled())
+            assert(rows[1].change:IsEnabled() and controls.page:GetText():find("17 件"))
             local activate=controls.activate
             assert(activate:IsShown() and activate:IsEnabled() and activate.label:GetText()=="启用天赋 "..other)
             activate.scripts.OnClick(activate)
@@ -355,10 +392,50 @@ local function run(mask, coldStart)
         assert(controls.savedMenu:IsShown() and not controls.remind:IsShown())
         controls.mount.scripts.OnClick(controls.mount)
         assert(not controls.right:IsShown() and not controls.feature._checked)
+        assert(not controls.defense:IsShown() and not controls.defenseText:IsShown())
         controls.feature.scripts.OnClick(controls.feature)
         assert(controls.title:GetText():find("骑速") and not controls.floor:IsShown())
+        assert(controls.defense:IsShown() and controls.defenseText:GetText():find("主动防御") and not controls.defense._checked)
+        controls.defense.scripts.OnClick(controls.defense)
+        assert(s.DB().activeDefense and not s.DB().auto,"the opt-in must not switch manual mode to auto")
+        controls.feature.scripts.OnClick(controls.feature)
+        assert(not controls.defense:IsShown() and not controls.defenseText:IsShown())
+        controls.feature.scripts.OnClick(controls.feature)
+        assert(controls.defense:IsShown() and controls.defense._checked)
+        if mask==127 and not coldStart then
+            local scan,dropdown,shift,loc,readGUID=s.Scan,G.UI.ShowDropdown,IsShiftKeyDown,ItemLocation,C_Item.GetItemGUID
+            local menu
+            G.UI.ShowDropdown=function(_,list)menu=list end
+            IsShiftKeyDown=function()return false end
+            ItemLocation={CreateFromEquipmentSlot=function(_,slot)return slot end}
+            C_Item.GetItemGUID=function()return nil end
+            local carrot={id=11122,name="棍子上的胡萝卜",guid="carrot",data=s.Catalog[11122],bag=0,index=1,
+                reqLevel=40,icon=123,indices={s.slotIndex[13],s.slotIndex[14]},scores={[13]=1,[14]=1},loc="TRINKET"}
+            s.Scan=function(...)
+                local inv=scan(...)
+                inv.byGuid.carrot=carrot;inv.bags[1]=carrot;inv.owned[11122]={carrot}
+                return inv
+            end
+            s.RefreshPanel()
+            local list=upvalue(upvalue(s.RefreshPanel,"showList"),"rows")
+            local row=list[1]
+            assert(row.entry.item==carrot)
+            row.scripts.OnClick(row)
+            assert(menu[2].text:find("饰品1") and menu[3].text:find("饰品2"))
+            menu[2].onClick()
+            local outfit=s.OutfitList()[1]
+            assert(outfit and s.Saved(outfit.key).items[13].guid=="carrot" and not s.DB().auto)
+            assert(controls.summary:GetText():find("已保存") and controls.save.label:GetText()=="另存为")
+            row.scripts.OnClick(row)
+            menu[3].onClick()
+            assert(#s.OutfitList()==1 and s.Saved(outfit.key).items[14].guid=="carrot" and row.piece:GetText():find("饰品2"))
+            controls.clear.scripts.OnClick(controls.clear)
+            assert(#s.OutfitList(true)==0 and not s.Context().profile.pins.mount)
+            s.Scan,G.UI.ShowDropdown,IsShiftKeyDown,ItemLocation,C_Item.GetItemGUID=scan,dropdown,shift,loc,readGUID
+        end
         controls.special.scripts.OnClick(controls.special)
         assert(controls.title:GetText():find("特攻") and controls.search:IsShown())
+        assert(not controls.defense:IsShown() and not controls.defenseText:IsShown())
         local entries,dropdown=nil,G.UI.ShowDropdown
         G.UI.ShowDropdown=function(_,rows) entries=rows end
         controls.resistance.scripts.OnClick(controls.resistance)

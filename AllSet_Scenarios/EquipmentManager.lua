@@ -77,6 +77,9 @@ local function prepare(binding,target)
     local mask,parts,count,omitted={},{},0,0
     for slot=1,19 do
         local item=S.slotIndex[slot] and items[slot]
+        if binding.pendingSync and item and ignored[slot] then
+            return nil,"同名角色方案忽略了所选部位，请换个名称保存或先在 C 键调整忽略设置。"
+        end
         mask[slot]=not item or ignored[slot]==true
         if not item and old[slot] and not ignored[slot] then omitted=omitted+1 end
         local guid="-"
@@ -233,13 +236,23 @@ function S.SavingTalent() return verifying==true end
 
 -- There is one save operation for the UI. Capture what is actually worn,
 -- write the chosen native set, and bind only the confirmed result.
-function S.SaveGroup(inv,group,name,icon,confirmed,asNew)
+function S.SaveGroup(inv,group,name,icon,confirmed,asNew,sync)
     if verifying then return false,"正在核对角色装备方案，请稍候。" end
     group=group or inv.ctx.group
     local snapshot,reason=S.CaptureGroup(inv,group)
     if not snapshot then return false,reason end
     local db=S.DB()
     local prior=db.groups[group]
+    if sync then
+        if group~=inv.ctx.group or not prior or not prior.pendingSync then return false,"天赋方案已改变，请刷新。" end
+        for slot,ref in pairs(prior.items) do
+            local worn=snapshot.items[slot]
+            if not worn or worn.id~=ref.id or worn.guid~=ref.guid then
+                return false,"请先穿齐已保存的天赋方案，再同步到 C 键。"
+            end
+        end
+        snapshot.items,snapshot.pendingSync=prior.items,true
+    end
     if not asNew and S.MissingSet(prior) then
         asNew,name,icon=true,name or prior.name,icon or prior.icon
     end

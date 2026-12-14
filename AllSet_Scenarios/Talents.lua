@@ -196,6 +196,62 @@ function S.BindingPlan(inv,binding,flags)
     return plan
 end
 
+-- Editing another group never uses the live equipment flyout or writes the
+-- current group's clothes to a native set. Keep only item references in drafts.
+function S.InactivePlan(inv,binding,draft)
+    local items,why
+    if draft then
+        items=draft.items
+    elseif binding and binding.id~=nil then
+        local set,err=S.ManagerSetInfo(binding.id)
+        if set and set.name==binding.name then
+            items,why=S.ManagerContents(binding.id,binding.copies)
+            if items and set.equipped then
+                for slot,item in pairs(items) do
+                    local worn=inv.worn[slot]
+                    if worn and worn.id==item.id then item.guid=worn.guid end
+                end
+            end
+        else why=err or "角色方案已改变，请重新导入。" end
+    elseif binding then
+        items=binding.items
+    else
+        items={}
+        for slot,item in pairs(inv.worn) do items[slot]={id=item.id,guid=item.guid} end
+    end
+    local p=S.BindingPlan(inv,{items=items or {}},{permanent=true,manual=true,otherGroup=true})
+    if not items then
+        p.blocked[1]=why or "暂时无法读取角色方案。"
+        p.unreadable=true
+    end
+    p.editing=true
+    return p
+end
+
+function S.SaveInactive(inv,group,prior,items,name,icon)
+    if not Valid(inv.ctx) or inv.ctx.group~=S.Group() or group==inv.ctx.group or not editable(inv.ctx,group)
+        or S.DB().groups[group]~=prior then return false,"天赋或绑定已改变，请重新选择。" end
+    if InCombatLockdown() or UnitAffectingCombat and UnitAffectingCombat("player") or S.Busy() or S.SavingTalent() or next(S.Originals()) then
+        return false,"请等脱战、换装完成并还原临时装备。" end
+    local check=S.InactivePlan(inv,nil,{items=items})
+    if check.blocked[1] then return false,check.blocked[1] end
+    local snapshot,count={},0
+    for _,slot in ipairs(G.inventorySlots) do
+        if items[slot] then
+            local item=check.changes[slot] or inv.worn[slot]
+            if not item or not item.guid or item.locked or item.id~=items[slot].id then
+                return false,Slot(slot).."已变化，请重新选择。"
+            end
+            snapshot[slot]={id=item.id,guid=item.guid}
+            count=count+1
+        end
+    end
+    if count==0 then return false,"请至少选择一件装备。" end
+    S.DB().groups[group]={items=snapshot,count=count,label=name,icon=icon,enabled=true,pendingSync=true}
+    if S.OnTalentBindingChanged then S.OnTalentBindingChanged(group) end
+    return true,("已保存并启用天赋 %d 的方案。切换并穿齐后可同步到 C 键。"):format(group)
+end
+
 function S.GroupPlan(inv)
     local binding = Valid(inv.ctx) and S.DB().groups[inv.ctx.group]
     if not binding or binding.enabled~=true or S.MissingSet and S.MissingSet(binding) then return end

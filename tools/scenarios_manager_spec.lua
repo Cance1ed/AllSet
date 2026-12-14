@@ -224,6 +224,25 @@ assert(not S.Saved("group:2"))
 sets[0]={name="新的套装",icon=555,items={},ignored={}}
 S.CheckTalentBindings()
 assert(not S.Saved("group:2") and S.Saved("group:1").enabled)
+-- A saved edit of the opposite group is immediately usable. Syncing after
+-- activation must not add unrelated clothing or write a different copy.
+local beforeSync=writes
+S.TalentGroupInfo=function() return {available=true} end
+local altPrior=db.groups[2]
+local edit={[1]={id=93,guid="other"}}
+assert(S.SaveInactive(inv,2,altPrior,edit,"副天赋",666))
+assert(db.groups[2].enabled and db.groups[2].pendingSync and writes==beforeSync)
+assert(not S.SaveInactive(inv,2,altPrior,edit,"过期",666))
+local base=db.groups[1]
+ctx.group=2
+S.Group=function() return ctx.group end
+assert(S.GroupPlan(inv).changes[1].guid=="other")
+assert(not S.SaveGroup(inv,2,"副天赋",666,nil,false,true) and writes==beforeSync)
+worn[1],other.slot,other.bag,other.index=other,1,nil,nil
+sets={}
+assert(S.SaveGroup(inv,2,"副天赋",666,nil,false,true))
+assert(writes==beforeSync+1 and sets[1].items[1]==93 and sets[1].ignored[5] and db.groups[1]==base)
+assert(db.groups[2].id==1 and not db.groups[2].pendingSync)
 C_EquipmentSet=nil
 assert(#S.ManagerSets()==0 and not S.ExportGroup(ctx))
 print("scenarios_manager_spec: ok")

@@ -324,6 +324,263 @@ settle()
 assert(swaps==0,"do not equip an unsaved riding recommendation")
 assert(scans==0,"no matching enabled preset should require no inventory scan")
 S.Scan=realScan
+-- Upgrade an existing 2.5.0 pin even with an empty saved-outfit list.
+-- The other trinket slot has a higher-value desert candidate in the bag.
+local function ride(value)
+    mounted=value
+    handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+    settle()
+end
+ride(false)
+local profile=S.Context().profile
+profile.pins.mount={[13]="carrot"}
+-- A frame-based clock lets us check actual timer deadlines, including bursts
+-- of ordinary bag events arriving around a higher-priority scene transition.
+local function timed(run)
+    local after,gameTime=C_Timer.After,GetTime
+    local clock,pending=0,{}
+    GetTime=function() return clock end
+    C_Timer.After=function(delay,fn)
+        pending[#pending+1]={at=clock+math.max(.016,delay),fn=fn}
+    end
+    local function advance(seconds)
+        local target=clock+seconds
+        for i=1,80 do
+            table.sort(pending,function(a,b) return a.at<b.at end)
+            if not pending[1] or pending[1].at>target then clock=target;return end
+            local t=table.remove(pending,1)
+            clock=t.at
+            t.fn()
+        end
+        error("timer loop")
+    end
+    run(advance)
+    advance(3)
+    assert(#pending==0 and not S.Busy())
+    C_Timer.After,GetTime=after,gameTime
+end
+timed(function(advance)
+    handler(nil,"PLAYER_TARGET_CHANGED")
+    mounted=true
+    handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+    handler(nil,"BAG_UPDATE_DELAYED")
+    handler(nil,"PLAYER_FLAGS_CHANGED","player")
+    advance(.020)
+    assert(swaps==1 and S.Busy(),"mount should start the swap next frame despite event bursts")
+    gear[13].locked=true
+    handler(nil,"PLAYER_EQUIPMENT_CHANGED",13)
+    advance(.020)
+    assert(S.Busy() and S.DB().swapPending,"a locked slot is not confirmed")
+    gear[13].locked=false
+    handler(nil,"PLAYER_EQUIPMENT_CHANGED",13)
+    handler(nil,"PLAYER_EQUIPMENT_CHANGED",13)
+    advance(.020)
+    assert(not S.Busy() and not S.DB().swapPending,"confirm on the next frame when the slot changes")
+end)
+assert(swaps==1 and gear[13].guid=="carrot" and gear[14].guid=="second","mount should equip the pinned carrot only")
+local pinKey=S.DB().selected
+assert(S.Saved(pinKey).enabled and S.Saved(pinKey).count==1 and S.Saved(pinKey).items[13].guid=="carrot")
+assert(S.DB().managed.outfitKey==pinKey and #S.OutfitList()==1)
+local stats,unrelated=C_Item.GetItemStats,0
+function C_Item.GetItemStats(link)
+    if link==bag[3].link then unrelated=unrelated+1 end
+    return stats(link)
+end
+local profileTwo={profileID="2/ROGUE:assassination",profile={pins={}},tags={mount=true},group=2}
+assert(not S.CanAutoUse(profileTwo,pinKey),"do not leak pinned gear to a different talent group")
+local otherKey=S.SaveOutfit(S.Scan(S.Context()),S.Plan(S.Scan(S.Context()),"mount"),"另一套",123,true,"mount")
+settle()
+assert(otherKey and swaps==1 and gear[14].guid=="second","the higher-scoring set must not override explicit pins")
+assert(S.RemoveSaved(otherKey))
+unrelated=0
+timed(function(advance)
+    mounted=false
+    handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+    handler(nil,"BAG_UPDATE_DELAYED")
+    advance(.020)
+    assert(swaps==2 and gear[13].guid=="base","dismount should start restoring next frame")
+    advance(.055)
+    assert(not S.Busy(),"a missing equipment event should not impose the old per-item delay")
+end)
+assert(swaps==2 and gear[13].guid=="base" and gear[14].guid=="second" and not next(S.Originals()))
+assert(unrelated==0,"dismount should skip stats and tooltips for unrelated bag items")
+local held=bag[1]
+bag[1]=item(11122,"another-carrot")
+ride(true)
+assert(swaps==2 and gear[13].guid=="base","never substitute a different copy for a missing pin")
+assert(unrelated==0,"a saved mount outfit should skip unrelated bag items")
+C_Item.GetItemStats=stats
+ride(false)
+bag[1]=held
+assert(S.EnableSaved(pinKey,false))
+ride(true)
+assert(swaps==2 and #S.OutfitList()==0,"disabled pins must not be silently re-enabled")
+ride(false)
+assert(S.SetRidingPins(S.Scan(S.Context()),{[14]="carrot"}))
+assert(S.Saved(pinKey).enabled and S.Saved(pinKey).items[14] and not S.Saved(pinKey).items[13] and #S.OutfitList()==1)
+S.SetAutomatic(false)
+ride(true)
+assert(swaps==2,"manual mode never auto-equips the pin")
+S.SetAutomatic(true)
+settle()
+assert(swaps==3 and gear[13].guid=="base" and gear[14].guid=="carrot")
+ride(false)
+assert(swaps==4 and gear[14].guid=="second")
+-- A selected enemy can move into range without any target-change event.
+do
+    local attack,dead,player,read=UnitCanAttack,UnitIsDeadOrGhost,UnitIsPlayer,C_Item.IsItemInRange
+    local near,valid,corpse,watch,probes=false,true,false,nil,0
+    local hud,shown,notice=S.RefreshHUD
+    function S.RefreshHUD() shown=S.HUDState().scene end
+    function S.ShowSwapNotice(p) notice=p end
+    function UnitCanAttack(_,unit) return unit=="target" and valid end
+    function UnitIsPlayer(unit) return unit=="target" end
+    function UnitIsDeadOrGhost(unit) return unit=="target" and corpse end
+    function C_Item.IsItemInRange(id,unit)
+        assert((id==9606 or id==9618) and unit=="target" and not combat)
+        probes=probes+1
+        return near
+    end
+    function C_Timer.NewTicker(interval,fn)
+        assert(not watch and interval>=.05 and interval<=.15)
+        watch={tick=fn,Cancel=function(self) assert(self==watch);watch=nil end}
+        return watch
+    end
+    local start=swaps
+    ride(true)
+    assert(not watch and probes==0 and gear[14].guid=="carrot","active defense is opt-in")
+    local secret=issecretvalue
+    function issecretvalue(v) return v=="protected" end
+    near="protected"
+    assert(S.DefenseRange()==nil,"a hidden range cannot be treated as a distance")
+    near,valid=false,"protected"
+    assert(S.DefenseRange()==nil,"hidden attackability cannot end the hold")
+    valid,corpse=true,"protected"
+    assert(S.DefenseRange()==nil,"hidden target state must not trigger a swap")
+    issecretvalue,corpse=secret,false
+    timed(function(advance)
+        S.SetActiveDefense(true)
+        advance(.1)
+        assert(watch and probes>0 and swaps==start+1,"watch a distant target without restoring")
+        local n=0
+        S.Scan=function(...) n=n+1;return realScan(...) end
+        for i=1,5 do watch.tick();advance(.1) end
+        assert(n==0,"range polling should not rescan gear")
+        S.Scan=realScan
+        near=true
+        watch.tick()
+        advance(.020)
+        assert(swaps==start+2 and gear[14].guid=="second" and mounted,"restore before dismount")
+        advance(.1)
+        assert(not next(S.Originals()) and S.HUDState().scene=="主动防御")
+        assert(notice.restore and notice.activeDefense and shown=="主动防御")
+        handler(nil,"BAG_UPDATE_DELAYED")
+        advance(.4)
+        near=false
+        watch.tick()
+        advance(1.8)
+        near=true
+        watch.tick()
+        advance(.4)
+        assert(swaps==start+2,"do not flap at the range boundary")
+        near=nil
+        watch.tick()
+        advance(2.1)
+        watch.tick()
+        assert(swaps==start+2,"unknown distance must not cancel protection")
+        near=false
+        watch.tick()
+        advance(2.1)
+        watch.tick()
+        advance(.15)
+        assert(gear[14].guid=="carrot" and swaps==start+3,"resume only after two clear seconds")
+        valid=false
+        near=true
+        handler(nil,"PLAYER_TARGET_CHANGED")
+        advance(.1)
+        assert(not watch and gear[14].guid=="carrot","ignore friendly targets")
+        valid,corpse=true,true
+        handler(nil,"PLAYER_TARGET_CHANGED")
+        advance(.1)
+        assert(not watch and gear[14].guid=="carrot","ignore dead targets")
+        corpse=false
+        handler(nil,"PLAYER_TARGET_CHANGED")
+        advance(.1)
+        assert(watch and gear[14].guid=="second","immediately handle a new close target")
+        mounted=false
+        handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+        advance(.15)
+        assert(not watch and gear[14].guid=="second")
+        mounted=true
+        handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+        advance(.15)
+        assert(watch and swaps==start+4,"mounting beside a target must not briefly equip riding gear")
+        assert(shown=="主动防御","show the protective state even when no gear move was needed")
+        S.SetActiveDefense(false)
+        advance(.15)
+        assert(not watch and gear[14].guid=="carrot")
+        near=false
+        S.SetActiveDefense(true)
+        advance(.1)
+        combat,near=true,true
+        handler(nil,"PLAYER_REGEN_DISABLED")
+        advance(.5)
+        assert(not watch and gear[14].guid=="carrot","stop watching during combat")
+        combat=false
+        handler(nil,"PLAYER_REGEN_ENABLED")
+        advance(.15)
+        assert(watch and gear[14].guid=="second","recheck a nearby target on leaving combat")
+        valid=false
+        handler(nil,"PLAYER_TARGET_CHANGED")
+        advance(2.1)
+        watch.tick()
+        advance(.15)
+        assert(not watch and gear[14].guid=="carrot","release and stop polling after clearing the target")
+        valid=true
+        S.SetAutomatic(false)
+        S.SetActiveDefense(true)
+        advance(.5)
+        assert(not watch and gear[14].guid=="carrot","manual mode must ignore nearby targets")
+        S.SetActiveDefense(false)
+    end)
+    ride(false)
+    assert(gear[14].guid=="second" and not watch)
+    S.SetAutomatic(true)
+    settle()
+    -- An attackable creature closes the gap between two slot confirmations.
+    local creature,name=UnitCreatureType,UnitName
+    function UnitIsPlayer() return false end
+    function UnitCreatureType() return "野兽",1 end
+    function UnitName() return "测试目标" end
+    assert(S.SetRidingPins(S.Scan(S.Context()),{[13]="carrot",[14]="rose"}))
+    settle()
+    timed(function(advance)
+        local before=swaps
+        near,mounted=false,true
+        S.SetActiveDefense(true)
+        handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+        advance(.02)
+        assert(watch and S.Busy() and gear[13].guid=="carrot")
+        near=true
+        advance(.18)
+        assert(swaps==before+2 and gear[13].guid=="base" and gear[14].guid=="second")
+        assert(notice.restore and notice.activeDefense and not next(S.Originals()))
+        mounted=false
+        handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+        advance(.2)
+        S.SetActiveDefense(false)
+    end)
+    assert(not watch)
+    UnitCreatureType,UnitName=creature,name
+    UnitCanAttack,UnitIsDeadOrGhost,UnitIsPlayer,C_Item.IsItemInRange=attack,dead,player,read
+    S.RefreshHUD,S.ShowSwapNotice=hud,nil
+    C_Timer.NewTicker=nil
+    swaps=start
+end
+assert(S.RemoveSaved(pinKey) and not profile.pins.mount)
+ride(true)
+assert(swaps==4 and not S.Saved(pinKey))
+swaps=0
 local rideInv=S.Scan(S.Context())
 local riding=S.SaveOutfit(rideInv,S.Plan(rideInv),"骑速",123,false,"mount")
 settle()
@@ -356,9 +613,13 @@ assert(swaps==4 and gear[13].guid=="base" and gear[14].guid=="second")
 assert(#notices==2 and notices[2].plan.restore and notices[2].count==2)
 S.DB().groups[2]={items={[14]={id=999,guid="group2"}},count=1,enabled=true}
 group=2
-handler(nil,"ACTIVE_TALENT_GROUP_CHANGED")
-handler(nil,"PLAYER_TALENT_UPDATE")
-settle()
+timed(function(advance)
+    handler(nil,"ACTIVE_TALENT_GROUP_CHANGED")
+    handler(nil,"PLAYER_TALENT_UPDATE")
+    handler(nil,"BAG_UPDATE_DELAYED")
+    advance(.020)
+    assert(swaps==5 and gear[14].guid=="group2","equip next frame once the new group is active")
+end)
 assert(swaps==5 and gear[14].guid=="group2" and not next(S.Originals()))
 assert(hudRefreshes>0 and S.HUDState().entries[1].active)
 local saved=S.SaveOutfit(S.Scan(S.Context()),nil,"副天赋备份",123,true)
@@ -399,8 +660,49 @@ function UnitAffectingCombat() return false end
 handler(nil,"PLAYER_REGEN_ENABLED")
 settle()
 assert(swaps==start+2 and not next(S.Originals()))
--- Disabling automatic riding puts the original pieces back once.
 S.SetAutomatic(true)
+settle()
+-- The first of two pieces is still awaiting confirmation at dismount.
+-- It should be restored without ever sending the second request.
+timed(function(advance)
+    local old13,old14=gear[13].guid,gear[14].guid
+    mounted=true
+    handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+    advance(.020)
+    assert(S.Busy() and swaps==start+3)
+    mounted=false
+    handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+    advance(.090)
+    assert(swaps==start+4 and gear[13].guid==old13 and gear[14].guid==old14,"restore promptly on a quick dismount")
+end)
+assert(not next(S.Originals()))
+start=start+2
+-- Some clients report the display change before the mount flag flips, or
+-- leave the combat flag set for the first frame after leaving lockdown.
+timed(function(advance)
+    handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+    advance(.04)
+    assert(swaps==start+2)
+    mounted=true
+    advance(.25)
+    assert(swaps==start+4 and not S.Busy(),"a late mount flag should not lose the swap")
+    combat=true
+    mounted=false
+    handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+    advance(.05)
+    assert(swaps==start+4)
+    combat=false
+    local inCombat=UnitAffectingCombat
+    UnitAffectingCombat=function() return true end
+    handler(nil,"PLAYER_REGEN_ENABLED")
+    advance(.04)
+    assert(swaps==start+4)
+    UnitAffectingCombat=inCombat
+    advance(.25)
+    assert(swaps==start+6 and not next(S.Originals()),"resume when the combat flag clears")
+end)
+start=start+4
+-- Disabling automatic riding puts the original pieces back once.
 mounted=true
 handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
 settle()
@@ -468,6 +770,18 @@ assert(gear[14].guid=="second" and not next(S.Originals()),"a set bonus change m
 dofile("AllSet_Scenarios/EquipmentManager.lua")
 dofile("AllSet_Scenarios/TalentGroups.lua")
 function GetNumSpecGroups() return 2 end
+do
+    local count=swaps
+    local other=S.DB().groups[2]
+    local changes={[14]={id=999,guid="group2"}}
+    assert(S.SaveInactive(S.Scan(S.Context()),1,S.DB().groups[1],changes,"主天赋",123))
+    settle()
+    assert(gear[14].guid=="second" and swaps==count and S.DB().groups[2]==other)
+    group=1;handler(nil,"ACTIVE_TALENT_GROUP_CHANGED");settle()
+    assert(gear[14].guid=="group2" and swaps==count+1)
+    group=2;handler(nil,"ACTIVE_TALENT_GROUP_CHANGED");settle()
+    assert(gear[14].guid=="second" and swaps==count+2)
+end
 local sets={[0]={name="战斗",icon=1001,ids={[14]=999},ignored={}}}
 local skip={}
 C_EquipmentSet={
@@ -536,7 +850,13 @@ flightPlan.automatic=true
 assert(not S.Execute(flightPlan,true) and swaps==initial+2)
 assert(#notices==3,"blocked changes must not display success")
 refused=true
-assert(S.Run(flightPlan,true,false))
-settle()
+timed(function(advance)
+    assert(S.Run(flightPlan,true,false))
+    handler(nil,"PLAYER_EQUIPMENT_CHANGED",14)
+    advance(1.9)
+    assert(S.Busy() and swaps==initial+3,"keep waiting for a slow server without resending the move")
+    advance(.10)
+    assert(not S.Busy(),"an unconfirmed move must still time out")
+end)
 assert(#notices==3,"a rejected move must not display success")
 print("scenarios_swap_spec: ok")

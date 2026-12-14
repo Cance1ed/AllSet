@@ -5,6 +5,7 @@ G.Tabs.scenarios=M
 local f,inv,plan,focus,risk,consent,savedKey,slot
 local section,page,filter,query,warning,comparison="talent",1,"match","",1,false
 local targetGroup,activeGroup,encounter
+local draft
 local tabs={{"talent","天赋换装"},{"mount","野外骑速"},{"special","特攻配装"},{"resistance","元素抗性"},{"saved","我的方案"}}
 local resistFilters={{"match","全部抗装"},{"owned","已持有"},{"missing","待获取"}}
 local filters={{"match","当前类型"},{"goal","专精目标装"},{"all","全部特攻"},{"owned","穿戴与背包"},{"bis","专精 BiS"},{"raid","团本掉落"},{"world","全服装备"}}
@@ -135,6 +136,10 @@ end
 local function activateTalent(group)
     if section~="talent" or S.SavingTalent() then return end
     if group==S.Group() then return selectTalent(group) end
+    if draft and draft.group==group then
+        selectTalent(group)
+        return S.Notify("有未保存的换选，请先保存或撤销修改。")
+    end
     local _,message=S.ActivateTalentGroup(group)
     S.Notify(message)
 end
@@ -226,16 +231,24 @@ local function pinMenu(self)
     if tag=="mount" and section~="mount" then return S.Notify("请在「野外骑速」中指定骑速装备。") end
     local profile=inv.ctx.profile
     local pins=profile.pins[tag] or {}
-    local entries={{text=S.TagLabel({tag}).." · 指定位置",isHeader=true}}
+    local entries={{text=tag=="mount" and "指定即保存并启用骑速方案" or S.TagLabel({tag}).." · 指定位置",isHeader=true}}
     for _,index in ipairs(item.indices) do
         local slot=G.inventorySlots[index]
         if not item.slot or item.slot==slot then
             local checked=pins[slot]==item.guid
             entries[#entries+1]={text=(checked and "取消指定 · " or "指定 · ")..G.shortSlots[index],checked=checked,onClick=function()
-                for s,guid in pairs(pins) do if guid==item.guid then pins[s]=nil end end
-                if not checked then pins[slot]=item.guid end
-                profile.pins[tag]=pins
-                if profile.preferred then profile.preferred[tag]=nil end
+                if not inv or profile~=inv.ctx.profile or S.Busy() or InCombatLockdown() then return end
+                local updated={}
+                for s,guid in pairs(pins) do if guid~=item.guid then updated[s]=guid end end
+                if not checked then updated[slot]=item.guid end
+                if tag=="mount" then
+                    if section~="mount" then return end
+                    local ok,why=S.SetRidingPins(inv,updated)
+                    if not ok then return S.Notify(why) end
+                else
+                    profile.pins[tag]=updated
+                    if profile.preferred then profile.preferred[tag]=nil end
+                end
                 focus,risk,page=tag,nil,1
                 refresh()
             end}
@@ -257,6 +270,10 @@ local function previewInventory(data)
     return setmetatable({ctx=ctx},{__index=data})
 end
 local function buildPlan(data)
+    if section=="talent" and targetGroup~=data.ctx.group then
+        if draft and (draft.group~=targetGroup or draft.prior~=S.DB().groups[targetGroup]) then draft=nil end
+        return S.InactivePlan(data,S.Saved(currentKey()),draft)
+    end
     if not isGuide() then
         local p=S.SavedPlan(data,currentKey(),true)
         if p then return p end
@@ -264,6 +281,16 @@ local function buildPlan(data)
     end
     local preview=previewInventory(data)
     local pins,key=S.Preferred(preview.ctx,focus)
+    if section=="mount" and not key then
+        local riding,why=S.RidingSelection(preview,true)
+        if why then
+            local blocked=S.CheckOutfit(preview,{},{mount=true})
+            blocked.blocked[1]=why
+            return blocked
+        end
+        key=riding
+    end
+    if section=="mount" and key then return S.SavedPlan(preview,key,true) end
     local p=S.Plan(preview,focus,pins or S.Pins(preview.ctx,focus))
     p.ctx,p.outfitKey=data.ctx,key
     if risk and p.risk then
@@ -288,7 +315,10 @@ end
 
 local function apply()
     if not plan or InCombatLockdown() or S.Busy() then return S.Notify("请等脱战或换装完成。") end
-    if section=="talent" and targetGroup~=S.Group() then return S.Notify("请先点击对应图标切换天赋。") end
+    if section=="talent" and targetGroup~=S.Group() then
+        draft=nil
+        return refresh()
+    end
     local now=S.Scan(S.Context())
     local fresh=buildPlan(now)
     local signature=fingerprint(fresh)
@@ -385,6 +415,26 @@ local function save(editing)
     S.EditOutfit(f.parent,opts)
 end
 
+local function saveOther(ctx,group,prior)
+    local info=S.TalentGroupInfo(group)
+    local title="天赋 "..group.." · "..info.name
+    local selection=plan.boundItems
+    local originalDraft=draft
+    if plan.blocked[1] then return S.Notify(plan.blocked[1]) end
+    S.EditOutfit(f.parent,{talent=true,title="保存到"..title,saveText="保存并启用",
+        name=prior and (prior.label or prior.name) or title,icon=prior and S.OutfitIcon(prior) or info.icon,
+        hint="保存在 All Set，当前穿戴不变。切换天赋并穿齐后，可同步到 C 键。",
+        onSave=function(name,icon)
+            if draft~=originalDraft or not validTarget(ctx,group,prior) then return false,"天赋或方案已改变，请重新保存。" end
+            local ok,msg=S.SaveInactive(S.Scan(S.Context()),group,prior,selection,name,icon)
+            if not ok then return false,msg end
+            draft=nil
+            S.Notify(msg)
+            refresh()
+            return true
+        end})
+end
+
 local function saveTalent(asNew)
     if section~="talent" or S.Busy() or S.SavingTalent() or InCombatLockdown() then return end
     local ctx,group=inv.ctx,targetGroup
@@ -392,6 +442,8 @@ local function saveTalent(asNew)
     local prior=S.DB().groups[group]
     local rebuild=not asNew and S.MissingSet(prior)
     if ctx.group~=S.Group() then return refresh() end
+    if group~=ctx.group and (draft or S.Saved(currentKey())) then return saveOther(ctx,group,prior) end
+    local sync=prior and prior.pendingSync and plan.count==0 and not plan.blocked[1]
     -- The preview can still belong to the preceding equipment event.
     local latest=S.Scan(S.Context())
     if latest.ctx.group~=ctx.group then return refresh() end
@@ -405,7 +457,7 @@ local function saveTalent(asNew)
             local a,b=snapshot.items[s],fresh.worn[s]
             if (a and a.guid)~=(b and b.guid) then return false,"穿戴已改变，请重新保存。" end
         end
-        local ok,message,update=S.SaveGroup(fresh,group,name,icon,token,asNew or rebuild)
+        local ok,message,update=S.SaveGroup(fresh,group,name,icon,token,asNew or rebuild,sync)
         if update then
             local function confirm()
                 local saved,why=commit(name,icon,update)
@@ -436,7 +488,7 @@ local function saveTalent(asNew)
     editorOptions={talent=true,title=asNew and "另存为角色方案" or "保存到角色装备管理",
         name=rebuild and prior.name or not asNew and prior and (prior.label or prior.name) or title,
         icon=rebuild and prior.icon or prior and S.OutfitIcon(prior) or info.icon,
-        hint=("将身上 %d 件装备保存到 C 键，绑定到%s并启用。输入已有名称可确认覆盖。"):format(snapshot.count,title),
+        hint=("将身上 %d 件装备保存到 C 键，绑定到%s并启用。输入已有名称可确认覆盖。"):format(sync and prior.count or snapshot.count,title),
         onSave=function(name,icon)return commit(name,icon)end}
     S.EditOutfit(f.parent,editorOptions)
 end
@@ -467,7 +519,21 @@ local function listEntries()
                 if matchesSlot(r) then list[#list+1]=r end
             end
         end
-    elseif section=="talent" and targetGroup==inv.ctx.group then
+    elseif section=="talent" and plan.editing then
+        for i,s in ipairs(G.inventorySlots) do
+            if not slot or slot==s then
+                local ref=plan.boundItems[s]
+                local item=ref and (ref.guid and inv.byGuid[ref.guid] or not ref.guid and (inv.owned[ref.id] or {})[1])
+                local changed=draft and draft.edited[s]
+                local worn=inv.worn[s]
+                local status=not ref and "忽略" or not item and "未找到" or changed and "待保存"
+                    or item.slot==s and "身上" or "背包"
+                list[#list+1]={slot=s,piece=G.shortSlots[i],item=item,id=ref and ref.id,preview=true,changed=changed,
+                    name=item and item.name or ref and S.ItemName(ref.id) or "不更换此部位",status=status,
+                    effect=not ref and "切换后保留原穿戴" or "当前穿戴  ·  "..(worn and worn.name or "空位")}
+            end
+        end
+    elseif section=="talent" then
         -- Active talent edits always start from what the player is wearing.
         -- Saved pieces are comparison text, never a substitute for live items.
         local binding=S.Saved(currentKey())
@@ -517,6 +583,42 @@ local function listEntries()
     end
     return list
 end
+local function pickOther(s,anchor)
+    if section~="talent" or not inv or not plan or not plan.editing or not S.slotIndex[s] or S.Busy()
+        or InCombatLockdown() or S.SavingTalent() or inv.ctx.group~=S.Group() then return end
+    if plan.unreadable then return S.Notify(plan.blocked[1]) end
+    local ctx,group,prior=inv.ctx,targetGroup,S.DB().groups[targetGroup]
+    local selected=plan.boundItems[s]
+    local entries={{text="天赋 "..group.." · "..G.shortSlots[S.slotIndex[s]].."   仅修改方案",isHeader=true}}
+    local function assign(item)
+        if not validTarget(ctx,group,prior) or S.Busy() or InCombatLockdown() or S.SavingTalent() then
+            return S.Notify("天赋或状态已改变，请重新选择。")
+        end
+        if not draft then
+            draft={group=group,prior=prior,items={},edited={}}
+            for k,v in pairs(plan.boundItems) do draft.items[k]={id=v.id,guid=v.guid} end
+        end
+        draft.items[s]=item and {id=item.id,guid=item.guid} or nil
+        draft.edited[s]=true
+        refresh()
+    end
+    local function add(item,where)
+        if not item or not item.guid then return end
+        local icon=item.icon and ("|T"..item.icon..":16:16|t ") or ""
+        entries[#entries+1]={text=icon..(item.link or item.name),sub=where,
+            checked=selected and (selected.guid and selected.guid==item.guid or not selected.guid and selected.id==item.id),
+            onClick=function() assign(item) end}
+    end
+    add(inv.worn[s],"当前穿戴")
+    for _,item in ipairs(inv.bags) do
+        if not item.bindRisk and S.Eligible(item,s,ctx,true) then
+            add(item,("背包 %d · %d"):format(item.bag,item.index))
+        end
+    end
+    entries[#entries+1]={text="忽略此部位",sub="换装时保留",checked=not selected,onClick=function()assign(nil)end}
+    UI.ShowDropdown(anchor,entries,330)
+end
+
 local function makeRow(parent,i)
     local b=CreateFrame("Button",nil,parent)
     b:SetPoint("TOPLEFT",1,-(73+(i-1)*54))
@@ -542,7 +644,8 @@ local function makeRow(parent,i)
     b.change=UI.MakeButton(b,61,25,"换选","subtle")
     b.change:SetPoint("RIGHT",-11,0)
     b.change:SetScript("OnClick",function()
-        if not b.entry or section~="talent" or targetGroup~=S.Group() or S.Busy() or InCombatLockdown() then return end
+        if not b.entry or section~="talent" or inv.ctx.group~=S.Group() or S.Busy() or InCombatLockdown() then return end
+        if targetGroup~=S.Group() then S.HideItemTip(b);return pickOther(b.entry.slot,b.change) end
         if not f.host.OpenSlotPicker then return S.Notify("当前无法打开角色装备列表。") end
         S.HideItemTip(b)
         f.host:OpenSlotPicker(b.entry.slot)
@@ -566,8 +669,8 @@ showList=function()
     local list=listEntries()
     S.PaintScenarioSlots(f,inv,plan,section,slot,focus)
     local talent=section=="talent"
-    if not slot and talent then f.overview.label:SetText("角色当前穿戴") end
-    f.gearHeading:SetText(talent and (targetGroup==inv.ctx.group and "当前穿戴" or "已保存的装备") or "装备与效果")
+    if not slot and talent then f.overview.label:SetText(plan.editing and "天赋 "..targetGroup.." 配装预览" or "角色当前穿戴") end
+    f.gearHeading:SetText(talent and (plan.editing and "方案装备" or "当前穿戴") or "装备与效果")
     f.slotHeading:SetText(talent and "部位" or "排名  ·  部位")
     f.slotHeading:ClearAllPoints()
     f.slotHeading:SetPoint("TOPRIGHT",talent and -168 or -86,-56)
@@ -584,7 +687,7 @@ showList=function()
         local r=list[(page-1)*#rows+i]
         b.entry=r
         b.change:SetShown(talent and r~=nil)
-        b.change:SetEnabled(talent and targetGroup==inv.ctx.group and not S.Busy() and not InCombatLockdown())
+        b.change:SetEnabled(talent and not plan.unreadable and not S.Busy() and not InCombatLockdown() and not S.SavingTalent())
         b:SetShown(r~=nil)
         if r then
             b.piece:ClearAllPoints(); b.status:ClearAllPoints()
@@ -597,7 +700,9 @@ showList=function()
             local quality=S.DisplayQuality(r,b)
             b.icon:SetItem(r.id,item and item.link,icon or "Interface\\Icons\\INV_Chest_Chain_04",quality)
             local pin=false
-            for _,guid in pairs(pins or {}) do if item and item.guid==guid then pin=true end end
+            for pos,guid in pairs(pins or {}) do
+                if item and item.guid==guid then pin=pos; break end
+            end
             b.name:SetText((pin and not r.preview and "|cff64e3ce[指定]|r " or "")..r.name)
             b.name:SetTextColor(UI.QualityColor(quality or 1))
             local source=r.preview and r.source or S.Source(r)
@@ -609,7 +714,8 @@ showList=function()
             end
             b.progress:SetText(tag and progress(tag) or "")
             r.progressText=tag and (S.TagLabel({tag}).." · 已获部位 "..progress(tag).."（穿戴和背包）") or nil
-            b.piece:SetText((r.rank and ("BiS #"..r.rank.."    ") or "")..r.piece)
+            local piece=pin and not r.preview and G.shortSlots[S.slotIndex[pin]] or r.piece
+            b.piece:SetText((r.rank and ("BiS #"..r.rank.."    ") or "")..piece)
             b.status:SetText(r.status)
             if item and not r.changed then b.status:SetTextColor(0.44,0.91,0.78)
             else b.status:SetTextColor(1,0.81,0.47) end
@@ -617,7 +723,7 @@ showList=function()
         end
     end
     local empty=slot and "该部位暂无匹配装备，点击「全部部位」返回。"
-        or section=="talent" and "可导入已有方案，或点击天赋图标，切换后调整穿戴并保存。"
+        or section=="talent" and "可导入已有方案，或逐件换选并保存。"
         or section=="saved" and "点击「保存穿戴」创建方案，也可从骑速或特攻页保存。"
         or comparison and "当前没有需要替换的装备。"
         or section=="resistance" and "暂无匹配抗装，试试「全部抗装」或切换抗性。"
@@ -637,6 +743,8 @@ render=function()
     local list=guide and not comparison
     local talent=section=="talent"
     local inactive=talent and targetGroup~=ctx.group
+    if (f.host.onPickSlot~=nil)~=inactive and f.host.CloseSlotPicker then f.host:CloseSlotPicker() end
+    f.host.onPickSlot=inactive and pickOther or nil
     local saved=section=="saved"
     local resistance=section=="resistance"
     local school=S.Resistances[plan.resistance]
@@ -655,6 +763,9 @@ render=function()
     f.sync:SetShown(not talent)
     f.floor.label:SetText(("命中下限 %g%%"):format(ctx.floor))
     f.auto:SetChecked(db.auto==true,false)
+    f.defense:SetShown(section=="mount")
+    f.defenseText:SetShown(section=="mount")
+    f.defense:SetChecked(db.activeDefense==true,false)
     local showMode=not talent and not school and (S.FeatureEnabled("mount") or S.FeatureEnabled("special"))
     f.auto:SetShown(showMode)
     f.mode:SetShown(showMode)
@@ -686,9 +797,13 @@ render=function()
     f.toggle:SetShown(guide)
     f.toggle.label:SetText(comparison and "装备图鉴" or "替换清单")
     f.bind:SetShown(talent)
-    f.saveAs:SetShown(talent and current and current.id~=nil or false)
+    f.saveAs:SetShown(talent and not inactive and current and current.id~=nil or false)
     f.saveAs:SetEnabled(not busy and not S.SavingTalent())
     f.export:SetShown(talent)
+    local sync=talent and not inactive and current and current.pendingSync and plan.count==0 and not plan.blocked[1]
+    f.export.label:SetText(sync and "同步到C键" or "保存")
+    f.how:SetText(inactive and "换选只修改所选天赋的方案，不改变当前穿戴。"
+        or "点名称编辑，点图标切换天赋。保存后自动启用。")
     f.export:SetEnabled(talent and not busy and not S.SavingTalent())
     f.edit:SetShown(saved)
     f.edit:SetEnabled(current~=nil)
@@ -699,7 +814,8 @@ render=function()
     f.prefer:SetShown(saved and current and current.kind~="resistance" and current.tag~=nil or false)
     f.prefer:SetEnabled(enabled)
     f.prefer.label:SetText(pref and "取消首选" or "设为首选")
-    f.save.label:SetText(talent and "解除绑定" or saved and "保存穿戴" or "保存方案")
+    local riding=section=="mount" and S.Saved(plan.outfitKey)
+    f.save.label:SetText(talent and "解除绑定" or saved and "保存穿戴" or riding and "另存为" or "保存方案")
     f.save:SetEnabled(not busy and (not talent or current~=nil))
     f.clear:SetEnabled(focus and next(ctx.profile.pins[focus] or {})~=nil or false)
     f.alt:SetShown(guide and (plan.risk~=nil or risk or false))
@@ -716,15 +832,21 @@ render=function()
     local summary=plan.mount and "仅公共野外骑乘生效  ·  下马还原"
         or ("命中 %s → %s   基础分 %+.1f"):format(plan.hitBefore and ("%.1f%%"):format(plan.hitBefore) or "未知",
             plan.hitAfter and ("%.1f%%"):format(plan.hitAfter) or "未知",plan.delta)
-    if school then
+    if riding and riding.ridingProfile then
+        summary=riding.enabled and ("已保存并启用 · 仅换指定的 %d 个部位"):format(riding.count)
+            or "已停用 · 可在「我的方案」重新启用"
+    elseif school then
         summary=("装备%s %d → %d (%+d)   命中 %s"):format(school.short,plan.beforeResist,plan.afterResist,plan.gain,
             plan.hitAfter and ("%.1f%%"):format(plan.hitAfter) or "未知")
     elseif current and not enabled then summary="未启用  ·  仅可在本页手动应用" end
     f.summary:SetText(summary)
     local alerts=plan.blocked[1] and plan.blocked or plan.warnings
     warning=math.min(warning,math.max(1,#alerts))
-    local message=talent and S.MissingSet(db.groups[targetGroup]) and "原角色方案已移除或更名。点「保存」用当前穿戴重建，或重新导入。"
-        or inactive and ("预览天赋 "..targetGroup.." · 保存会记录身上的装备，启用天赋后可换选。")
+    local message=inactive and (plan.blocked[1] or draft and "修改待保存 · 保存后随天赋自动换装，当前穿戴不变。"
+            or current and "逐件换选后点「保存」，不影响当前天赋的穿戴。"
+            or "已用当前穿戴填入各部位，可直接换选并保存。")
+        or sync and "已穿齐 All Set 方案，点「同步到C键」保存到角色装备管理。"
+        or talent and S.MissingSet(db.groups[targetGroup]) and "原角色方案已移除或更名。点「保存」用当前穿戴重建，或重新导入。"
         or plan.blocked[warning]
         or talent and (not current and "默认显示身上装备。保存后同步到角色装备管理，随天赋自动换装。"
             or not enabled and "点「启用天赋方案」恢复原方案，或点「保存」更新穿戴。"
@@ -734,15 +856,20 @@ render=function()
         or school and (encounter and table.concat(encounter," · ") or "仅统计装备抗性，不含临时增益和套装加成。手动换上后可还原。")
         or showMode and S.Conflict(ctx)
         or saved and (pref and "已设为本专精的场景首选。" or "悬停屏幕上的图标可手动切换。")
-        or plan.mount and "只比较骑速，下马还原。"
+        or section=="mount" and db.activeDefense and (not db.auto and "切至自动挡后，主动防御才会生效。"
+            or S.defending and "主动防御中 · 暂停骑速换装，目标离开范围 2 秒后恢复。"
+            or "主动防御已开启 · 可攻击目标进入 10 码时提前还原装备。")
+        or riding and riding.ridingProfile and riding.enabled and (db.auto and "公共野外上马换装，下马还原。" or "当前为手动挡。开启自动挡后，上马时换装。")
+        or plan.mount and "指定部位即保存并启用。自动挡在公共野外上马换装，下马还原。"
         or filter=="goal" and "按特攻增益与专精排名选择，未计触发。"
         or "点击背包装备指定部位，悬停查看来源。"
     f.warning.text:SetText((#alerts>1 and ("[%d/%d] "):format(warning,#alerts) or "")..message)
     f.warning.text:SetTextColor(alerts[1] and 1 or 0.71,alerts[1] and 0.72 or 0.80,alerts[1] and 0.36 or 0.91)
-    f.apply.label:SetText(inactive and "请先切换天赋" or talent and "穿回已保存方案" or plan.warnings[1] and "查看风险并换装" or school and "手动换装" or "应用方案")
+    f.apply.label:SetText(inactive and "撤销修改" or talent and "穿回已保存方案" or plan.warnings[1] and "查看风险并换装" or school and "手动换装" or "应用方案")
     f.apply:SetKind("primary")
     f.apply:SetEnabled(not inactive and plan.count>0 and not plan.blocked[1] and not busy and
         (not plan.mount or ctx.tags.mount==true))
+    if inactive then f.apply:SetEnabled(draft~=nil and not busy) end
     f.restore:SetEnabled(next(S.Originals())~=nil and not busy)
     showList()
 end
@@ -777,7 +904,7 @@ local function showSection()
     end
     if enabled then return true end
     inv,plan,consent,f.guideRows,f.coverage=nil,nil,nil,nil,nil
-    for _,control in ipairs({f.select,f.savedMenu,f.floor,f.context,f.encounter,f.manual,f.target,f.how,f.mode,f.auto,f.sync}) do
+    for _,control in ipairs({f.select,f.savedMenu,f.floor,f.context,f.encounter,f.manual,f.target,f.how,f.mode,f.auto,f.sync,f.defense,f.defenseText}) do
         control:Hide()
     end
     S.PaintCurrentEquipment(f)
@@ -798,6 +925,7 @@ refresh=function(load)
     if section=="talent" or section=="saved" then S.CheckTalentBindings() end
     inv=S.Scan(S.Context(),load)
     if activeGroup~=inv.ctx.group or not targetGroup then
+        draft=nil
         activeGroup,targetGroup=inv.ctx.group,inv.ctx.group
         slot,consent,page,warning=nil,nil,1,1
         S.CloseOutfitEditor()
@@ -906,6 +1034,13 @@ function M.Build(parent)
     f.feature:SetPoint("LEFT",349,0)
     f.feature._tipBody="只影响当前角色。关闭后保留已存方案，暂停该功能的换装并隐藏菜单中的相关方案。"
     f.featureText=label(bar,389,11,146,12)
+    f.defense=UI.MakeSwitch(bar,S.SetActiveDefense)
+    f.defense:SetPoint("LEFT",466,0)
+    f.defense:SetHitRectInsets(-4,-125,-6,-6)
+    f.defense._tipTitle="主动防御 · 10 码"
+    f.defense._tipBody="自动挡在公共野外骑乘时生效。选中的可攻击目标进入约 10 码，提前穿回上马前的装备。目标离开范围、死亡或取消选中满 2 秒后，仍在骑乘就恢复骑速装。战斗中暂停换装。"
+    f.defenseText=label(bar,506,11,140,12)
+    f.defenseText:SetText("主动防御 · 10 码")
     f.select=UI.AddChevron(button(bar,437,6,112,"跟随场景",typesMenu))
     f.savedMenu=UI.AddChevron(button(bar,346,6,203,"选择已存方案",savedMenu))
     f.floor=UI.AddChevron(button(bar,555,6,120,"命中下限",hitMenu,"subtle"))
@@ -1022,7 +1157,12 @@ function M.Build(parent)
     f.next=bottom(10,34,">",function() page=page+1; showList() end,"subtle",47)
     f.alt=bottom(158,101,"风险方案",function()risk=not risk; warning=1; refresh()end)
     f.clear=bottom(158,101,"清空指定",function()
-        if focus then inv.ctx.profile.pins[focus]=nil; refresh() end
+        if not focus or not inv then return end
+        if section=="mount" then
+            local ok,why=S.SetRidingPins(inv,{})
+            if not ok then return S.Notify(why) end
+        else inv.ctx.profile.pins[focus]=nil end
+        refresh()
     end,"subtle")
     f.apply=bottom(10,140,"应用方案",apply,"primary")
     f.resumeTalent=bottom(158,115,"启用天赋方案",resumeTalent)

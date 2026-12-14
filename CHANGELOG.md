@@ -1,3 +1,25 @@
+# All Set 2.5.1
+
+## 中文
+
+- 主副天赋现在可以互相编辑配装。点另一栏天赋名称，使用左侧箭头或每行「换选」预览装备，支持撤销。没有方案时默认填入当前穿戴，保存后在 All Set 启用，当前穿戴不变。切换天赋并穿齐后，可同步到 C 键装备管理。
+- 野外骑速中指定装备部位后，会为当前天赋和专精保存并启用一套骑速方案。开启自动挡后，在公共野外上马只换指定部位，下马还原。例如将棍子上的胡萝卜指定到饰品 1，饰品 2 保持原样。
+- 自动识别 2.5.0 已指定的骑速装备。再次指定会更新同一套方案，取消最后一件或清空指定会移除该方案。原有的独立方案保留，手动挡不会自动换装。
+- 缩短上马、下马、切换天赋和脱战后的换装等待。背包和目标变化不会推迟换装，收到装备变化通知后会尽快核对实际穿戴。骑速换装时跳过背包中无关装备的属性读取。
+- 野外骑速新增「主动防御」，默认关闭。自动挡骑乘时，选中的可攻击目标进入约 10 码就提前穿回原装。目标离开范围、死亡或取消选中满 2 秒后，若仍在野外骑乘则恢复骑速装。战斗中暂停换装。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Edit either talent group's gear without switching talents. Select the other group's name and use the slot arrows or row buttons to preview changes. New outfits start with your current gear. Save to enable the outfit in All Set without changing what you wear. Once you switch talents and equip the outfit, you can sync it to the character's Equipment Manager.
+- Pinning riding gear now saves and enables an outfit for the current talent group and specialization. Automatic mode equips only pinned slots when mounting outdoors in the open world and restores them on dismount. Pinning Carrot on a Stick to Trinket 1 leaves Trinket 2 unchanged.
+- Existing riding pins from 2.5.0 are recognized automatically. Changing pins updates the same outfit. Clearing the last pin removes that outfit and keeps separately saved outfits intact. Manual mode still requires a click.
+- Mounting, dismounting, changing talent groups and leaving combat now take priority over bag and target updates. Gear changes trigger an early check of the equipped item. Riding swaps skip stat lookups for unrelated bag items.
+- Added an opt-in Active Defense switch for automatic riding outfits. Your pre-mount gear is restored when a selected, attackable target comes within about 10 yards. Riding gear resumes after two seconds out of range or without a live target if you are still mounted outdoors. Gear changes pause in combat.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.0
 
 ## 中文
