@@ -846,6 +846,31 @@ end
 checkNativeSlots(gear.pdSlots)
 click(gear.slotRows[8])
 assert(gear.back.label.text == "返回总览" and gear.rows[2]._cand and gear.rows[2]._cand.slotIndex==8)
+do
+    local original=G.lists[8]
+    local choices={}
+    for i=1,60 do
+        local row={}
+        for k,v in pairs(original[1]) do row[k]=v end
+        row.sortPct=i
+        choices[i]=row
+    end
+    G.lists[8]=choices
+    G.Tabs.gear.Refresh()
+    local first=gear.rows[1]._cand
+    local filter,model=G.GetFilteredCandidates,G.UI.RefreshPlayerModel
+    local sorts,models=0,0
+    G.GetFilteredCandidates=function(...)sorts=sorts+1;return filter(...)end
+    G.UI.RefreshPlayerModel=function(...)models=models+1;return model(...)end
+    local host=gear.listHost
+    for i=1,10 do host.scripts.OnMouseWheel(host,-1) end
+    assert(sorts==0 and models==0,"scroll only the filtered rows, without rebuilding the paper doll")
+    assert(first~=gear.rows[1]._cand)
+    G.GetFilteredCandidates,G.UI.RefreshPlayerModel=filter,model
+    G.lists[8]=original
+    G.Tabs.gear.Refresh()
+    assert(gear.rows[1]._cand==original[1])
+end
 click(gear.rows[1])
 click(gear.back)
 assert(gear.back.label.text == "查看清单" and G.IsItemInCart(belt,8))
@@ -1440,4 +1465,42 @@ do
     assert(not enabled and G.GetActiveTab() == "settings" and builds == 1)
     G.RefreshUI, G.GetScanButtonState = refreshUI, scanState
     print("PASS: settings independently gate lazy 3D models and the Beta tab on an existing character")
+end
+
+-- Keep high-frequency progress events off the data refresh path.
+do
+    local refresh,button,timeFn=G.RefreshUI,G.GetScanButtonState,GetTime
+    G.RefreshUI=G.draw
+    local status=upvalue(scanEvent,"SetStatus")
+    local builds,draws,clock=0,0,20
+    local build=G.BuildUnifiedShoppingList
+    G.BuildUnifiedShoppingList=function(...) builds=builds+1;return build(...) end
+    G.GetScanButtonState=function() return false,G.scanInProgress and "扫描中" or "扫描拍卖行" end
+    function GetTime()return clock end
+    local settings=G.Tabs.settings
+    local draw=settings.Refresh
+    settings.Refresh=function(...)draws=draws+1;return draw(...)end
+    panel:Show()
+    G.SelectTab("settings",true)
+    builds,draws=0,0
+    panel.scripts.OnShow(panel)
+    assert(draws==1 and builds==1,"show the active page once")
+    builds,draws=0,0
+    G.scanInProgress=true
+    for i=1,50 do
+        clock=clock+0.11
+        status("progress "..i,i/100,false)
+    end
+    assert(draws==0 and builds==0,"auction progress should only update the header and footer")
+    assert(panel.scanBar:IsShown() and panel.summaryText.text:find("progress 50"))
+    G.scanInProgress=false
+    status(nil,0,true)
+    assert(draws==1 and builds==1,"a finished scan must publish a fresh plan and page")
+    assert(not panel.scanBar:IsShown())
+    clock=clock+7
+    panel.scripts.OnUpdate(panel,1)
+    assert(draws==1 and builds==1)
+    G.RefreshUI,G.GetScanButtonState,GetTime=refresh,button,timeFn
+    settings.Refresh,G.BuildUnifiedShoppingList=draw,build
+    print("PASS: opening, scan progress, completion and footer-only updates")
 end

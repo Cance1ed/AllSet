@@ -52,7 +52,10 @@ local function SetStatus(msg, progress, force)
         lastShownPct = curPct
         lastShownMsg = msg
         lastUiRefreshAt = now
-        if G.RefreshUI then G.RefreshUI() end
+        -- Progress has no new price snapshot. Completion and cancellation
+        -- still publish all changes through the normal refresh path.
+        if G.scanInProgress and G.RefreshScanStatus then G.RefreshScanStatus()
+        elseif G.RefreshUI then G.RefreshUI() end
     end
 end
 
@@ -1358,14 +1361,14 @@ function G.FlushPendingPrep(skipGear)
     return true
 end
 
-local function SchedulePrepRefresh(rank, syncSpec)
+local function SchedulePrepRefresh(rank, syncSpec, source)
     prepDirty = true
     gearDirty, specDirty = gearDirty or rank, specDirty or syncSpec
     if refreshScheduled or not (AllSetWindow and AllSetWindow:IsShown()) or InCombatLockdown() then return end
     refreshScheduled = true
     C_Timer.After(0.15, function()
         refreshScheduled = false
-        if AllSetWindow:IsShown() and not InCombatLockdown() and G.FlushPendingPrep() then G.RefreshUI() end
+        if AllSetWindow:IsShown() and not InCombatLockdown() and G.FlushPendingPrep() then G.RefreshUI(source) end
     end)
 end
 
@@ -1537,10 +1540,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         SchedulePrepRefresh(true, true)
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then
         tipStatsFallbackCache = {}
-        SchedulePrepRefresh(true)
+        SchedulePrepRefresh(true, nil, "inventory")
     elseif event == "BAG_UPDATE_DELAYED" then
         if not G.scanInProgress then
-            SchedulePrepRefresh()
+            SchedulePrepRefresh(nil, nil, "inventory")
         end
     elseif event == "GET_ITEM_INFO_RECEIVED" then
         if not G.scanInProgress and arg1 and ((G.supplyByID and G.supplyByID[arg1]) or (G.prepTrackedItemIDs and G.prepTrackedItemIDs[arg1])) then

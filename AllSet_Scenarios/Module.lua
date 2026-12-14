@@ -236,11 +236,12 @@ local function allowFollowup(ctx,scene,plan)
     return false
 end
 
--- Riding swaps only need saved candidates and the pieces they displaced.
+-- Automatic swaps only need eligible saved candidates, regional upgrades
+-- and displaced items. Worn slots are always read for hit and set checks.
 -- Talent bindings can change in the character pane, and old pins have no ID.
 -- In either case use the full scan, as for all user-facing previews.
-local function ridingBagIDs(db,ctx,originals)
-    if pendingGroup or db.swapPending or not (ctx.tags.mount or db.managed and db.managed.mount) then return end
+local function automaticBagIDs(db,ctx,originals)
+    if pendingGroup or db.swapPending then return end
     if ctx.tags.mount and S.NeedsRidingImport and S.NeedsRidingImport(ctx) then return end
     local ids={}
     for _,item in pairs(originals) do
@@ -274,7 +275,7 @@ local function automatic(ctx,inv)
     local defend=S.defending and ctx.tags.mount and db.auto
     local restoreRide=defend and managed and managed.mount and managed.automatic
     if defend and not restoreRide and not pendingGroup then return end
-    inv=inv or S.Scan(ctx,nil,ridingBagIDs(db,ctx,originals))
+    inv=inv or S.Scan(ctx,nil,automaticBagIDs(db,ctx,originals))
     local sameRide=managed and managed.mount and ctx.tags.mount and managed.key and managed.outfitKey
         and S.CanAutoUse(ctx,managed.outfitKey)
     if restoreRide or pendingGroup and next(originals) or managed and (managed.mount and not ctx.tags.mount or managed.automatic and db.auto and
@@ -349,8 +350,14 @@ local function update(urgent)
     local current=S.Group()
     if group and group~=current then
         dismiss()
+        -- The native list may have arrived without EQUIPMENT_SETS_CHANGED.
+        -- Reconcile before deciding whether this talent has an outfit.
+        if S.CheckTalentBindings then S.CheckTalentBindings("talent") end
         local binding=db.groups[current]
         pendingGroup=binding and binding.enabled==true and not (S.MissingSet and S.MissingSet(binding))
+        if binding and binding.enabled and not pendingGroup then
+            S.Notify(("天赋 %d 的装备方案无法确认，已暂停换装。请在「天赋换装」中重新导入或保存。"):format(current))
+        end
         failed,paused,notice=nil,nil,nil
         G.InvalidateSpecCache()
     end
@@ -370,9 +377,9 @@ local function update(urgent)
     else
         stopDefense()
     end
-    if S.RefreshHUD then S.RefreshHUD() end
+    if S.RefreshHUD then S.RefreshHUD(ctx) end
     -- Do not build the whole recommendations panel before a time-sensitive move.
-    local currentInv=not urgent and showing() and S.RefreshPanel()
+    local currentInv=not urgent and showing() and S.RefreshPanel(false,ctx)
     if (not pendingGroup and not db.auto and not db.managed) or UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")
         or UnitOnTaxi("player") then dismiss(true); return end
     if not pendingGroup and not db.managed and not eligible then
@@ -415,8 +422,6 @@ function S.OnTalentBindingChanged(target)
     S.Queue()
 end
 
-local repaintPending=false
-
 -- Loading screens can hide the dismount event. Check only the cheap flags
 -- while they settle, and let the normal planner validate the actual gear.
 local rideDelays={0.1,0.2,0.4,0.8,1.2}
@@ -451,21 +456,54 @@ frame:SetScript("OnEvent",function(_,event,unit)
     if event=="PLAYER_EQUIPMENT_CHANGED" and S.Busy() then
         return S.OnEquipmentChanged(unit)
     end
-    -- Keep the panel responsive for manual gear changes too.
-    if event=="PLAYER_EQUIPMENT_CHANGED" and showing() and not repaintPending then
-        repaintPending=true
-        C_Timer.After(0.05,function()
-            repaintPending=false
-            if showing() and not S.Busy() then S.RefreshPanel() end
-        end)
-    end
-    if event=="PLAYER_REGEN_DISABLED" then dismiss(true); stopDefense() end
-    if event=="PLAYER_TARGET_CHANGED" and S.DB().activeDefense and S.DB().auto and S.FeatureEnabled("mount") and S.IsRiding() then
-        return S.Queue(0)
+    -- Merge the early preview with the planner update so they can share
+    -- one inventory snapshot. Mount and talent events can still preempt it.
+    if event=="PLAYER_EQUIPMENT_CHANGED" and showing() then
+        return S.Queue(0.05)
     end
     if event=="PLAYER_FLAGS_CHANGED" and unit~="player" then return end
+    if event=="PLAYER_REGEN_DISABLED" then
+        local defending=S.defending
+        dismiss(true)
+        stopDefense()
+        if defending and S.RefreshCombatTarget then S.RefreshCombatTarget() end
+        if showing() then S.Queue(0) end
+        return
+    end
+    -- Every pull ends with an urgent check against live gear and target.
+    -- While locked, only the scene label / matching icon follow the target.
+    -- Keep actual equipment, mount, talent and world transitions intact.
+    if InCombatLockdown() then
+        if event=="PLAYER_TARGET_CHANGED" or event=="INSTANCE_ENCOUNTER_ENGAGE_UNIT" then
+            if S.RefreshCombatTarget and S.FeatureEnabled("special") then S.RefreshCombatTarget() end
+            return
+        end
+        if event=="BAG_UPDATE_DELAYED" or event=="PLAYER_UPDATE_RESTING" then return end
+        if event=="PLAYER_FLAGS_CHANGED" or event=="UPDATE_SHAPESHIFT_FORM" or event=="PLAYER_CONTROL_GAINED" then
+            -- Regaining control during a pull cannot restore gear yet. Keep
+            -- the speed display accurate if the mount flag changed first.
+            if S.RefreshCombatTarget and lastMounted~=IsMounted() then S.RefreshCombatTarget() end
+            return
+        end
+    end
+    if event=="PLAYER_TARGET_CHANGED" then
+        -- A riding outfit only depends on the region. Keep target-dependent
+        -- previews live, and react to distance changes without reading bags.
+        local riding=S.IsRiding()
+        if riding and S.DB().activeDefense and S.DB().auto and S.FeatureEnabled("mount") then
+            if not showing() then
+                if defenseTicker then return pollDefense() end
+                -- No range watch is active for friendly or empty targets.
+                -- Let the next hostile target start one immediately.
+                local hostile=UnitCanAttack("player","target")
+                if not (issecretvalue and issecretvalue(hostile)) and not hostile then return end
+            end
+            return S.Queue(0)
+        end
+        if not showing() and not pendingGroup and (riding or not S.FeatureEnabled("special")) then return end
+    end
     if (event=="EQUIPMENT_SETS_CHANGED" or event=="PLAYER_ENTERING_WORLD") and S.CheckTalentBindings then
-        S.CheckTalentBindings()
+        S.CheckTalentBindings(event)
         if pendingGroup and S.MissingSet(S.DB().groups[S.Group()]) then pendingGroup=nil end
     end
     if event=="PLAYER_ENTERING_WORLD" then

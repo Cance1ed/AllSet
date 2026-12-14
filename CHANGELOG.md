@@ -1,3 +1,23 @@
+# All Set 2.5.5
+
+## 中文
+
+- 修复切换天赋时已启用的配装被误判为未绑定的问题。C 键方案编号变化时，按唯一名称找回并核对已有的装备记录。原编号下只改名、各部位装备仍一致时，跟随新名称。
+- 登录或切换天赋时，如果角色装备管理暂时读不到方案，All Set 可用已保存的装备记录换装。确认方案已删除或无法核对装备时会暂停，保留重新导入和保存的入口。
+- 减少副本战斗中的重复计算。同一帧多次切换目标或更新首领信息时，悬浮窗只更新一次场景和方案图标。脱战后重新核对当前天赋、目标和穿戴。
+- 减少背包变动、拍卖扫描和列表翻页时的重复刷新。随身工坊只在对应操作界面显示时监听施法，脱战后仅在有变动时复查快捷键冲突。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Fixed enabled outfits appearing unbound when switching talents. If a character equipment set changes ID, All Set looks it up by its unique name and checks any saved gear records. It follows a rename at the same ID when the gear still matches in every slot.
+- If the Equipment Manager list is temporarily unavailable at login or during a talent switch, All Set can use saved item records. Swapping pauses if a set was confirmed deleted or the gear cannot be verified. You can still import a set or save a new one.
+- Reduced repeated work during dungeon combat. Target and boss changes in the same frame now trigger a single floating display update. All Set checks your current talent group, target and gear again when combat ends.
+- Reduced repeated refreshes during bag changes, auction scans and paging. Workshop now listens for spell casts only while the relevant controls are visible and rechecks shortcut conflicts after combat only when something changed.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.4
 
 ## 中文

@@ -444,7 +444,7 @@ local function saveTalent(asNew)
     local ctx,group=inv.ctx,targetGroup
     S.CheckTalentBindings()
     local prior=S.DB().groups[group]
-    local rebuild=not asNew and S.MissingSet(prior)
+    local rebuild=not asNew and (S.MissingSet(prior) or S.TalentBackup(prior))
     if ctx.group~=S.Group() then return refresh() end
     if group~=ctx.group and (draft or S.Saved(currentKey())) then return saveOther(ctx,group,prior) end
     local sync=prior and prior.pendingSync and plan.count==0 and not plan.blocked[1]
@@ -512,7 +512,7 @@ local function listEntries()
     local list={}
     f.guideRows=nil
     if isGuide() and not comparison then
-        f.guideRows={}
+        f.guideRows=slot and {} or list
         local preview=previewInventory(inv)
         local key=filter
         if key=="match" and not focus and (query~="" or not next(preview.ctx.tags)) then key="all" end
@@ -520,7 +520,7 @@ local function listEntries()
             local riding=isMount(r.data)
             if section=="resistance" or section=="mount" and riding or section=="special" and not riding then
                 f.guideRows[#f.guideRows+1]=r
-                if matchesSlot(r) then list[#list+1]=r end
+                if slot and matchesSlot(r) then list[#list+1]=r end
             end
         end
     elseif section=="talent" and plan.editing then
@@ -666,12 +666,23 @@ local function makeRow(parent,i)
     return b
 end
 
-showList=function()
+-- Only a pure page turn may reuse the last filtered snapshot. All other
+-- callers (including bag, talent, search and catalog changes) rebuild it.
+showList=function(delta)
     if not inv or not plan then return end
     if isGuide() and not f.coverage then f.coverage=S.SlotCoverage(inv,section=="resistance") end
     f.ownedHeader:SetShown(isGuide() and not comparison)
-    local list=listEntries()
-    S.PaintScenarioSlots(f,inv,plan,section,slot,focus)
+    local list=delta and f.pageRows
+    if list then
+        local nextPage=math.max(1,math.min(page+delta,math.ceil(#list/#rows)))
+        if nextPage==page then return end
+        page=nextPage
+    else
+        if delta then page=page+delta end
+        list=listEntries()
+        f.pageRows=list
+        S.PaintScenarioSlots(f,inv,plan,section,slot,focus)
+    end
     local talent=section=="talent"
     if not slot and talent then f.overview.label:SetText(plan.editing and "天赋 "..targetGroup.." 配装预览" or "角色当前穿戴") end
     f.gearHeading:SetText(talent and (plan.editing and "方案装备" or "当前穿戴") or "装备与效果")
@@ -860,6 +871,7 @@ render=function()
             or current and "逐件换选后点「保存」，不影响当前天赋的穿戴。"
             or "已用当前穿戴填入各部位，可直接换选并保存。")
         or sync and "已穿齐 All Set 方案，点「同步到C键」保存到角色装备管理。"
+        or talent and S.TalentBackup(current) and not plan.blocked[1] and "使用 All Set 保存的装备。C 键方案可用后会重新核对。"
         or talent and S.MissingSet(db.groups[targetGroup]) and "原角色方案已移除或更名。点「保存」用当前穿戴重建，或重新导入。"
         or plan.blocked[warning]
         or talent and (not current and "默认显示身上装备。保存后同步到角色装备管理，随天赋自动换装。"
@@ -918,15 +930,17 @@ local function showSection()
         f.host:Show()
     end
     if enabled then return true end
-    inv,plan,consent,f.guideRows,f.coverage=nil,nil,nil,nil,nil
+    inv,plan,consent,f.guideRows,f.coverage,f.pageRows=nil,nil,nil,nil,nil,nil
+    S.ReleaseWorldRows()
     for _,control in ipairs({f.select,f.savedMenu,f.floor,f.context,f.encounter,f.manual,f.target,f.how,f.mode,f.auto,f.sync,f.defense,f.defenseText,f.regional,f.regionalText}) do
         control:Hide()
     end
     S.PaintCurrentEquipment(f)
 end
 
-refresh=function(load)
+refresh=function(load,ctx)
     if not f then return end
+    if filter~="world" then S.ReleaseWorldRows() end
     if InCombatLockdown() or S.Busy() or UnitAffectingCombat and UnitAffectingCombat("player") then
         f.body:Hide()
         f.waiting:Show()
@@ -938,7 +952,7 @@ refresh=function(load)
     f.body:Show()
     if not showSection() then return end
     if section=="talent" or section=="saved" then S.CheckTalentBindings() end
-    inv=S.Scan(S.Context(),load)
+    inv=S.Scan(ctx or S.Context(),load)
     if activeGroup~=inv.ctx.group or not targetGroup then
         draft=nil
         activeGroup,targetGroup=inv.ctx.group,inv.ctx.group
@@ -960,7 +974,7 @@ refresh=function(load)
         inv.world=world
         if load and world then
             S.InspectWorld(world,function(count)
-                if count>0 and G.GetActiveTab()=="scenarios" then f.coverage=nil; showList() end
+                if count>0 and G.GetActiveTab()=="scenarios" and f.right:IsVisible() then f.coverage=nil; showList() end
             end)
         end
         if load and not world and reason then S.Notify(reason) end
@@ -1112,12 +1126,15 @@ function M.Build(parent)
     f.search:SetPoint("TOPRIGHT",-102,-14); f.search:SetWidth(170)
     local ticket=0
     f.search:SetScript("OnTextChanged",function(self)
-        query=self:GetText() or ""
-        self._placeholder:SetShown(query=="")
+        local text=self:GetText() or ""
+        self._placeholder:SetShown(text=="")
+        if text==query then return end
+        query=text
+        f.pageRows=nil
         page=1
         ticket=ticket+1
         local current=ticket
-        C_Timer.After(0.18,function() if current==ticket then showList() end end)
+        C_Timer.After(0.18,function() if current==ticket and not f.pageRows and self:IsVisible() then showList() end end)
     end)
     f.search:SetScript("OnEnterPressed",function(self) self:ClearFocus() end)
     f.cards=S.BuildTalentCards(right,selectTalent,activateTalent)
@@ -1179,8 +1196,8 @@ function M.Build(parent)
         b:ClearAllPoints(); b:SetPoint("BOTTOMRIGHT",-x,y or 10)
         return b
     end
-    f.prev=bottom(51,34,"<",function() page=page-1; showList() end,"subtle",47)
-    f.next=bottom(10,34,">",function() page=page+1; showList() end,"subtle",47)
+    f.prev=bottom(51,34,"<",function() showList(-1) end,"subtle",47)
+    f.next=bottom(10,34,">",function() showList(1) end,"subtle",47)
     f.alt=bottom(158,101,"风险方案",function()risk=not risk; warning=1; refresh()end)
     f.clear=bottom(158,101,"清空指定",function()
         if not focus or not inv then return end
@@ -1211,7 +1228,13 @@ function M.Build(parent)
     f.remindText:SetPoint("LEFT",f.remind,"RIGHT",8,0)
     f.remindText:SetText("天赋换装后，切换特攻装备前询问")
     right:EnableMouseWheel(true)
-    right:SetScript("OnMouseWheel",function(_,d) page=page-d; showList() end)
-    parent:HookScript("OnHide",function() consent=nil; S.CloseOutfitEditor(); S.CloseTalentDialog() end)
+    right:SetScript("OnMouseWheel",function(_,d) showList(-d) end)
+    parent:HookScript("OnHide",function()
+        ticket=ticket+1
+        consent,f.pageRows,f.guideRows=nil,nil,nil
+        S.ReleaseWorldRows()
+        S.CloseOutfitEditor()
+        S.CloseTalentDialog()
+    end)
 end
 G.RegisterModule("scenarios",addonName)

@@ -1373,11 +1373,7 @@ local function RefreshTabStyles(instant)
     end
 end
 
-local function RefreshHeaderAndFooter()
-    if not win then return end
-    local plan = G.GetUnifiedPlan()
-
-    -- Scan button + progress bar
+local function RefreshScanControls()
     local canScan, scanLabel, scanMode = G.GetScanButtonState()
     lastScanLabel = scanLabel
     win.scanBtn.label:SetText(scanLabel or "扫描拍卖行")
@@ -1393,6 +1389,21 @@ local function RefreshHeaderAndFooter()
     else
         win.scanBar:Hide()
     end
+end
+
+function G.RefreshScanStatus()
+    if not win or not win:IsShown() then return end
+    RefreshScanControls()
+    if G.message and activeTab ~= "wardrobe" then
+        win.summaryText:SetText(("|c%s%s|r"):format(UI.AccentHex(0.25), G.message))
+    end
+end
+
+local function RefreshHeaderAndFooter()
+    if not win then return end
+    local plan = G.GetUnifiedPlan()
+    if toast.text and GetTime() - toast.at >= 6 then toast.text = nil end
+    RefreshScanControls()
 
     -- Theme switcher label
     local curTheme = UI.GetTheme()
@@ -1503,9 +1514,12 @@ function G.SelectTab(key, instant)
         mod.Build(page)
         page._allSetBuilt = true
     end
+    -- OnShow may reset page filters. The refresh below renders their result.
+    page._allSetSelecting = true
     for k, page in pairs(tabPages) do
         page:SetShown(k == key)
     end
+    page._allSetSelecting = nil
     RefreshTabStyles(instant)
     RefreshHeaderAndFooter()
     if mod and mod.Refresh then mod.Refresh() end
@@ -1801,11 +1815,13 @@ local function EnsureWindow()
     win:SetScript("OnShow", function()
         UI.SyncThemeFromDB()
         PlaceWindow(true)
-        if G.FlushPendingPrep() then cachedPlan = nil end
+        G.FlushPendingPrep()
+        if G.RefreshPrepData and not G.prepEnchantSlots then G.RefreshPrepData() end
+        cachedPlan = nil
         G.SelectTab(activeTab or defaultTab, true)
         local activeMod = activeTab and G.Tabs[activeTab]
         if activeMod and activeMod.OnWindowShow then activeMod.OnWindowShow() end
-        G.RefreshUI()
+        if G.UpdateSideButton then G.UpdateSideButton() end
     end)
     win:SetScript("OnHide", function()
         G.lists, cachedPlan = nil, nil
@@ -1850,8 +1866,13 @@ local function EnsureWindow()
         if lbl ~= lastScanLabel then changed = true end
         local gdb = G.GetCatalogDB and G.GetCatalogDB()
         local ageTs = gdb and (gdb.gearVerifiedAt or gdb.fullGearScannedAt or gdb.scanned)
-        if G.ScanAge(ageTs) ~= lastScanAge then changed = true end
-        if changed then G.RefreshUI() end
+        local ageChanged = G.ScanAge(ageTs) ~= lastScanAge
+        if ageChanged then changed = true end
+        if changed then RefreshHeaderAndFooter() end
+        if ageChanged and (activeTab == "gear" or activeTab == "wardrobe") then
+            local mod = G.Tabs[activeTab]
+            if mod and mod.Refresh then mod.Refresh() end
+        end
     end)
 
     win:Hide()
@@ -1861,13 +1882,12 @@ end
 -------------------------------------------------------------------------------
 -- Public Refresh & Toggle API
 -------------------------------------------------------------------------------
-function G.RefreshUI()
+function G.RefreshUI(source)
     cachedPlan = nil
     if G.UpdateSideButton then G.UpdateSideButton() end
     if not win or not win:IsShown() then return end
     if G.RefreshPrepData and not G.prepEnchantSlots then G.RefreshPrepData() end
 
-    G.GetUnifiedPlan(true)
     local visibleTab = ResolveTab(activeTab)
     if visibleTab ~= activeTab then
         G.SelectTab(visibleTab, true)
@@ -1876,6 +1896,9 @@ function G.RefreshUI()
     RefreshTabStyles(true)
     RefreshHeaderAndFooter()
 
+    -- The scenario event loop already handles bag and equipment updates
+    -- and shares the same inventory read with its automatic swap planner.
+    if source == "inventory" and activeTab == "scenarios" then return end
     local mod = activeTab and G.Tabs[activeTab]
     if mod and mod.Refresh then
         mod.Refresh()

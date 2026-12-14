@@ -377,11 +377,7 @@ function M.Build(page)
     local listHost = CreateFrame("Frame", nil, rightCard)
     listHost:SetPoint("TOPLEFT", 1, -73)
     listHost:SetPoint("BOTTOMRIGHT", -1, 26)
-    listHost:EnableMouseWheel(true)
-    listHost:SetScript("OnMouseWheel", function(_, delta)
-        scrollOffset = math.max(0, scrollOffset - delta * 2)
-        M.Refresh()
-    end)
+    ui.drawRows = UI.MakeRowPager(listHost)
     ui.listHost = listHost
     ui.columns = UI.MakePlanHeader(listHost)
 
@@ -654,114 +650,116 @@ function M.Refresh()
     end
 
     local maxOff = math.max(0, #items - visRows)
-    scrollOffset = math.max(0, math.min(maxOff, scrollOffset))
-    ui.emptyLabel:SetShown(#items == 0)
+    ui.drawRows(scrollOffset, maxOff, function(offset)
+        scrollOffset = offset
+        ui.emptyLabel:SetShown(#items == 0)
 
-    for i = 1, MAX_ROWS do
-        local r = ui.rows[i]
-        local entry = (i <= visRows) and items[scrollOffset + i] or nil
-        if entry then
-            r:ClearAllPoints()
-            r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
-            r:SetPoint("TOPRIGHT", 0, -(i - 1) * ROW_H)
-            r._mode = entry.mode
-            r._slotRow = entry.slotRow
-            local candidate = entry.cand or r._slotRow.selected
-            local qty = candidate and G.GetPlanSlotQty(r._slotRow.key, candidate.spell) or 1
-            local need = candidate and G.GetEnchantNeedQty(r._slotRow, candidate.ench, qty) or 0
-            r.actBtn:SetEnabled(entry.mode == "overview" or need > 0)
-            local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
-            r.bg:SetColorTexture(z[1], z[2], z[3], z[4])
+        for i = 1, MAX_ROWS do
+            local r = ui.rows[i]
+            local entry = (i <= visRows) and items[scrollOffset + i] or nil
+            if entry then
+                r:ClearAllPoints()
+                r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
+                r:SetPoint("TOPRIGHT", 0, -(i - 1) * ROW_H)
+                r._mode = entry.mode
+                r._slotRow = entry.slotRow
+                local candidate = entry.cand or r._slotRow.selected
+                local qty = candidate and G.GetPlanSlotQty(r._slotRow.key, candidate.spell) or 1
+                local need = candidate and G.GetEnchantNeedQty(r._slotRow, candidate.ench, qty) or 0
+                r.actBtn:SetEnabled(entry.mode == "overview" or need > 0)
+                local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
+                r.bg:SetColorTexture(z[1], z[2], z[3], z[4])
 
-            if entry.mode == "overview" then
-                local sr = entry.slotRow
-                local sel = sr.selected
-                r._cand = sel
-                r._ench = sel and sel.ench or nil
-                r._isSelected = sr.checked
-                if sr.checked then
-                    r.bar:SetColorTexture(UI.COLORS.up[1], UI.COLORS.up[2], UI.COLORS.up[3], 0.90)
-                    r.bar:Show()
+                if entry.mode == "overview" then
+                    local sr = entry.slotRow
+                    local sel = sr.selected
+                    r._cand = sel
+                    r._ench = sel and sel.ench or nil
+                    r._isSelected = sr.checked
+                    if sr.checked then
+                        r.bar:SetColorTexture(UI.COLORS.up[1], UI.COLORS.up[2], UI.COLORS.up[3], 0.90)
+                        r.bar:Show()
+                    else
+                        r.bar:Hide()
+                    end
+                    if sel then
+                        r.icon:SetItem(sel.ench.itemID, sel.ench.itemID and ("item:" .. sel.ench.itemID) or nil, sel.icon, sr.enchantable and 2 or 0, not sr.enchantable)
+                        local p2Tag = (sel.ench.phase or 1) >= 2 and (" |c%s[P2]|r"):format(UI.HEX.warn) or ""
+                        local statBadge = (sel.stats ~= "" and (" |c%s(%s)|r"):format(UI.HEX.up, sel.stats)) or ""
+                        local choice = sr.manualPick and "自选" or (sel.tier == "fallback" and "部位备选")
+                            or (sel.rank == 2 and "次选")
+                        local customTag = choice and (" |c%s%s|r"):format(UI.AccentHex(0.24), choice) or ""
+                        r.line1:SetText(("|c%s[%s]|r %s%s%s%s  %s"):format(
+                            UI.HEX.dim, sr.slotShort, sel.name, statBadge, customTag, p2Tag, StatusTag(sr.status)))
+                        r.check:SetShown(sr.enchantable)
+                        r.check:SetChecked(sr.checked)
+                        r.actBtn:Show()
+                        r.actBtn.label:SetText(#(sr.candidates or {}) > 1 and ("换选(%d)"):format(#sr.candidates) or "详情")
+                    else
+                        r.icon:SetItem(nil, nil, G.EmptyInvSlotTexture(sr.invSlot), nil, true)
+                        r.line1:SetText(("|c%s[%s]|r |c%s%s|r"):format(UI.HEX.dim, sr.slotShort, UI.HEX.dim, sr.naReason or "不可附魔"))
+                        r.line2:SetText("")
+                        r.price:SetText("")
+                        r.kind:SetText("")
+                        r.check:Hide()
+                        r.actBtn:SetShown(sr.enchantable and #(sr.candidates or {}) > 0)
+                        r.actBtn.label:SetText("换选")
+                    end
                 else
-                    r.bar:Hide()
-                end
-                if sel then
-                    r.icon:SetItem(sel.ench.itemID, sel.ench.itemID and ("item:" .. sel.ench.itemID) or nil, sel.icon, sr.enchantable and 2 or 0, not sr.enchantable)
-                    local p2Tag = (sel.ench.phase or 1) >= 2 and (" |c%s[P2]|r"):format(UI.HEX.warn) or ""
-                    local statBadge = (sel.stats ~= "" and (" |c%s(%s)|r"):format(UI.HEX.up, sel.stats)) or ""
-                    local choice = sr.manualPick and "自选" or (sel.tier == "fallback" and "部位备选")
-                        or (sel.rank == 2 and "次选")
-                    local customTag = choice and (" |c%s%s|r"):format(UI.AccentHex(0.24), choice) or ""
-                    r.line1:SetText(("|c%s[%s]|r %s%s%s%s  %s"):format(
-                        UI.HEX.dim, sr.slotShort, sel.name, statBadge, customTag, p2Tag, StatusTag(sr.status)))
+                    local sr = entry.slotRow
+                    local c = entry.cand
+                    local isPicked = (sr.selected and sr.selected.spell == c.spell)
+                    r._cand = c
+                    r._ench = c.ench
+                    r._isSelected = isPicked
+                    if isPicked then
+                        r.bar:SetColorTexture(ar, ag, ab, 0.96)
+                        r.bar:Show()
+                    else
+                        r.bar:Hide()
+                    end
+                    r.icon:SetItem(c.ench.itemID, c.ench.itemID and ("item:" .. c.ench.itemID) or nil, c.icon, isPicked and 3 or 2, false)
+                    local tag = c.isGuide and (c.rank == 1 and "★ 指南首选" or "指南备选")
+                        or (c.tier == "fallback" and "部位备选")
+                        or (c.tier == "budget" and "同效果次选" or "手动备选")
+                    local rankTag = (" |c%s%s|r"):format(c.isGuide and c.rank == 1 and UI.HEX.gold or UI.AccentHex(0.22), tag)
+                    local p2Tag = (c.ench.phase or 1) >= 2 and (" |c%s[P2]|r"):format(UI.HEX.warn) or ""
+                    local statBadge = (c.stats ~= "" and (" |c%s(%s)|r"):format(UI.HEX.up, c.stats)) or ""
+                    r.line1:SetText(c.name .. statBadge .. rankTag .. p2Tag)
                     r.check:SetShown(sr.enchantable)
-                    r.check:SetChecked(sr.checked)
+                    r.check:SetChecked(c == sr.cartCandidate)
                     r.actBtn:Show()
-                    r.actBtn.label:SetText(#(sr.candidates or {}) > 1 and ("换选(%d)"):format(#sr.candidates) or "详情")
-                else
-                    r.icon:SetItem(nil, nil, G.EmptyInvSlotTexture(sr.invSlot), nil, true)
-                    r.line1:SetText(("|c%s[%s]|r |c%s%s|r"):format(UI.HEX.dim, sr.slotShort, UI.HEX.dim, sr.naReason or "不可附魔"))
-                    r.line2:SetText("")
-                    r.price:SetText("")
-                    r.kind:SetText("")
-                    r.check:Hide()
-                    r.actBtn:SetShown(sr.enchantable and #(sr.candidates or {}) > 0)
-                    r.actBtn.label:SetText("换选")
+                    r.actBtn.label:SetText(need > 0 and "单买" or "已满足")
                 end
+                if candidate then
+                    if need == 0 then
+                        r.price:SetText(("|c%s已满足|r"):format(UI.HEX.up))
+                        r.kind:SetText("无需采购")
+                        r.line2:SetText("当前附魔：" .. (r._slotRow.curEnchName or candidate.name))
+                    else
+                        local applied = need < qty and ("已满足 1 · 待附 %d · "):format(need) or ""
+                        r.line2:SetText(applied .. FormatReagentsFull(candidate.ench, need))
+                        r.price:SetText(candidate.hasPrice and UI.Money(candidate.cost * need, true) or ("|c%s—|r"):format(UI.HEX.dim))
+                        r.kind:SetText(KindBadge(candidate.ench) .. (candidate.hasBop and (" |c%s拾绑|r"):format(UI.HEX.warn) or ""))
+                    end
+                end
+                r.quantity:Bind(r._cand and r._slotRow.enchantable and (r._slotRow.key .. "/" .. r._cand.spell) or nil, qty)
+                r:Show()
             else
-                local sr = entry.slotRow
-                local c = entry.cand
-                local isPicked = (sr.selected and sr.selected.spell == c.spell)
-                r._cand = c
-                r._ench = c.ench
-                r._isSelected = isPicked
-                if isPicked then
-                    r.bar:SetColorTexture(ar, ag, ab, 0.96)
-                    r.bar:Show()
-                else
-                    r.bar:Hide()
-                end
-                r.icon:SetItem(c.ench.itemID, c.ench.itemID and ("item:" .. c.ench.itemID) or nil, c.icon, isPicked and 3 or 2, false)
-                local tag = c.isGuide and (c.rank == 1 and "★ 指南首选" or "指南备选")
-                    or (c.tier == "fallback" and "部位备选")
-                    or (c.tier == "budget" and "同效果次选" or "手动备选")
-                local rankTag = (" |c%s%s|r"):format(c.isGuide and c.rank == 1 and UI.HEX.gold or UI.AccentHex(0.22), tag)
-                local p2Tag = (c.ench.phase or 1) >= 2 and (" |c%s[P2]|r"):format(UI.HEX.warn) or ""
-                local statBadge = (c.stats ~= "" and (" |c%s(%s)|r"):format(UI.HEX.up, c.stats)) or ""
-                r.line1:SetText(c.name .. statBadge .. rankTag .. p2Tag)
-                r.check:SetShown(sr.enchantable)
-                r.check:SetChecked(c == sr.cartCandidate)
-                r.actBtn:Show()
-                r.actBtn.label:SetText(need > 0 and "单买" or "已满足")
+                r:Hide()
             end
-            if candidate then
-                if need == 0 then
-                    r.price:SetText(("|c%s已满足|r"):format(UI.HEX.up))
-                    r.kind:SetText("无需采购")
-                    r.line2:SetText("当前附魔：" .. (r._slotRow.curEnchName or candidate.name))
-                else
-                    local applied = need < qty and ("已满足 1 · 待附 %d · "):format(need) or ""
-                    r.line2:SetText(applied .. FormatReagentsFull(candidate.ench, need))
-                    r.price:SetText(candidate.hasPrice and UI.Money(candidate.cost * need, true) or ("|c%s—|r"):format(UI.HEX.dim))
-                    r.kind:SetText(KindBadge(candidate.ench) .. (candidate.hasBop and (" |c%s拾绑|r"):format(UI.HEX.warn) or ""))
-                end
-            end
-            r.quantity:Bind(r._cand and r._slotRow.enchantable and (r._slotRow.key .. "/" .. r._cand.spell) or nil, qty)
-            r:Show()
-        else
-            r:Hide()
         end
-    end
 
-    if #items > 0 then
-        local first = scrollOffset + 1
-        local last = math.min(#items, scrollOffset + visRows)
-        ui.footLeft:SetText(("第 %d-%d / %d 项%s"):format(first, last, #items, maxOff > 0 and " · 滚轮翻页" or ""))
-    else
-        ui.footLeft:SetText("0 项")
-    end
-    ui.columns.actionLabel:SetText(slotRow and "操作" or "换选")
-    ui.footRight:SetText(slotRow and "点击行选用或取消 · 右键单买" or "点击行勾选 · 换选查看候选")
+        if #items > 0 then
+            local first = scrollOffset + 1
+            local last = math.min(#items, scrollOffset + visRows)
+            ui.footLeft:SetText(("第 %d-%d / %d 项%s"):format(first, last, #items, maxOff > 0 and " · 滚轮翻页" or ""))
+        else
+            ui.footLeft:SetText("0 项")
+        end
+        ui.columns.actionLabel:SetText(slotRow and "操作" or "换选")
+        ui.footRight:SetText(slotRow and "点击行选用或取消 · 右键单买" or "点击行勾选 · 换选查看候选")
+    end)
 end
 
 function M.CheckPlan()

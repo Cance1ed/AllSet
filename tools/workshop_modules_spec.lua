@@ -76,6 +76,9 @@ local function exercise(classes, professions, role)
         assert(listenerCount("NEW_RECIPE_LEARNED") == (p and 1 or 0))
         assert(listenerCount("TRADE_SKILL_SHOW") == (p and 1 or 0) + (pick and 1 or 0))
         assert(listenerCount("MODIFIER_STATE_CHANGED") == ((c or p) and 1 or 0))
+        assert(listenerCount("UNIT_SPELLCAST_START")==0 and listenerCount("UNIT_SPELLCAST_SUCCEEDED")==0,
+            "idle workshop must not receive combat casts")
+        assert(listenerCount("BAG_UPDATE_DELAYED")==0,"don't watch loot without a trade or bag action")
     end
     local initialFrames, book = #frames, AllSetDB.workshopBook
     for _ = 1, 2 do

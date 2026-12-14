@@ -82,6 +82,21 @@ S.RefreshHUD()
 local h=assert(AllSetSceneHUD)
 assert(h:IsShown() and h.icon.texture==987 and h.scene.text=="亡灵" and h.mode.text=="手动")
 assert(not h.popup:IsShown())
+do
+    local lookups,enemy=0,"亡灵"
+    S.SceneContext=function() lookups=lookups+1;return enemy end
+    S.UpdateHUDScene=function(s,name) s.scene=name;s.icon=name=="亡灵" and 987 or 654 end
+    combat=true
+    for i=1,40 do S.RefreshCombatTarget() end
+    enemy="恶魔"
+    h:fire("OnUpdate",0.016)
+    assert(lookups==1 and h.scene.text==enemy and h.icon.texture==654 and not h.scripts.OnUpdate)
+    enemy="亡灵"
+    S.RefreshCombatTarget()
+    h:fire("OnUpdate",0.016)
+    assert(lookups==2 and h.scene.text==enemy and h.icon.texture==987 and not h.scripts.OnUpdate)
+    combat=false
+end
 h:fire("OnEnter")
 assert(h.popup:IsShown() and h.popup.rows[1].label.text=="方案 1")
 state.rideTags={mount=true,desert=true}
@@ -92,6 +107,10 @@ function S.RideStatus(tags)
 end
 S.RefreshHUD()
 assert(h.speed:IsShown() and h.speed.text=="219.0%")
+local sampler=h.scripts.OnUpdate
+S.RefreshCombatTarget()
+h:fire("OnUpdate",0.016)
+assert(h.scripts.OnUpdate==sampler and h.speed:IsShown(),"target refresh must return control to the speed display")
 local lines=h.popup.speedLines
 assert(lines[1].text:find("179%%") and lines[1].text:find("219%%"))
 assert(lines[2].text:find("玫瑰") and lines[3].text:find("1小时"))

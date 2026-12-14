@@ -130,10 +130,11 @@ local function Scan()
     return result
 end
 
-local reported, nextCheck, scheduled = {}, 0, false
+local reported, nextCheck, scheduled, dirty = {}, 0, false, false
 function W:CheckConflicts(manual)
     if not self.active or not self.db then return end
-    if InCombatLockdown() then return self.conflicts end
+    if InCombatLockdown() then dirty = true; return self.conflicts end
+    dirty = false
     nextCheck = GetTime() + 3
     local report = Scan()
     self.conflicts = report
@@ -176,6 +177,7 @@ end
 local watcher
 function W:InitConflictWatch()
     if not self.active then
+        dirty = false
         if watcher then watcher:UnregisterAllEvents() end
         return
     end
@@ -184,12 +186,15 @@ function W:InitConflictWatch()
         "UPDATE_BINDINGS", "SPELLS_CHANGED", "SKILL_LINES_CHANGED", "TRADE_SHOW"}) do
         watcher:RegisterEvent(event)
     end
-    watcher:SetScript("OnEvent", function()
-        if not W.active or scheduled or InCombatLockdown() then return end
+    watcher:SetScript("OnEvent", function(_, event)
+        if not W.active then return end
+        -- Recheck after combat only if a real change was deferred.
+        if event ~= "PLAYER_REGEN_ENABLED" then dirty = true end
+        if not dirty or scheduled or InCombatLockdown() then return end
         scheduled = true
         C_Timer.After(0.35, function()
             scheduled = false
-            W:CheckConflicts()
+            if dirty then W:CheckConflicts() end
         end)
     end)
 end
