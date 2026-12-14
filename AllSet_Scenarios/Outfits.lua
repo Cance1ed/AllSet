@@ -97,6 +97,7 @@ end
 -- for temporary API failures, never one from a renamed or recycled set.
 local function refreshBinding(v)
     if not v or v.id==nil then return end
+    if S.TalentBackup and S.TalentBackup(v) then return end
     local set=S.ManagerSetInfo(v.id)
     if set and set.name==v.name then
         v.icon=set.icon or v.icon
@@ -397,9 +398,11 @@ function S.AutomaticPlan(inv)
 end
 
 local function equipped(v,slots,boundEquipped)
-    if v.id~=nil then return boundEquipped end
-    if not v.items or not next(v.items) then return false end
-    for slot,item in pairs(v.items) do
+    local backup=S.TalentBackup and S.TalentBackup(v)
+    if v.id~=nil and not backup then return boundEquipped end
+    local items=backup or v.items
+    if not items or not next(items) then return false end
+    for slot,item in pairs(items) do
         if slots[slot]==nil then
             local loc=ItemLocation:CreateFromEquipmentSlot(slot)
             local guid
@@ -416,27 +419,43 @@ function S.SceneLabel(ctx)
     if S.defending and ctx.tags.mount then return "主动防御" end
     if ctx.tags.mount and S.FeatureEnabled("mount") then return "骑乘中" end
     if not S.FeatureEnabled("special") then return ctx.zone and ctx.zone~="" and ctx.zone or "日常" end
+    if ctx.boss then return ctx.boss end
     local tags={}
     for tag in pairs(ctx.tags) do
         if tag~="mount" and S.Tags[tag] then tags[#tags+1]=S.Tags[tag] end
     end
     table.sort(tags)
-    return ctx.boss or tags[1] or (ctx.zone~="" and ctx.zone) or "日常"
+    return tags[1] or (ctx.zone~="" and ctx.zone) or "日常"
 end
 
-function S.HUDState()
-    local db,ctx=S.DB(),S.Context()
-    local state={auto=db.auto==true,busy=S.Busy(),entries=S.OutfitList(),scene=S.SceneLabel(ctx)}
-    if ctx.tags.mount and S.FeatureEnabled("mount") then state.rideTags=ctx.tags end
-    local slots,active,best={},nil,0
+function S.HUDState(ctx)
+    local db=S.DB()
+    ctx=ctx or S.Context()
+    local state={auto=db.auto==true,busy=S.Busy(),entries=S.OutfitList(),group=ctx.group}
+    local slots={}
     for _,row in ipairs(state.entries) do
         local v=S.Saved(row.key)
-        if equipped(v,slots,row.boundEquipped) then
+        row.equipped=v and equipped(v,slots,row.boundEquipped)
+    end
+    S.UpdateHUDScene(state,ctx)
+    return state
+end
+
+-- Use the last verified worn slots for display only. More than one outfit
+-- can match those slots, so re-evaluate the winning icon as targets change.
+function S.UpdateHUDScene(state,ctx)
+    local db,active,best=S.DB(),nil,0
+    state.scene=S.SceneLabel(ctx)
+    state.rideTags=ctx.tags.mount and S.FeatureEnabled("mount") and ctx.tags or nil
+    for _,row in ipairs(state.entries) do
+        row.active=nil
+        if row.equipped then
             local weight=db.selected==row.key and 5 or row.tag and ctx.tags[row.tag] and 4
-                or row.group==ctx.group and 3 or row.group and 1 or 2
+                or row.group==state.group and 3 or row.group and 1 or 2
             if weight>best then active,best=row,weight end
         end
     end
+    state.activeKey=active and active.key
     if active then
         active.active=true
         state.name,state.icon=active.name,active.icon
@@ -447,7 +466,6 @@ function S.HUDState()
         state.name=managed and labels[kind] or "当前穿戴"
         state.icon=defaults[kind]
     end
-    return state
 end
 
 function S.OpenPanel()

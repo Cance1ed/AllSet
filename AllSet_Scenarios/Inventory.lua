@@ -159,9 +159,14 @@ function S.Scan(ctx, load, bagIDs)
             if item then inv.worn[slot] = item; add(item) else inv.incomplete = true end
         end
     end
+    local readID=bagIDs and C_Container.GetContainerItemID
     for bag = 0, NUM_BAG_SLOTS or 4 do
         for n = 1, C_Container.GetContainerNumSlots(bag) do
-            local info = C_Container.GetContainerItemInfo(bag,n)
+            -- Avoid allocating a full info table for unrelated bag items.
+            -- Keep the original check for unknown IDs and older clients.
+            local id=readID and readID(bag,n)
+            local wanted=not readID or (issecretvalue and issecretvalue(id)) or not id or bagIDs[id]
+            local info = wanted and C_Container.GetContainerItemInfo(bag,n)
             -- Keep every copy of a candidate. Exact GUID matching and lock,
             -- enchant and binding checks still run immediately before moving.
             if info and info.hyperlink and (not bagIDs or (issecretvalue and issecretvalue(info.itemID))

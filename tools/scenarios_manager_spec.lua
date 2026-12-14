@@ -309,6 +309,48 @@ assert(not S.BindGroup(ctx,0,"天赋 2",2))
 assert(S.RemoveSaved("group:1"))
 assert(S.BindGroup(ctx,0,"天赋 2",2),"detaching the owner releases the set")
 assert(db.groups[2].id==0 and not db.groups[1] and writes==beforeSync+2)
+do
+    local n=writes
+    local v={id=0,name="战斗",enabled=true,icon=333,copies={[1]={id=93,guid="other"}}}
+    db.groups={v}
+    sets={[0]={name="新战斗",icon=444,items={[1]=93,[5]=94},ignored={[5]=true}}}
+    S.CheckTalentBindings()
+    assert(S.Saved("group:1")==v and v.name=="新战斗" and v.icon==444,"a rename must match all saved slots")
+    sets[0].name="无关方案"
+    sets[0].ignored={}
+    S.CheckTalentBindings()
+    assert(not S.Saved("group:1") and v.name=="新战斗","reused ID with different slots must not rebind")
+    sets[2]={name="新战斗",icon=555,items={[1]=91},ignored={}}
+    S.CheckTalentBindings()
+    assert(not S.Saved("group:1") and v.id==0,"never follow an unrelated replacement by name alone")
+    sets[2].items[1]=93
+    sets[3]=sets[2]
+    S.CheckTalentBindings()
+    assert(not S.Saved("group:1"),"duplicate names must not select an arbitrary ID")
+    sets[3]=nil
+    db.groups[2]={id=2,name="新战斗",enabled=false}
+    S.CheckTalentBindings()
+    assert(not S.Saved("group:1") and v.id==0,"the other group's binding still owns its set")
+    db.groups[2]=nil
+    sets={}
+    v.copies[1].guid=nil
+    S.CheckTalentBindings()
+    assert(not S.Saved("group:1"),"a partial snapshot must never guess the item instance")
+    v={id=0,name="新战斗",enabled=false,copies={[1]={id=93,guid="other"}}}
+    db.groups={v}
+    S.CheckTalentBindings()
+    assert(S.Saved("group:1")==v and not S.CanAutoUse({group=1},"group:1") and writes==n)
+    sets[0]={name=v.name,icon=444,items={[1]=93},ignored={}}
+    S.CheckTalentBindings("EQUIPMENT_SETS_CHANGED")
+    assert(not S.TalentBackup(v) and S.Saved("group:1")==v)
+    sets={}
+    S.CheckTalentBindings("EQUIPMENT_SETS_CHANGED")
+    S.CheckTalentBindings("PLAYER_ENTERING_WORLD")
+    assert(not S.Saved("group:1") and not S.TalentBackup(v) and v.removed and writes==n)
+    sets[0]={name=v.name,icon=444,items={[1]=93},ignored={}}
+    S.CheckTalentBindings("EQUIPMENT_SETS_CHANGED")
+    assert(S.Saved("group:1")==v and not v.removed and not v.enabled)
+end
 C_EquipmentSet=nil
 assert(#S.ManagerSets()==0 and not S.ExportGroup(ctx))
 print("scenarios_manager_spec: ok")

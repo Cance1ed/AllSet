@@ -19,6 +19,16 @@ dofile("AllSet_Scenarios/Context.lua")
 local S = G.Scenarios
 S.Zones, S.Bosses = {desert={"塔纳利斯"}}, {}
 assert(S.Context().tags.mount and S.Context().tags.desert)
+do
+    local zones=S.Zones
+    S.Zones={desert={"塔纳利斯"},other={"塔纳利斯"},indoor={"测试子区域"}}
+    function GetSubZoneText()return "测试子区域" end
+    local tags=S.Context().tags
+    assert(tags.desert and tags.other and tags.indoor)
+    GetSubZoneText=nil
+    S.Zones=zones
+    assert(not S.Context().tags.other)
+end
 resting, outdoors = true, false
 assert(S.Context().tags.mount, "mounting in an indoor rest area must count")
 resting = false
@@ -150,11 +160,15 @@ assert(#S.Guide(inv,"undead","胡萝卜","match")==0)
 assert(#S.Guide(inv,"undead","胡萝卜","all")==1)
 local world={
   [13246]={id=13246,name="银色复仇者",slot=16,effect="银色复仇者",spell=17352},
-  [13001]={id=13001,name="旧大陆任务装",slot=5,effect="物品特效"},
+  [13001]={id=13001,name="旧大陆任务装",slot=5,effect="物品特效",english="Quest Reward"},
 }
 function S.WorldIndex() return world end
 function S.WorldSource(id) return id==13246 and "任务 #5265 银色黎明宝箱" or "世界掉落" end
 inv.world=world
+assert(#S.Guide(inv,nil,"","world")==2)
+assert(#S.Guide(inv,nil,"  QuEst   13001 任务装 ","world")==1)
+assert(#S.Guide(inv,nil,"reward 13246","world")==0)
+S.ReleaseWorldRows()
 local found=S.Guide(inv,nil,"银色复仇者","world")
 assert(#found==1 and found[1].id==13246 and S.Source(found[1]):find("5265"))
 assert(#S.Guide(inv,nil,"旧大陆","world")==1)

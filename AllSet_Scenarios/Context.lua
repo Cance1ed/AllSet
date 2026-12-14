@@ -57,26 +57,39 @@ function S.IsRiding()
     return IsMounted() and not UnitOnTaxi("player")
 end
 
-function S.Context()
-    local db, group = S.DB(), S.Group()
-    local _, class = UnitClass("player")
-    local key = G.DetectBestGearSpecKey()
-    local spec = G.GEAR_SPEC_BY_KEY[key] or G.GetActiveGearSpec()
-    local profileID = group .. "/" .. key
-    local profile = db.profiles[profileID] or {pins={}}
-    db.profiles[profileID] = profile
+-- Zone names may belong to several categories. Index them once per catalog,
+-- including localized subzones and instance names.
+local indexedZones,zoneTags
+local function addZone(tags,name)
+    if not name then return end
+    if indexedZones~=S.Zones then
+        indexedZones,zoneTags=S.Zones,{}
+        for tag,names in pairs(S.Zones) do
+            for _,zone in ipairs(names) do
+                zoneTags[zone]=zoneTags[zone] or {}
+                zoneTags[zone][tag]=true
+            end
+        end
+    end
+    local matches=zoneTags[name]
+    if matches then for tag in pairs(matches) do tags[tag]=true end end
+end
+
+local enemies={"boss1","target"}
+-- The combat HUD only needs scene tags. Don't resolve talent profiles or
+-- read equipment sets on every target change.
+function S.SceneContext()
     local tags, zone, sub = {}, GetRealZoneText() or "", GetSubZoneText and GetSubZoneText() or ""
     local _, kind = IsInInstance()
     if S.IsRiding() then tags.mount = true end
     if IsSwimming and IsSwimming() then tags.swim = true end
     local area, instance = GetZoneText and GetZoneText(), GetInstanceInfo and GetInstanceInfo()
-    for tag, names in pairs(S.Zones) do
-        for _, name in ipairs(names) do
-            if name == zone or name == sub or name == area or name == instance then tags[tag] = true break end
-        end
-    end
+    addZone(tags,zone)
+    addZone(tags,sub)
+    addZone(tags,area)
+    addZone(tags,instance)
     local boss
-    for _, unit in ipairs({"boss1","target"}) do
+    for _, unit in ipairs(enemies) do
         if readable(UnitCanAttack("player", unit)) and not (UnitIsPlayer and readable(UnitIsPlayer(unit)))
             and not (UnitIsDeadOrGhost and readable(UnitIsDeadOrGhost(unit))) then
             local name, id = UnitCreatureType(unit)
@@ -94,10 +107,22 @@ function S.Context()
             break
         end
     end
+    return {tags=tags, zone=zone, sub=sub, boss=boss, instance=kind}
+end
+
+function S.Context()
+    local db, group = S.DB(), S.Group()
+    local _, class = UnitClass("player")
+    local key = G.DetectBestGearSpecKey()
+    local spec = G.GEAR_SPEC_BY_KEY[key] or G.GetActiveGearSpec()
+    local profileID = group .. "/" .. key
+    local profile = db.profiles[profileID] or {pins={}}
+    db.profiles[profileID] = profile
     local mode = spec.role == "spell" and "spell" or class == "HUNTER" and "ranged" or "melee"
-    return {class=class, spec=spec, key=key, profile=profile, group=group, profileID=profileID,
-        tags=tags, zone=zone, sub=sub, boss=boss, instance=kind, mode=mode,
-        floor=profile.floor or (spec.role == "heal" and 0 or mode == "spell" and 17 or 8)}
+    local ctx = S.SceneContext()
+    ctx.class,ctx.spec,ctx.key,ctx.profile,ctx.group,ctx.profileID=class,spec,key,profile,group,profileID
+    ctx.mode,ctx.floor=mode,profile.floor or (spec.role == "heal" and 0 or mode == "spell" and 17 or 8)
+    return ctx
 end
 
 -- Mount effects take precedence. Desert-only riding bonuses still require both tags.

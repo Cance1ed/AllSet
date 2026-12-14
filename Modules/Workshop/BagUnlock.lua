@@ -49,6 +49,15 @@ local function CreateOverlayButton()
     btn:RegisterForClicks("LeftButtonUp", "LeftButtonDown")
     btn:SetFrameStrata("TOOLTIP")
     btn:Hide()
+    -- No cast or loot can change the overlay while it is hidden.
+    btn:SetScript("OnShow", function()
+        eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
+        eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    end)
+    btn:SetScript("OnHide", function()
+        eventFrame:UnregisterEvent("BAG_UPDATE_DELAYED")
+        eventFrame:UnregisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+    end)
     btn:SetAttribute("_onstate-combat", [[if newstate == "on" then self:Hide() end]])
     RegisterStateDriver(btn, "combat", "[combat] on; off")
 
@@ -424,7 +433,7 @@ local function OnBagEvent(_, event, arg1, _, arg3)
         hovered = nil
         Workshop:HideBagOverlay()
     elseif event == "MODIFIER_STATE_CHANGED" then
-        RefreshOverlay()
+        if hovered or (overlayBtn and overlayBtn:IsShown()) then RefreshOverlay() end
     elseif event == "BAG_UPDATE_DELAYED" then
         if overlayBtn and overlayBtn:IsShown() then
             RefreshOverlay()
@@ -451,7 +460,5 @@ function Workshop:InitBagUnlock()
     end
     eventFrame:RegisterEvent("MODIFIER_STATE_CHANGED")
     eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
-    eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
-    eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
     eventFrame:SetScript("OnEvent", OnBagEvent)
 end

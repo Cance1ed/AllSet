@@ -343,12 +343,13 @@ local function Attach()
         if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end)
 
+    bar:SetScript("OnShow", WatchCasts)
     bar:SetScript("OnHide", function()
+        bar:UnregisterAllEvents()
         SyncHotkey(false)
         input:ClearFocus()
         recipeID, pending, made = nil, nil, 0
     end)
-    WatchCasts()
     bar:SetScript("OnEvent", OnEvent)
     hooksecurefunc(page, "ValidateControls", Update)
     page:HookScript("OnShow", Update)
@@ -367,7 +368,6 @@ function Workshop:ApplyPoisonBatch()
     end
     if not (TS and TS.CraftRecipe) then return end
     if bar then
-        WatchCasts()
         self:RefreshPoisonBatch()
         return
     end

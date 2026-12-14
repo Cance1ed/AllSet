@@ -27,6 +27,9 @@ local hookedTradeFrame
 local refreshID = 0
 
 local isCastingPickLock = false
+local watchingTrade = false
+local tradeCasts = {"UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_INTERRUPTED",
+    "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_SUCCEEDED"}
 local lockedItem
 local sawOwnLockedInSlot7 = false
 local lastAlertKey = nil
@@ -238,6 +241,13 @@ function Workshop:CleanupTradeSession()
     lastCustUnlockedKey = nil
     whisperedMisplaced = false
     whisperedDone = false
+    if watchingTrade then
+        watchingTrade = false
+        for _, event in ipairs(tradeCasts) do eventFrame:UnregisterEvent(event) end
+        eventFrame:UnregisterEvent("BAG_UPDATE_DELAYED")
+    end
+    -- If combat closed a previously built panel, finish secure cleanup on exit.
+    if not (panel and InCombatLockdown()) then eventFrame:UnregisterEvent("PLAYER_REGEN_ENABLED") end
     eventFrame:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
     eventFrame:UnregisterEvent("SPELL_DATA_LOAD_RESULT")
     eventFrame:UnregisterEvent("PLAYER_TARGET_CHANGED")
@@ -294,9 +304,17 @@ function Workshop:RefreshTradeUI()
         self:CleanupTradeSession()
         return
     end
+    if not watchingTrade then
+        watchingTrade = true
+        eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+        eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
+        eventFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+        if self.professionsActive then eventFrame:RegisterEvent("SPELL_DATA_LOAD_RESULT") end
+        if self.classesActive then
+            for _, event in ipairs(tradeCasts) do eventFrame:RegisterUnitEvent(event, "player") end
+        end
+    end
     if InCombatLockdown() then return end
-    eventFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-    if self.professionsActive then eventFrame:RegisterEvent("SPELL_DATA_LOAD_RESULT") end
     if not panel then
         BuildTradePanel()
     end
@@ -518,6 +536,7 @@ function Workshop:RefreshTradeUI()
 end
 
 function Workshop:InitTradeUnlock()
+    watchingTrade = false
     if eventFrame then eventFrame:UnregisterAllEvents() end
     if not self.active then return end
     eventFrame = eventFrame or CreateFrame("Frame")
@@ -528,16 +547,6 @@ function Workshop:InitTradeUnlock()
     eventFrame:RegisterEvent("TRADE_TARGET_ITEM_CHANGED")
     eventFrame:RegisterEvent("TRADE_PLAYER_ITEM_CHANGED")
     eventFrame:RegisterEvent("TRADE_ACCEPT_UPDATE")
-    if self.classesActive then
-        eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
-        eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "player")
-        eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
-        eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player")
-        eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-    end
-    eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
-    eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
-
     eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if not Workshop.active then return end
         if event == "TRADE_SHOW" then

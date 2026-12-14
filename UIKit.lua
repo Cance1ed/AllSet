@@ -1436,6 +1436,26 @@ local function PlanColumns(parent)
     return {action = action, quantity = quantity, price = price}
 end
 
+-- A full refresh supplies a fresh, sorted list to the row painter. Wheel
+-- events only move the viewport, and hidden pages release the captured list.
+function UI.MakeRowPager(host)
+    local offset,limit,paint
+    host:EnableMouseWheel(true)
+    host:SetScript("OnMouseWheel",function(_,delta)
+        if not paint then return end
+        local nextOffset=math.max(0,math.min(limit,offset-delta*2))
+        if nextOffset==offset then return end
+        offset=nextOffset
+        paint(offset)
+    end)
+    host:HookScript("OnHide",function() paint=nil end)
+    return function(current,maximum,draw)
+        offset=math.max(0,math.min(current,maximum))
+        limit,paint=maximum,draw
+        paint(offset)
+    end
+end
+
 function UI.MakePlanHeader(host, priceTitle)
     local bar = CreateFrame("Frame", nil, host)
     bar:SetHeight(20)

@@ -31,11 +31,52 @@ function S.ManagerSets()
     return rows
 end
 
--- Keep the last verified name/icon for a user-initiated rebuild. A failed
--- enumeration must never erase a binding or authorize an overwrite.
-local missing=setmetatable({},{__mode="k"})
+-- Keep temporary read failures out of saved variables. Only remember a
+-- removal reported after a verified binding so a reload cannot revive it.
+local availability=setmetatable({},{__mode="k"})
 function S.MissingSet(binding)
-    return missing[binding]==true
+    return availability[binding]=="missing"
+end
+function S.TalentBackup(binding)
+    if availability[binding]=="backup" then return binding.copies end
+end
+
+local function exactCopies(binding)
+    local copies=binding.copies
+    if type(copies)~="table" or not next(copies) then return false end
+    for slot,item in pairs(copies) do
+        if not S.slotIndex[slot] or type(item)~="table" or type(item.id)~="number"
+            or type(item.guid)~="string" or item.guid=="" then return false end
+    end
+    return true
+end
+
+-- Native IDs (including zero) can move. Follow a unique exact name, or
+-- recognise a rename at the same ID only with a complete gear snapshot.
+-- Never take a set owned by the other talent, even when it's disabled.
+local function reconcile(group,binding,sets,atOldID)
+    local match
+    for _,set in ipairs(sets) do
+        if set.name==binding.name then
+            if match then return end
+            match=set
+        end
+    end
+    if not match and atOldID and exactCopies(binding) then
+        local other=S.DB().groups[3-group]
+        if other and other.name==atOldID.name then return end
+        match=atOldID
+    end
+    if not match or S.BindingConflict(group,match) then return end
+    if binding.copies and next(binding.copies) then
+        local items=S.ManagerContents(match.id)
+        if not items then return end
+        for _,slot in ipairs(G.inventorySlots) do
+            local a,b=binding.copies[slot],items[slot]
+            if (a and a.id)~=(b and b.id) then return end
+        end
+    end
+    return match
 end
 
 -- Older versions allowed both groups to write the same native set. Keep
@@ -43,7 +84,7 @@ end
 -- to the game. Retry on the next set refresh if the contents aren't ready.
 local function splitSharedSet(groups,sets)
     local second=groups[2]
-    if not second or missing[second] or not S.BindingConflict(2,second) then return end
+    if not second or S.MissingSet(second) or not S.BindingConflict(2,second) then return end
     local items=S.ManagerContents(second.id,second.copies)
     if not items then return end
     local snapshot,count={},0
@@ -63,23 +104,45 @@ local function splitSharedSet(groups,sets)
     if S.Notify then S.Notify("两栏天赋曾共用同一方案。天赋 1 保留 C 键绑定，天赋 2 已独立保存到 All Set。") end
 end
 
-function S.CheckTalentBindings()
+function S.CheckTalentBindings(event)
     local groups=S.DB().groups
-    local byID
+    local sets,err,byID
     for group=1,2 do
         local v=groups[group]
         if v and v.id~=nil then
             if not byID then
-                local sets,err=S.ManagerSets()
-                if err then return end
+                sets,err=S.ManagerSets()
                 byID={}
                 for _,set in ipairs(sets) do byID[set.id]=set end
             end
             local set=byID[v.id]
-            missing[v]=not set or set.name~=v.name or nil
+            if #sets==0 then
+                -- A previously visible set disappearing during this session
+                -- is different from an empty list on login or a failed read.
+                local seen=availability[v]=="linked" and event~="PLAYER_ENTERING_WORLD" and event~="talent"
+                if not err and seen and event=="EQUIPMENT_SETS_CHANGED" then v.removed=true end
+                if v.removed or not err and seen then
+                    availability[v]="missing"
+                elseif availability[v]~="missing" and exactCopies(v) then
+                    availability[v]="backup"
+                elseif not err then
+                    availability[v]="missing"
+                end
+            elseif set and set.name==v.name then
+                availability[v],v.removed="linked",nil
+            else
+                local moved=reconcile(group,v,sets,set)
+                if moved then
+                    v.id,v.name,v.icon=moved.id,moved.name,moved.icon or v.icon
+                    availability[v],v.removed="linked",nil
+                else
+                    if event=="EQUIPMENT_SETS_CHANGED" and availability[v]=="linked" then v.removed=true end
+                    availability[v]="missing"
+                end
+            end
         end
     end
-    if byID then splitSharedSet(groups,byID) end
+    if byID and next(byID) then splitSharedSet(groups,byID) end
 end
 
 local function sourceItems(binding)
@@ -293,7 +356,7 @@ function S.SaveGroup(inv,group,name,icon,confirmed,asNew,sync)
         end
         snapshot.items,snapshot.pendingSync=selected,true
     end
-    if not asNew and S.MissingSet(prior) then
+    if not asNew and (S.MissingSet(prior) or S.TalentBackup(prior)) then
         asNew,name,icon=true,name or prior.name,icon or prior.icon
     end
     local id=not asNew and prior and prior.id or nil

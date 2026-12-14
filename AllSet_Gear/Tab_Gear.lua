@@ -43,9 +43,18 @@ local function SortLabel(key)
     return "提升幅度"
 end
 
-local function OpenSlot(slot)
+local function ResetSlot(slot)
     selectedSlot, scrollOffset = slot, 0
-    if ui.search then ui.search:ClearFocus(); ui.search:SetText("") end
+    if ui.search then
+        ui.search:ClearFocus()
+        ui.resettingSearch = true
+        ui.search:SetText("")
+        ui.resettingSearch = nil
+    end
+end
+
+local function OpenSlot(slot)
+    ResetSlot(slot)
     G.RefreshUI()
 end
 
@@ -345,6 +354,7 @@ function M.Build(page)
     ui.search:SetPoint("RIGHT", ui.sortBtn, "LEFT", -8, 0)
     ui.search:SetScript("OnTextChanged", function(self)
         if self._placeholder then self._placeholder:SetShown((self:GetText() or "") == "") end
+        if ui.resettingSearch then return end
         scrollOffset = 0
         M.Refresh()
     end)
@@ -369,11 +379,7 @@ function M.Build(page)
     local listHost = CreateFrame("Frame", nil, rightCard)
     listHost:SetPoint("TOPLEFT", 1, -73)
     listHost:SetPoint("BOTTOMRIGHT", -1, 26)
-    listHost:EnableMouseWheel(true)
-    listHost:SetScript("OnMouseWheel", function(_, delta)
-        scrollOffset = math.max(0, scrollOffset - delta * 2)
-        M.Refresh()
-    end)
+    ui.drawRows = UI.MakeRowPager(listHost)
     ui.listHost = listHost
     ui.columns = UI.MakePlanHeader(listHost)
 
@@ -487,7 +493,11 @@ function M.Build(page)
     ui.footLeft:SetPoint("RIGHT", ui.footRight, "LEFT", -8, 0)
     ui.footLeft:SetJustifyH("LEFT")
     ui.footLeft:SetWordWrap(false)
-    page:HookScript("OnShow", function() OpenSlot(0) end)
+    -- SelectTab refreshes after showing the page.
+    page:HookScript("OnShow", function()
+        ResetSlot(0)
+        if not page._allSetSelecting then M.Refresh() end
+    end)
 end
 
 function M.Refresh()
@@ -605,99 +615,101 @@ function M.Refresh()
     ui.columns.actionLabel:SetText(selectedSlot == 0 and "换选" or "操作")
     local visRows = VisibleRowCount()
     local maxOff = math.max(0, #items - visRows)
-    scrollOffset = math.max(0, math.min(maxOff, scrollOffset))
+    ui.drawRows(scrollOffset, maxOff, function(offset)
+        scrollOffset = offset
 
-    for i = 1, MAX_ROWS do
-        local r = ui.rows[i]
-        local c = (i <= visRows) and items[scrollOffset + i] or nil
-        if c and c.item then
-            local it = c.item
-            local cartItem = not c.retained and G.FindCartItem(it, c.slotIndex)
-            local inCart = cartItem and true or false
-            r._cand = c
-            r._inCart = inCart
-            r:ClearAllPoints()
-            r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
-            r:SetPoint("TOPRIGHT", 0, -(i - 1) * ROW_H)
+        for i = 1, MAX_ROWS do
+            local r = ui.rows[i]
+            local c = (i <= visRows) and items[scrollOffset + i] or nil
+            if c and c.item then
+                local it = c.item
+                local cartItem = not c.retained and G.FindCartItem(it, c.slotIndex)
+                local inCart = cartItem and true or false
+                r._cand = c
+                r._inCart = inCart
+                r:ClearAllPoints()
+                r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
+                r:SetPoint("TOPRIGHT", 0, -(i - 1) * ROW_H)
 
-            local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
-            r.bg:SetColorTexture(z[1], z[2], z[3], z[4])
-            if inCart then
-                r.bar:SetColorTexture(UI.COLORS.up[1], UI.COLORS.up[2], UI.COLORS.up[3], 0.92)
-                r.bar:Show()
-            else
-                r.bar:Hide()
-            end
+                local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
+                r.bg:SetColorTexture(z[1], z[2], z[3], z[4])
+                if inCart then
+                    r.bar:SetColorTexture(UI.COLORS.up[1], UI.COLORS.up[2], UI.COLORS.up[3], 0.92)
+                    r.bar:Show()
+                else
+                    r.bar:Hide()
+                end
 
-            r.icon:SetItem(it.id, it.link, G.ItemTexture(it), it.quality, false)
-            local isRec = (G.chosen and G.chosen[c.slotIndex] == it)
-            local recTag = isRec and (" |c%s★ 推荐|r"):format(UI.HEX.gold) or ""
-            local bisRk = G.GetPreBisRank and G.GetPreBisRank(it.id, spec) or nil
-            local bisTag = (bisRk and bisRk <= 3) and (" |c%s[P1 BIS#%d]|r"):format(UI.AccentHex(0.24), bisRk) or ""
-            local slotTag = selectedSlot == 0 and ("|c%s[%s]|r "):format(UI.HEX.dim, G.shortSlots[c.slotIndex] or "") or ""
-            local subType = G.GetItemSubtypeLabel and G.GetItemSubtypeLabel(it) or ""
-            r.line1:SetText(("%s%s%s%s  |c%s%s · Lv%d|r"):format(
-                slotTag, UI.ColoredItemName(it), recTag, bisTag, UI.HEX.dim, subType, c.reqLevel or it.reqLevel or 1))
+                r.icon:SetItem(it.id, it.link, G.ItemTexture(it), it.quality, false)
+                local isRec = (G.chosen and G.chosen[c.slotIndex] == it)
+                local recTag = isRec and (" |c%s★ 推荐|r"):format(UI.HEX.gold) or ""
+                local bisRk = G.GetPreBisRank and G.GetPreBisRank(it.id, spec) or nil
+                local bisTag = (bisRk and bisRk <= 3) and (" |c%s[P1 BIS#%d]|r"):format(UI.AccentHex(0.24), bisRk) or ""
+                local slotTag = selectedSlot == 0 and ("|c%s[%s]|r "):format(UI.HEX.dim, G.shortSlots[c.slotIndex] or "") or ""
+                local subType = G.GetItemSubtypeLabel and G.GetItemSubtypeLabel(it) or ""
+                r.line1:SetText(("%s%s%s%s  |c%s%s · Lv%d|r"):format(
+                    slotTag, UI.ColoredItemName(it), recTag, bisTag, UI.HEX.dim, subType, c.reqLevel or it.reqLevel or 1))
 
-            local parts = {}
-            local aref = G.slotArmorRef and G.slotArmorRef[c.slotIndex] or nil
-            G.ScoreItemForSlot(it, spec, c.slotIndex, parts, aref)
-            local pieces = {}
-            local isTank = (spec and spec.role == "tank")
-            for pIdx = 1, #parts do
-                local pt = parts[pIdx]
-                if pt.stat ~= "ARMOR" or isTank or #parts == 1 then
-                    local txt = pt.formatted or (G.FormatStatShort and G.FormatStatShort(pt.stat, pt.value)) or ("%s %+.0f"):format(pt.name, pt.value or 0)
-                    if txt then
-                        pieces[#pieces + 1] = txt
-                        if #pieces >= 4 then break end
+                local parts = {}
+                local aref = G.slotArmorRef and G.slotArmorRef[c.slotIndex] or nil
+                G.ScoreItemForSlot(it, spec, c.slotIndex, parts, aref)
+                local pieces = {}
+                local isTank = (spec and spec.role == "tank")
+                for pIdx = 1, #parts do
+                    local pt = parts[pIdx]
+                    if pt.stat ~= "ARMOR" or isTank or #parts == 1 then
+                        local txt = pt.formatted or (G.FormatStatShort and G.FormatStatShort(pt.stat, pt.value)) or ("%s %+.0f"):format(pt.name, pt.value or 0)
+                        if txt then
+                            pieces[#pieces + 1] = txt
+                            if #pieces >= 4 then break end
+                        end
                     end
                 end
-            end
-            local gain
-            if c.retained then
-                gain = "保留现装"
-            elseif c.pair then
-                gain = c.pair.pct and ("组合 %+.0f%%"):format(c.pair.pct) or ("组合 %+.1f"):format(c.pair.gain)
-            elseif c.isEmptySlot and c.delta > 0.05 then
-                gain = "空位提升"
-            elseif type(c.pct) == "number" then
-                gain = math.abs(c.pct) >= 1 and ("%+d%%"):format(c.pct) or "±0%"
+                local gain
+                if c.retained then
+                    gain = "保留现装"
+                elseif c.pair then
+                    gain = c.pair.pct and ("组合 %+.0f%%"):format(c.pair.pct) or ("组合 %+.1f"):format(c.pair.gain)
+                elseif c.isEmptySlot and c.delta > 0.05 then
+                    gain = "空位提升"
+                elseif type(c.pct) == "number" then
+                    gain = math.abs(c.pct) >= 1 and ("%+d%%"):format(c.pct) or "±0%"
+                else
+                    gain = math.abs(c.delta) >= 0.05 and ("%+.1f"):format(c.delta) or "±0"
+                end
+                r.line2:SetText(("|c%s%s|r · 评分 %.1f  %s"):format(
+                    c.delta > 0 and UI.HEX.up or UI.HEX.dim, gain, c.score or 0, table.concat(pieces, " · ")))
+                local qty = G.GetPlanSlotQty(c.slotIndex, it)
+                r.quantity:Bind(not c.retained and (c.slotIndex .. "/" .. (it.key or it.name)) or nil, qty)
+                local subtotal = G.GearShoppingCost(it, qty, (cartItem and cartItem.price) or c.price or it.price, it.second)
+                r.price:SetText(UI.Money(subtotal, true))
+                r.qty:SetText(("在售 %d"):format(it.qty or 1))
+                r.check:SetShown(not c.retained)
+                r.buyBtn.label:SetText(selectedSlot == 0 and "换选" or "单买")
+                if c.retained then
+                    r.price:SetText("已装备")
+                    r.qty:SetText("")
+                end
+                r.check:SetChecked(inCart)
+                r:Show()
             else
-                gain = math.abs(c.delta) >= 0.05 and ("%+.1f"):format(c.delta) or "±0"
+                r._cand = nil
+                r:Hide()
             end
-            r.line2:SetText(("|c%s%s|r · 评分 %.1f  %s"):format(
-                c.delta > 0 and UI.HEX.up or UI.HEX.dim, gain, c.score or 0, table.concat(pieces, " · ")))
-            local qty = G.GetPlanSlotQty(c.slotIndex, it)
-            r.quantity:Bind(not c.retained and (c.slotIndex .. "/" .. (it.key or it.name)) or nil, qty)
-            local subtotal = G.GearShoppingCost(it, qty, (cartItem and cartItem.price) or c.price or it.price, it.second)
-            r.price:SetText(UI.Money(subtotal, true))
-            r.qty:SetText(("在售 %d"):format(it.qty or 1))
-            r.check:SetShown(not c.retained)
-            r.buyBtn.label:SetText(selectedSlot == 0 and "换选" or "单买")
-            if c.retained then
-                r.price:SetText("已装备")
-                r.qty:SetText("")
-            end
-            r.check:SetChecked(inCart)
-            r:Show()
-        else
-            r._cand = nil
-            r:Hide()
         end
-    end
 
-    local pageStr = #items > 0 and ("第 %d-%d / %d 件"):format(scrollOffset + 1, math.min(#items, scrollOffset + visRows), #items) or "0 件"
-    local ageBadge = ""
-    if gearAgeStr then
-        if gearAgeSec and gearAgeSec >= 600 then
-            ageBadge = ("  ·  |c%s行情缓存：%s（可能已售，可点右上刷新）|r"):format(UI.HEX.warn, gearAgeStr)
-        else
-            ageBadge = ("  ·  |c%s行情缓存：%s|r"):format(UI.HEX.dim, gearAgeStr)
+        local pageStr = #items > 0 and ("第 %d-%d / %d 件"):format(scrollOffset + 1, math.min(#items, scrollOffset + visRows), #items) or "0 件"
+        local ageBadge = ""
+        if gearAgeStr then
+            if gearAgeSec and gearAgeSec >= 600 then
+                ageBadge = ("  ·  |c%s行情缓存：%s（可能已售，可点右上刷新）|r"):format(UI.HEX.warn, gearAgeStr)
+            else
+                ageBadge = ("  ·  |c%s行情缓存：%s|r"):format(UI.HEX.dim, gearAgeStr)
+            end
         end
-    end
-    ui.footLeft:SetText(pageStr .. ageBadge)
-    ui.footRight:SetText(selectedSlot == 0 and "点击行勾选 · 换选查看候选" or "点击行选用或取消 · 右键单买")
+        ui.footLeft:SetText(pageStr .. ageBadge)
+        ui.footRight:SetText(selectedSlot == 0 and "点击行勾选 · 换选查看候选" or "点击行选用或取消 · 右键单买")
+    end)
 end
 
 G.RegisterModule("gear", addonName)

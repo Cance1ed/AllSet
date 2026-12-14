@@ -261,11 +261,7 @@ function M.Build(page)
     local srcHost = CreateFrame("Frame", nil, leftCard)
     srcHost:SetPoint("TOPLEFT", 1, -36)
     srcHost:SetPoint("BOTTOMRIGHT", lfwHost, "TOPRIGHT", 0, 4)
-    srcHost:EnableMouseWheel(true)
-    srcHost:SetScript("OnMouseWheel", function(_, delta)
-        srcScroll = math.max(0, srcScroll - delta * 2)
-        M.Refresh()
-    end)
+    ui.drawSources = UI.MakeRowPager(srcHost)
     ui.srcHost = srcHost
 
     ui.srcEmpty = UI.MakeLabel(srcHost, 11, 0.58, 0.66, 0.76, 0.82)
@@ -328,11 +324,7 @@ function M.Build(page)
     local listHost = CreateFrame("Frame", nil, rightCard)
     listHost:SetPoint("TOPLEFT", 1, -53)
     listHost:SetPoint("BOTTOMRIGHT", -1, 26)
-    listHost:EnableMouseWheel(true)
-    listHost:SetScript("OnMouseWheel", function(_, delta)
-        mainScroll = math.max(0, mainScroll - delta * 2)
-        M.Refresh()
-    end)
+    ui.drawRows = UI.MakeRowPager(listHost)
     ui.listHost = listHost
 
     ui.emptyLabel = UI.MakeLabel(listHost, 12, 0.66, 0.74, 0.84, 0.88)
@@ -482,25 +474,27 @@ function M.Refresh()
     ui.srcEmpty:SetShown(#srcs == 0)
     local visSrc = VisibleSrcRows()
     local maxSrcOff = math.max(0, #srcs - visSrc)
-    srcScroll = math.max(0, math.min(maxSrcOff, srcScroll))
+    ui.drawSources(srcScroll, maxSrcOff, function(offset)
+        srcScroll = offset
 
-    for i = 1, MAX_SRC_ROWS do
-        local sr = ui.srcRows[i]
-        local item = (i <= visSrc) and srcs[srcScroll + i] or nil
-        if item then
-            sr:ClearAllPoints()
-            sr:SetPoint("TOPLEFT", 0, -(i - 1) * SRC_ROW_H)
-            sr:SetPoint("TOPRIGHT", 0, -(i - 1) * SRC_ROW_H)
-            local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
-            sr.bg:SetColorTexture(z[1], z[2], z[3], z[4] * 0.60)
-            sr.txt:SetText(("|c%s%s|r %s"):format(item.tagHex, item.tag, item.label))
-            sr._onRemove = item.onRemove
-            sr:Show()
-        else
-            sr._onRemove = nil
-            sr:Hide()
+        for i = 1, MAX_SRC_ROWS do
+            local sr = ui.srcRows[i]
+            local item = (i <= visSrc) and srcs[srcScroll + i] or nil
+            if item then
+                sr:ClearAllPoints()
+                sr:SetPoint("TOPLEFT", 0, -(i - 1) * SRC_ROW_H)
+                sr:SetPoint("TOPRIGHT", 0, -(i - 1) * SRC_ROW_H)
+                local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
+                sr.bg:SetColorTexture(z[1], z[2], z[3], z[4] * 0.60)
+                sr.txt:SetText(("|c%s%s|r %s"):format(item.tagHex, item.tag, item.label))
+                sr._onRemove = item.onRemove
+                sr:Show()
+            else
+                sr._onRemove = nil
+                sr:Hide()
+            end
         end
-    end
+    end)
 
     -- Left Card Bottom: Inline Enchanter LFW Text
     local lfw = G.BuildEnchanterMacroText and G.BuildEnchanterMacroText() or nil
@@ -523,60 +517,62 @@ function M.Refresh()
 
     local visMain = VisibleMainRows()
     local maxMainOff = math.max(0, #rows - visMain)
-    mainScroll = math.max(0, math.min(maxMainOff, mainScroll))
-    if #rows == 0 then
-        ui.emptyLabel:SetText(#srcs > 0 and "当前所选项目无需从拍卖行采购。"
-            or "购物清单为空。可在附魔、补给、配装或幻化页面勾选需要的物品。")
-    end
-    ui.emptyLabel:SetShown(#rows == 0)
-
-    for i = 1, MAX_ROWS do
-        local r = ui.rows[i]
-        local d = (i <= visMain) and rows[mainScroll + i] or nil
-        if d then
-            r._row = d
-            r:ClearAllPoints()
-            r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
-            r:SetPoint("TOPRIGHT", 0, -(i - 1) * ROW_H)
-            local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
-            r.bg:SetColorTexture(z[1], z[2], z[3], z[4])
-
-            r.icon:SetItem(d.id, d.link, d.icon, d.quality, d.bop or d.needQty <= 0)
-            r.line1:SetText(("%s  %s"):format(UI.ColoredItemName(d), KindTag(d.kind)))
-            r.line2:SetText(FormatSourcesLine(d))
-
-            if d.bop then
-                r.qtyTop:SetText(("|c%s拾绑自备 ×%d|r"):format(UI.HEX.warn, d.totalQty or 1))
-                r.qtyBot:SetText(("已有 %d（不搜AH）"):format(d.effOwned or 0))
-                r.price:SetText(("|c%s—|r"):format(UI.HEX.dim))
-                r.unit:SetText("")
-                r.buyBtn:SetEnabled(false)
-                r.buyBtn.label:SetText("拾绑")
-            elseif d.needQty <= 0 then
-                r.qtyTop:SetText(("|c%s库存充足|r"):format(UI.HEX.up))
-                r.qtyBot:SetText(("需 %d · 有 %d"):format(d.totalQty or 1, d.effOwned or 0))
-                r.price:SetText(("|c%s0g|r"):format(UI.HEX.up))
-                r.unit:SetText("")
-                r.buyBtn:SetEnabled(false)
-                r.buyBtn.label:SetText("已齐")
-            else
-                r.qtyTop:SetText(("买 |c%s×%d|r"):format(UI.HEX.gold, d.needQty))
-                if (d.effOwned or 0) > 0 then
-                    r.qtyBot:SetText(("需 %d · 已有 %d"):format(d.totalQty or d.needQty, d.effOwned))
-                else
-                    r.qtyBot:SetText(("总需 ×%d"):format(d.totalQty or d.needQty))
-                end
-                r.price:SetText(d.hasPrice and UI.Money(d.subtotal, true) or ("|c%s暂无行情|r"):format(UI.HEX.dim))
-                r.unit:SetText((d.hasPrice and d.needQty > 1) and ("单 " .. UI.Money(d.unitPrice, true)) or "")
-                r.buyBtn:SetEnabled(true)
-                r.buyBtn.label:SetText("单买")
-            end
-            r:Show()
-        else
-            r._row = nil
-            r:Hide()
+    ui.drawRows(mainScroll, maxMainOff, function(offset)
+        mainScroll = offset
+        if #rows == 0 then
+            ui.emptyLabel:SetText(#srcs > 0 and "当前所选项目无需从拍卖行采购。"
+                or "购物清单为空。可在附魔、补给、配装或幻化页面勾选需要的物品。")
         end
-    end
+        ui.emptyLabel:SetShown(#rows == 0)
 
-    ui.footLeft:SetText(#rows > 0 and ("第 %d-%d / %d 项%s"):format(mainScroll + 1, math.min(#rows, mainScroll + visMain), #rows, maxMainOff > 0 and " · 滚轮翻页" or "") or "0 项")
+        for i = 1, MAX_ROWS do
+            local r = ui.rows[i]
+            local d = (i <= visMain) and rows[mainScroll + i] or nil
+            if d then
+                r._row = d
+                r:ClearAllPoints()
+                r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
+                r:SetPoint("TOPRIGHT", 0, -(i - 1) * ROW_H)
+                local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
+                r.bg:SetColorTexture(z[1], z[2], z[3], z[4])
+
+                r.icon:SetItem(d.id, d.link, d.icon, d.quality, d.bop or d.needQty <= 0)
+                r.line1:SetText(("%s  %s"):format(UI.ColoredItemName(d), KindTag(d.kind)))
+                r.line2:SetText(FormatSourcesLine(d))
+
+                if d.bop then
+                    r.qtyTop:SetText(("|c%s拾绑自备 ×%d|r"):format(UI.HEX.warn, d.totalQty or 1))
+                    r.qtyBot:SetText(("已有 %d（不搜AH）"):format(d.effOwned or 0))
+                    r.price:SetText(("|c%s—|r"):format(UI.HEX.dim))
+                    r.unit:SetText("")
+                    r.buyBtn:SetEnabled(false)
+                    r.buyBtn.label:SetText("拾绑")
+                elseif d.needQty <= 0 then
+                    r.qtyTop:SetText(("|c%s库存充足|r"):format(UI.HEX.up))
+                    r.qtyBot:SetText(("需 %d · 有 %d"):format(d.totalQty or 1, d.effOwned or 0))
+                    r.price:SetText(("|c%s0g|r"):format(UI.HEX.up))
+                    r.unit:SetText("")
+                    r.buyBtn:SetEnabled(false)
+                    r.buyBtn.label:SetText("已齐")
+                else
+                    r.qtyTop:SetText(("买 |c%s×%d|r"):format(UI.HEX.gold, d.needQty))
+                    if (d.effOwned or 0) > 0 then
+                        r.qtyBot:SetText(("需 %d · 已有 %d"):format(d.totalQty or d.needQty, d.effOwned))
+                    else
+                        r.qtyBot:SetText(("总需 ×%d"):format(d.totalQty or d.needQty))
+                    end
+                    r.price:SetText(d.hasPrice and UI.Money(d.subtotal, true) or ("|c%s暂无行情|r"):format(UI.HEX.dim))
+                    r.unit:SetText((d.hasPrice and d.needQty > 1) and ("单 " .. UI.Money(d.unitPrice, true)) or "")
+                    r.buyBtn:SetEnabled(true)
+                    r.buyBtn.label:SetText("单买")
+                end
+                r:Show()
+            else
+                r._row = nil
+                r:Hide()
+            end
+        end
+
+        ui.footLeft:SetText(#rows > 0 and ("第 %d-%d / %d 项%s"):format(mainScroll + 1, math.min(#rows, mainScroll + visMain), #rows, maxMainOff > 0 and " · 滚轮翻页" or "") or "0 项")
+    end)
 end

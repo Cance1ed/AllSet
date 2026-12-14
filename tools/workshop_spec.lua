@@ -14,10 +14,27 @@ local G = upvalue(SlashCmdList.ALLSET, "G")
 GetLocale = function() return "zhCN" end
 InCombatLockdown = function() return false end
 local newFrame = CreateFrame
+-- The light widget mock only toggles a boolean. Simulate visibility hooks
+-- for the two action bars which subscribe to events while shown.
+local function trackVisibility(frame)
+    function frame:Show()
+        if self.shown then return end
+        self.shown = true
+        if self.scripts.OnShow then self.scripts.OnShow(self) end
+    end
+    function frame:Hide()
+        if not self.shown then return end
+        self.shown = false
+        if self.scripts.OnHide then self.scripts.OnHide(self) end
+    end
+end
 CreateFrame = function(...)
     local frame = newFrame(...)
-    frame.UnregisterEvent = function() end
-    frame.UnregisterAllEvents = function() end
+    frame.watched = {}
+    frame.RegisterEvent = function(self, event) self.watched[event] = true end
+    frame.RegisterUnitEvent = function(self, event, unit) self.watched[event] = unit end
+    frame.UnregisterEvent = function(self, event) self.watched[event] = nil end
+    frame.UnregisterAllEvents = function(self) self.watched = {} end
     return frame
 end
 C_AddOns = { IsAddOnLoaded = function() return false end }
@@ -397,7 +414,10 @@ do
     G.UI.SetTheme("glass")
     assert(not customer._blizzChrome.tile:IsShown() and place._kind == "primary")
     W.GetLockedBagItems = boxes
+    local tradeEvents = upvalue(W.RefreshTradeUI, "eventFrame")
+    assert(tradeEvents.watched.UNIT_SPELLCAST_START=="player" and tradeEvents.watched.BAG_UPDATE_DELAYED)
     W:CleanupTradeSession()
+    assert(not tradeEvents.watched.UNIT_SPELLCAST_START and not tradeEvents.watched.BAG_UPDATE_DELAYED)
     assert(not panel:IsShown() and not binding)
 end
 
@@ -441,7 +461,7 @@ do
     CreateFrame = function(kind, name, ...)
         local obj = create(kind, name, ...)
         if kind == "Frame" then events = obj end
-        if name == "AllSetWorkshopBagOverlayBtn" then overlay = obj end
+        if name == "AllSetWorkshopBagOverlayBtn" then overlay = obj; trackVisibility(obj) end
         return obj
     end
     local mage = {VERSION=G.VERSION}
@@ -461,8 +481,10 @@ do
     local function hover() tipHook(GameTooltip, {id=scroll}) end
     hover()
     assert(not overlay)
+    assert(not events.watched.UNIT_SPELLCAST_SUCCEEDED)
     alt = true
     events.scripts.OnEvent(events, "MODIFIER_STATE_CHANGED")
+    assert(events.watched.UNIT_SPELLCAST_SUCCEEDED=="player" and events.watched.BAG_UPDATE_DELAYED)
     assert(overlay:IsShown() and overlay.scrollLabel:IsShown() and not overlay.badge:IsShown())
     assert(overlay:GetAttribute("useOnKeyDown") == false)
     overlay.scripts.PreClick(overlay,"LeftButton",false)
@@ -471,6 +493,7 @@ do
     scroll = 281017
     overlay.scripts.PreClick(overlay,"LeftButton",false)
     assert(not overlay:IsShown() and not overlay:GetAttribute("type") and not overlay:GetAttribute("target-slot"))
+    assert(not events.watched.UNIT_SPELLCAST_SUCCEEDED and not events.watched.BAG_UPDATE_DELAYED)
     scroll, level = 281018, 174
     hover()
     assert(not overlay:IsShown() and lastHint:find("174") and lastHint:find("175"))
@@ -637,6 +660,15 @@ do
         assert(#callbacks == 1)
         callbacks[1]()
         assert(#bag.conflicts.lines == 1 and bag.conflicts.tips[1804])
+        events.scripts.OnEvent(events, "PLAYER_REGEN_ENABLED")
+        assert(#callbacks == 1,"a clean pull should not rescan key bindings")
+        events.scripts.OnEvent(events, "UPDATE_BINDINGS")
+        combat = true
+        callbacks[2]()
+        combat = false
+        events.scripts.OnEvent(events, "PLAYER_REGEN_ENABLED")
+        assert(#callbacks == 3,"a deferred scan interrupted by combat must resume")
+        callbacks[3]()
         mark, events, C_Timer = false, bagEvents, oldTimer
         GetBindingAction, EllesmereUI, NaowhForever, FojjiCoreDB = nil, nil, nil, nil
         C_Container.GetContainerItemInfo, C_TooltipInfo.GetBagItem = getItem, getTip
@@ -666,3 +698,39 @@ do
     end
 end
 print("PASS: mage scrolls, class and skill gates, bag targets, rogue lockboxes and release labels")
+
+do
+    local bar, validate
+    local create=CreateFrame
+    CreateFrame=function(kind,name,...)
+        local f=create(kind,name,...)
+        if name=="AllSetWorkshopPoisonBatch" then bar=f;trackVisibility(f) end
+        return f
+    end
+    local page=CreateFrame("Frame")
+    page.CreateButton, page.CreateAllButton = CreateFrame("Button"), CreateFrame("Button")
+    page.ValidateControls=function() end
+    page.SchematicForm={
+        GetRecipeInfo=function() return {learned=true,recipeID=99} end,
+        GetTransaction=function() return {GetRecipeSchematic=function() return {quantityMin=1} end} end
+    }
+    ProfessionsFrame={CraftingPage=page}
+    hooksecurefunc=function(_,_,fn) validate=fn end
+    local prof=333
+    ts.GetBaseProfessionInfo=function() return {professionID=prof} end
+    ts.IsTradeSkillLinked,ts.IsTradeSkillGuild,ts.IsNPCCrafting=function()end,function()end,function()end
+    ts.HasNoReagentCost=function() return true end
+    ts.GetRemainingRecasts=function() return 0 end
+    ts.CraftRecipe=function() error("unexpected craft") end
+    W.db.poisonHotkey="NONE"
+    W:ApplyPoisonBatch()
+    assert(bar and not next(bar.watched),"unrelated recipe must leave cast listeners off")
+    for i=1,2 do
+        prof=40
+        validate()
+        assert(bar:IsShown() and bar.watched.UNIT_SPELLCAST_SUCCEEDED=="player")
+        prof=333
+        validate()
+        assert(not bar:IsShown() and not next(bar.watched),"closing poisons must release cast listeners")
+    end
+end

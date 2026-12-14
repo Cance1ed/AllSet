@@ -81,8 +81,8 @@ function S.SlotCoverage(inv,resistance)
     return sets
 end
 
-local function contains(haystack,query)
-    for word in query:lower():gmatch("%S+") do
+local function contains(haystack,words)
+    for _,word in ipairs(words) do
         if not haystack:find(word,1,true) then return false end
     end
     return true
@@ -147,20 +147,29 @@ function S.Source(row)
     return text or (row.item and "已持有" or "获取途径待核实")
 end
 
--- The item database is many times larger than a raid journal. Build the
--- searchable fields once, then resolve detailed drop paths only for visible rows.
+-- Avoid materializing a searchable string per world item until the first
+-- search. Reuse it across keystrokes while this view is open.
 local previous, flat
+function S.ReleaseWorldRows()
+    previous,flat=nil,nil
+end
+local function searchText(row)
+    if not row.text then
+        local data=row.world
+        row.text=table.concat({row.name,data.english or "",row.id,row.piece,row.effect,data.effectEnglish or "",
+            data.sourceEnglish or "",data.questName or "",
+            data.questID and ("任务 "..data.questID) or ""}," "):lower()
+    end
+    return row.text
+end
 local function worldRows(world)
     if previous==world and flat then return flat end
     previous,flat=world,{}
     for id,data in pairs(world) do
         local name=data.name or data.english or ("#"..id)
         local piece=G.shortSlots[S.slotIndex[data.slot]] or "装备"
-        local text=table.concat({name,data.english or "",id,piece,data.effect or "",data.effectEnglish or "",
-            data.sourceEnglish or "",data.questName or "",
-            data.questID and ("任务 "..data.questID) or ""}," "):lower()
         flat[#flat+1]={id=id,name=name,piece=piece,slot=data.slot,status="待获取",world=data,
-            text=text,effect=data.effect or "",tags="",priority=0}
+            effect=data.effect or "",tags="",priority=0}
     end
     table.sort(flat,function(a,b) return a.id<b.id end)
     return flat
@@ -192,7 +201,8 @@ end
 
 function S.Guide(inv,focus,query,filter)
     local ctx, result, indexed=inv.ctx,{},{}
-    query=query or ""
+    local words={}
+    for word in (query or ""):lower():gmatch("%S+") do words[#words+1]=word end
     local bis=inv.bis and inv.bis.items or {}
     local goal=filter=="goal"
     local active=S.MatchTags(inv.ctx,focus)
@@ -241,13 +251,15 @@ function S.Guide(inv,focus,query,filter)
         end
         local source=S.DisplaySource and S.DisplaySource(id,info,data) or info and info.source or data and data.source
         local tags=data and S.TagLabel(data.tags or {}) or ""
-        local text=table.concat({name,tostring(id),piece,tags,effect,source or "",
-            item and item.tooltip or "",item and item.name or "",world and world.english or "",
-            info and info.sourceEnglish or "",data and (data.sourceEnglish or data.source) or "",data and data.effectEnglish or "",
-            world and world.effectEnglish or "",
-            world and world.sourceEnglish or "",world and world.questName or "",
-            data and data.name or "",world and world.questID and ("任务 "..world.questID) or ""}," "):lower()
-        if not contains(text,query) then return end
+        if words[1] then
+            local text=table.concat({name,tostring(id),piece,tags,effect,source or "",
+                item and item.tooltip or "",item and item.name or "",world and world.english or "",
+                info and info.sourceEnglish or "",data and (data.sourceEnglish or data.source) or "",data and data.effectEnglish or "",
+                world and world.effectEnglish or "",
+                world and world.sourceEnglish or "",world and world.questName or "",
+                data and data.name or "",world and world.questID and ("任务 "..world.questID) or ""}," "):lower()
+            if not contains(text,words) then return end
+        end
         local status=item and (item.slot and "已穿戴" or "在背包") or (data and data.enchant and "缺附魔" or "待获取")
         local note
         local minimum=data and data.minLevel or world and world.minLevel
@@ -329,7 +341,7 @@ function S.Guide(inv,focus,query,filter)
     end
     if filter=="world" and inv.world then
         for _,row in ipairs(worldRows(inv.world)) do
-            if not indexed[row.id] and (query=="" or contains(row.text,query)) then result[#result+1]=row end
+            if not indexed[row.id] and (not words[1] or contains(searchText(row),words)) then result[#result+1]=row end
         end
     end
     return result

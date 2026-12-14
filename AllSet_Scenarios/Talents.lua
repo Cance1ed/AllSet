@@ -130,6 +130,8 @@ end
 -- GetItemLocations is unreliable on Forever. Restrict matching to the
 -- character's actual equipment and bags, and refuse ambiguous duplicate IDs.
 local function ReadSet(binding)
+    local backup=S.TalentBackup and S.TalentBackup(binding)
+    if backup then return backup end
     local set, reason = S.ManagerSetInfo(binding.id)
     if not set then return nil, reason end
     if set.name ~= binding.name then return nil, "游戏装备方案已更名或替换，请重新绑定。" end
@@ -213,8 +215,11 @@ end
 -- current group's clothes to a native set. Keep only item references in drafts.
 function S.InactivePlan(inv,binding,draft)
     local items,why
+    local backup=S.TalentBackup and S.TalentBackup(binding)
     if draft then
         items=draft.items
+    elseif backup then
+        items=backup
     elseif binding and binding.id~=nil then
         local set,err=S.ManagerSetInfo(binding.id)
         if set and set.name==binding.name then

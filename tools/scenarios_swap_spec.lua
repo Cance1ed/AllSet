@@ -325,6 +325,65 @@ settle()
 assert(swaps==0,"do not equip an unsaved riding recommendation")
 assert(scans==0,"no matching enabled preset should require no inventory scan")
 S.Scan=realScan
+do
+    local paints=0
+    G.GetActiveTab=function()return "scenarios" end
+    AllSetWindow={IsShown=function()return true end}
+    S.RefreshPanel=function(_,ctx)
+        paints=paints+1
+        return realScan(ctx or S.Context())
+    end
+    handler(nil,"PLAYER_EQUIPMENT_CHANGED",13)
+    handler(nil,"BAG_UPDATE_DELAYED")
+    settle()
+    assert(paints==1,"one equipment change should produce one preview")
+    G.GetActiveTab,AllSetWindow,S.RefreshPanel=nil,nil,nil
+end
+-- An entire pull should only change scene labels. Combat gear is immutable
+-- until an explicit equipment event. Re-evaluate the final target on exit.
+do
+    local attack,kind,name,instance=UnitCanAttack,UnitCreatureType,UnitName,IsInInstance
+    local refresh,list=S.RefreshHUD,S.OutfitList
+    local target,state,reads="守卫",nil,0
+    function IsInInstance() return true,"party" end
+    function UnitCanAttack(_,unit) return unit=="target" end
+    function UnitCreatureType() return target=="守卫" and "亡灵" or "恶魔" end
+    function UnitName() return target end
+    S.OutfitList=function(...) reads=reads+1;return list(...) end
+    function S.RefreshHUD(ctx) state=S.HUDState(ctx) end
+    function S.RefreshCombatTarget() S.UpdateHUDScene(state,S.SceneContext()) end
+    local old=S.DB().outfits
+    S.DB().outfits={
+        a={enabled=true,kind="special",tag="undead",icon=1,items={[13]=gear[13]}},
+        b={enabled=true,kind="special",tag="demon",icon=2,items={[13]=gear[13]}}
+    }
+    mounted=false
+    S.RefreshHUD()
+    assert(state.scene=="守卫" and state.icon==1)
+    reads=0
+    combat=true
+    handler(nil,"PLAYER_REGEN_DISABLED")
+    for i=1,20 do
+        target=i%2==0 and "守卫" or "恶魔"
+        handler(nil,"PLAYER_TARGET_CHANGED")
+        handler(nil,"BAG_UPDATE_DELAYED")
+        handler(nil,"PLAYER_FLAGS_CHANGED","player")
+        handler(nil,"PLAYER_CONTROL_GAINED")
+        handler(nil,"UPDATE_SHAPESHIFT_FORM")
+        handler(nil,"INSTANCE_ENCOUNTER_ENGAGE_UNIT")
+        assert(#timers==0 and reads==0,"combat noise should not schedule a planner or rebuild outfits")
+        assert(state.scene==target and state.icon==(i%2==0 and 1 or 2))
+    end
+    target="恶魔"
+    combat=false
+    handler(nil,"PLAYER_REGEN_ENABLED")
+    settle()
+    assert(reads>=1 and state.scene=="恶魔" and state.icon==2,"read current target and outfit on combat exit")
+    S.DB().outfits=old
+    UnitCanAttack,UnitCreatureType,UnitName,IsInInstance=attack,kind,name,instance
+    S.RefreshHUD,S.OutfitList,S.RefreshCombatTarget=refresh,list,nil
+    mounted=true
+end
 -- Upgrade an existing 2.5.0 pin even with an empty saved-outfit list.
 -- The other trinket slot has a higher-value desert candidate in the bag.
 local function ride(value)
@@ -447,6 +506,17 @@ do
     function GetRealZoneText()return "铁炉堡" end
     ride(true)
     assert(swaps==start+1 and gear[13].guid=="carrot")
+    local calls=0
+    S.Scan=function(...) calls=calls+1;return realScan(...) end
+    for i=1,100 do handler(nil,"PLAYER_TARGET_CHANGED");settle() end
+    assert(calls==0,"mounted target changes must not scan inventory")
+    local defense=S.DB().activeDefense
+    S.DB().activeDefense=true
+    handler(nil,"PLAYER_TARGET_CHANGED")
+    settle()
+    assert(calls==0,"friendly targets must not initiate a defense inventory scan")
+    S.DB().activeDefense=defense
+    S.Scan=realScan
     function GetRealZoneText()return "塔纳利斯" end
     handler(nil,"ZONE_CHANGED_NEW_AREA")
     settle()
@@ -718,6 +788,9 @@ do
         S.Scan=function(...) n=n+1;return realScan(...) end
         for i=1,5 do watch.tick();advance(.1) end
         assert(n==0,"range polling should not rescan gear")
+        handler(nil,"PLAYER_TARGET_CHANGED")
+        advance(.1)
+        assert(n==0,"switching between distant targets must only recheck range")
         S.Scan=realScan
         near=true
         watch.tick()
@@ -985,8 +1058,24 @@ group=1
 handler(nil,"ACTIVE_TALENT_GROUP_CHANGED")
 settle()
 assert(ask and ask.count==1 and swaps==start+3 and gear[14].guid=="group2")
-ask.onAccept(true)
-settle()
+do
+    local info=C_Container.GetContainerItemInfo
+    local size=C_Container.GetContainerNumSlots
+    local reads=0
+    bag[5]=item(705,"other")
+    C_Container.GetContainerNumSlots=function()return 5 end
+    C_Container.GetContainerItemID=function(_,i)return bag[i] and bag[i].id end
+    C_Container.GetContainerItemInfo=function(b,i)
+        if i==5 then reads=reads+1 end
+        return info(b,i)
+    end
+    ask.onAccept(true)
+    settle()
+    assert(reads==0,"auto special outfit must skip unrelated bag item details")
+    C_Container.GetContainerItemID=nil
+    C_Container.GetContainerItemInfo,C_Container.GetContainerNumSlots=info,size
+    bag[5]=nil
+end
 assert(not ask and swaps==start+4 and S.DB().skipTalentPrompt)
 assert(gear[13].guid=="carrot" or gear[14].guid=="carrot")
 -- The scene-mode switch governs situational gear, never an explicit talent
@@ -1074,6 +1163,46 @@ assert(gear[14].guid=="second" and swaps==priorSwaps+2)
 handler(nil,"PLAYER_EQUIPMENT_CHANGED");settle()
 assert(swaps==priorSwaps+2 and not S.Busy())
 assert(#notices==2 and notices[2].plan.talentChange)
+-- After login, C-key sets may be enumerated under different numeric IDs.
+-- An empty first list must not make both saved outfits disappear.
+do
+    local first,second=S.DB().groups[1],S.DB().groups[2]
+    local earlier=notices
+    notices={}
+    local before=swaps
+    local list=C_EquipmentSet.GetEquipmentSetIDs
+    first.copies={[14]={id=999,guid="group2"}}
+    local function activate(n)
+        group=n
+        handler(nil,"ACTIVE_TALENT_GROUP_CHANGED")
+        settle()
+        assert(gear[14].guid==(n==1 and "group2" or "second"),"wrong outfit for talent "..n)
+    end
+    sets[0],sets[1]=sets[1],sets[0]
+    handler(nil,"PLAYER_ENTERING_WORLD");settle()
+    assert(S.Saved("group:1")==first and S.Saved("group:2")==second,"reconcile both native IDs by name")
+    assert(first.id==1 and second.id==0)
+    activate(1)
+    activate(2)
+    local native=sets
+    sets={}
+    C_EquipmentSet.GetEquipmentSetIDs=function() return {} end
+    handler(nil,"PLAYER_ENTERING_WORLD");settle()
+    assert(S.Saved("group:2")==second and S.Saved("group:1")==first,"keep the last verified outfits available")
+    local preview=S.InactivePlan(S.Scan(S.Context()),first)
+    assert(not preview.blocked[1] and preview.changes[14].guid=="group2")
+    activate(1)
+    assert(not next(sets) and S.HUDState().activeKey=="group:1","local recovery must not edit C-key sets")
+    -- The list comes back without an EQUIPMENT_SETS_CHANGED event.
+    sets=native
+    C_EquipmentSet.GetEquipmentSetIDs=list
+    sets[0],sets[1]=sets[1],sets[0]
+    activate(2)
+    assert(first.id==0 and second.id==1 and not S.TalentBackup(second))
+    assert(swaps==before+4 and S.DB().groups[1]==first and S.DB().groups[2]==second)
+    assert(#notices==4)
+    notices=earlier
+end
 -- A manual "穿回已保存方案" is allowed on a flight path. A zone boundary
 -- between two slots must not turn that explicit action into a partial outfit.
 function UnitOnTaxi()return true end

@@ -210,15 +210,50 @@ local function turn(delta)
     render()
 end
 
-local function displayState()
-    state=S.HUDState()
-    hud.scene:SetText(state.scene)
-    local long=hud.scene.GetUnboundedStringWidth and (hud.scene:GetUnboundedStringWidth() or 0)>80
-    hud:SetSize(86,(long and 77 or 61)+(state.rideTags and 17 or 0))
-    hud.speed:SetShown(state.rideTags~=nil)
-    hud:SetScript("OnUpdate",state.rideTags and speedTick or nil)
-    if state.rideTags then speedTick(hud,0.2) end
-    hud.icon:SetTexture(state.icon or defaultIcon)
+local function displayScene()
+    local riding=state.rideTags~=nil
+    if hud.lastScene~=state.scene or hud.riding~=riding then
+        hud.lastScene=state.scene
+        hud.scene:SetText(state.scene)
+        local long=hud.scene.GetUnboundedStringWidth and (hud.scene:GetUnboundedStringWidth() or 0)>80
+        hud:SetSize(86,(long and 77 or 61)+(riding and 17 or 0))
+    end
+    if hud.riding~=riding then
+        hud.riding=riding
+        hud.speed:SetShown(riding)
+        hud:SetScript("OnUpdate",riding and speedTick or nil)
+        if riding then speedTick(hud,0.2) end
+    end
+    local texture=state.icon or defaultIcon
+    if hud.lastIcon~=texture then hud.icon:SetTexture(texture); hud.lastIcon=texture end
+end
+
+local function clearTargetRefresh()
+    if not hud.targetPending then return end
+    hud.targetPending=nil
+    hud:SetScript("OnUpdate",hud.riding and speedTick or nil)
+end
+
+local function refreshTarget()
+    clearTargetRefresh()
+    local scene,key,riding=state.scene,state.activeKey,hud.riding
+    S.UpdateHUDScene(state,S.SceneContext())
+    displayScene()
+    if popup:IsShown() and (scene~=state.scene or key~=state.activeKey or riding~=hud.riding) then render() end
+end
+
+-- Target and boss frames can change together. Resolve only the final target
+-- for this frame, then remove the callback or resume the riding speed display.
+function S.RefreshCombatTarget()
+    if not hud or not hud:IsShown() or not state or hud.targetPending then return end
+    hud.targetPending=true
+    hud:SetScript("OnUpdate",refreshTarget)
+end
+
+local function displayState(ctx)
+    clearTargetRefresh()
+    state=S.HUDState(ctx)
+    displayScene()
     hud.icon:SetDesaturated(state.busy==true)
     hud.mode:SetText(state.auto and "自动" or "手动")
     hud.auto:SetShown(state.auto==true)
@@ -386,6 +421,7 @@ local function build()
         S.OpenPanel()
     end)
     hud:SetScript("OnHide",function()
+        clearTargetRefresh()
         hud.notice:Hide()
         hideHint()
         stopDrag()
@@ -397,13 +433,13 @@ local function build()
     end)
 end
 
-function S.RefreshHUD()
+function S.RefreshHUD(ctx)
     if not G.IsModuleEnabled("scenarios") then
         if hud then hud:UnregisterAllEvents(); hud:Hide() end
         return
     end
     if not hud then build() end
-    displayState()
+    displayState(ctx)
     if not hud:IsShown() then
         place()
         hud:RegisterEvent("PLAYER_REGEN_DISABLED")
