@@ -1,7 +1,8 @@
 ## Interface: 16001
 ## Title: All Set
+## IconTexture: Interface\Icons\INV_Chest_Chain_04
 ## Notes: 附魔 · 补给 · 配装。/prep 打开备战助手，/prep settings 可开启随身工坊和幻化间。
-## Version: 2.4.2
+## Version: 2.4.3
 ## X-Curse-Project-ID: 1855608
 ## OptionalDeps: Auctionator, EllesmereUI, Syndicator, HandyNotes
 ## SavedVariables: AllSetGlobalDB, AllSetWardrobeDB
@@ -24,6 +25,7 @@ Modules\Workshop\Core.lua
 Modules\Workshop\BagUnlock.lua
 Modules\Workshop\EnchantData.lua
 Modules\Workshop\EnchantBook.lua
+Modules\Workshop\Conflicts.lua
 Modules\Workshop\TradeEnchant.lua
 Modules\Workshop\TradeUnlock.lua
 Modules\Workshop\PoisonBatch.lua

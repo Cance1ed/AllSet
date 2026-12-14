@@ -184,6 +184,14 @@ local function Header(back)
         end
     end)
     reset:SetPoint("TOPRIGHT", 0, -6)
+    local check = Button(content, 164, Workshop.ConflictText.check, function()
+        if InCombatLockdown() then Workshop:Print(L.ERR_IN_COMBAT) return end
+        Workshop:CheckConflicts(true)
+    end)
+    check:SetPoint("RIGHT", reset, "LEFT", -8, 0)
+    check._tipAnchor = "ANCHOR_BOTTOM"
+    check._tooltipFn = function(tooltip) Workshop:ShowConflictReport(tooltip) end
+    Workshop.conflictButton = check
     local cancel = Button(content, 76, L.CFG_CANCEL, function()
         resetPending = false
         Workshop:RefreshConfigUI()
@@ -192,6 +200,7 @@ local function Header(back)
     local question = Text(content, 13, L.CFG_RESET_ASK)
     question:SetPoint("RIGHT", cancel, "LEFT", -12, 0)
     content.updateHeader = function()
+        check:SetShown(not resetPending)
         cancel:SetShown(resetPending == true)
         question:SetShown(resetPending == true)
         note:SetText(resetDone and L.CFG_RESET_DONE or L.CFG_SAVE)
@@ -217,7 +226,9 @@ function Workshop:BuildSettings(page, back)
     Choices(bag, "bagModifier", 89, L.CFG_BAG_MODIFIER, L.CFG_MOD_HINT,
         { {"ALT", L.MOD_ALT}, {"CTRL", L.MOD_CTRL}, {"SHIFT", L.MOD_SHIFT} }, "bagEnabled")
     Toggle(bag, "bagDisenchant", 137, L.CFG_BAG_DE, L.CFG_BAG_DE_HINT, "bagEnabled")
-    Toggle(bag, "bagComprehend", 185, L.CFG_BAG_COMPREHEND, L.CFG_BAG_SCROLL_HINT, "bagEnabled")
+    Choices(bag, "disenchantModifier", 185, L.CFG_DE_KEY, L.CFG_DE_FOLLOW,
+        { {"FOLLOW", L.CFG_FOLLOW}, {"ALT", L.MOD_ALT}, {"CTRL", L.MOD_CTRL}, {"SHIFT", L.MOD_SHIFT} },
+        "bagDisenchant")
 
     local trade = Section(true, 46, 240, L.CFG_SEC_TRADE)
     Toggle(trade, "tradeEnabled", 41, L.CFG_TRADE_ENABLED, L.CFG_TRADE_HINT)
@@ -242,11 +253,10 @@ end
 function Workshop:RefreshConfigUI()
     if not content or not content:IsShown() then return end
     content.updateHeader()
+    self:CheckConflicts()
     controls.bagModifier.note:SetText(L.CFG_MOD_HINT:format(self:GetModifierLabel()))
-    local mage = select(2, UnitClass("player")) == "MAGE"
-    controls.bagComprehend.note:SetText(not mage and L.SCROLL_ONLY_MAGE
-        or not self:GetComprehensionSpell() and L.SCROLL_UNLEARNED
-        or L.CFG_BAG_SCROLL_HINT:format(self:GetModifierLabel()))
+    local hint = self.db.disenchantModifier == "FOLLOW" and L.CFG_DE_FOLLOW or L.CFG_DE_HINT
+    controls.disenchantModifier.note:SetText(hint:format(self:GetModifierLabel(self.SPELL_DISENCHANT)))
     content.trade.status:SetText(self:CanPickLock() and L.CFG_ROLE_ROGUE or L.CFG_ROLE_OTHER)
     local book = AllSetDB.workshopBook
     local status = L.CFG_NO_ENCHANT
@@ -258,7 +268,7 @@ function Workshop:RefreshConfigUI()
     content.enchant.status:SetText(status)
     for key, row in pairs(controls) do
         local enabled = not row.dependency or self.db[row.dependency]
-        if key == "bagComprehend" and not mage then enabled = false end
+        if key == "disenchantModifier" and not self.db.bagEnabled then enabled = false end
         row:SetEnabled(enabled)
         row:SetAlpha(enabled and 1 or 0.45)
         row.update(self.db[key], enabled)
@@ -267,6 +277,7 @@ end
 
 function Workshop:OnConfigChanged()
     self:RefreshConfigUI()
+    if not content or not content:IsShown() then self:CheckConflicts() end
     self:HideBagOverlay()
     RefreshBindings()
 end

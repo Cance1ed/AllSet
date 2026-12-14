@@ -77,7 +77,7 @@ for key in pairs(W.DEFAULTS) do
     assert(rows[key], "unreachable option " .. key)
     rowCount = rowCount + 1
 end
-assert(rowCount == 13)
+assert(rowCount == 13 and not rows.bagComprehend and W.conflictButton:IsShown())
 local function clickSwitch(key)
     local sw = upvalue(rows[key].update, "sw")
     sw.scripts.OnClick(sw)
@@ -90,6 +90,16 @@ clickSwitch("tradeEnabled")
 clickSwitch("bagEnabled")
 assert(not rows.bagModifier:IsEnabled() and not rows.bagDisenchant:IsEnabled())
 clickSwitch("bagEnabled")
+assert(not rows.disenchantModifier:IsEnabled() and W.db.disenchantModifier == "FOLLOW")
+clickSwitch("bagDisenchant")
+assert(rows.disenchantModifier:IsEnabled() and rows.disenchantModifier.note:GetText():find("Alt", 1, true))
+local deKeys = upvalue(rows.disenchantModifier.update, "buttons")
+deKeys.SHIFT.scripts.OnClick()
+assert(W.db.disenchantModifier == "SHIFT" and W.db.bagModifier == "ALT")
+clickSwitch("bagEnabled")
+assert(not rows.disenchantModifier:IsEnabled())
+clickSwitch("bagEnabled")
+clickSwitch("bagDisenchant")
 local mods = upvalue(rows.bagModifier.update, "buttons")
 mods.CTRL.scripts.OnClick()
 assert(W.db.bagModifier == "CTRL" and mods.CTRL._kind == "primary")
@@ -112,9 +122,9 @@ assert(W.db.poisonHotkey == "NONE")
 local reset = upvalue(page.updateHeader, "reset")
 local cancel = upvalue(page.updateHeader, "cancel")
 reset.scripts.OnClick()
-assert(cancel:IsShown() and W.db.bagModifier == "CTRL")
+assert(cancel:IsShown() and W.db.bagModifier == "CTRL" and not W.conflictButton:IsShown())
 cancel.scripts.OnClick()
-assert(not cancel:IsShown() and W.db.bagModifier == "CTRL")
+assert(not cancel:IsShown() and W.db.bagModifier == "CTRL" and W.conflictButton:IsShown())
 reset.scripts.OnClick()
 reset.scripts.OnClick()
 assert(W.db.bagModifier == "ALT" and AllSetDB.workshopBook == book and AllSetDB.cart == cart)
@@ -134,6 +144,8 @@ local make = CreateFrame
 CreateFrame = function(kind, name, parent, template)
     local f = make(kind, name, parent, template)
     f.template, f.attrs = template, {}
+    function f:EnableMouse(enabled) self.mouse = enabled end
+    if name then function f:GetName() return name end end
     function f:SetAttribute(k, v) self.attrs[k] = v end
     function f:GetAttribute(k) return self.attrs[k] end
     return f
@@ -142,7 +154,11 @@ GameTooltip.IsOwned = function() return false end
 local messages = {}
 DEFAULT_CHAT_FRAME = { AddMessage = function(_, text) messages[#messages + 1] = text end }
 TradeFrame, TradeRecipientItem7ItemButton = CreateFrame("Frame"), CreateFrame("Button")
-local panel = CreateFrame("Frame")
+local binding
+RegisterStateDriver = function() end
+ClearOverrideBindings = function() binding = nil end
+SetOverrideBindingClick = function(_, _, key, name) binding = key .. ":" .. name end
+UnitExists = function() return false end
 local cloak, changed, enchant = "item:12967:0", "item:12967:1", nil
 local link = cloak
 GetTradeTargetItemInfo = function(i)
@@ -170,11 +186,28 @@ ts.CraftRecipe = function(id, count)
 end
 SpellIsTargeting = function() return busy end
 InCombatLockdown = function() return combat end
-W.RefreshTradeUI = function() W:LayoutTradeEnchant(panel, W:InspectTradeTargetSlot(7), 0) end
 W:RefreshTradeUI()
-local first = upvalue(W.LayoutTradeEnchant, "box").buttons[1]
+local panel = upvalue(W.RefreshTradeUI, "panel")
+local enchants = upvalue(W.LayoutTradeEnchant, "box")
+local first = enchants.buttons[1]
 assert(first.template == "SecureActionButtonTemplate" and first:GetAttribute("useOnKeyDown") == false)
-assert(first.row.id == spell and first.castBg:IsShown() and first.action:GetText():find("附魔"))
+assert(first.row.id == spell and first.action:IsShown() and first.action.label:GetText() == "附魔")
+assert(first.action.mouse == false and first.action._kind == "primary")
+local surfaces = upvalue(G.UI.RefreshTheme, "themedSurfaces")
+local buttons = upvalue(G.UI.RefreshTheme, "themedButtons")
+assert(surfaces[panel].role == "compact" and surfaces[enchants].role == "card")
+assert(buttons[first.action] and buttons[enchants.cart] and buttons[enchants.sync] and buttons[enchants.prev])
+local colors = surfaces[first]
+assert(colors.role == "listRow")
+local function rememberColor(tex, ...) tex.paint = {...} end
+colors.bgTex.SetColorTexture = rememberColor
+colors.hoverTex.SetColorTexture = rememberColor
+for _, skin in ipairs({"blizz_modern", "blizz_classic", "glass"}) do
+    G.UI.SetTheme(skin)
+    assert(colors.bgTex.paint[1] == G.UI.P.zebra[1] and colors.hoverTex.paint[2] == G.UI.P.rowHover[2])
+    assert(panel:IsShown() and enchants:IsShown() and first.row.id == spell)
+    assert(panel._blizzChrome.tile:IsShown() == (skin ~= "glass"))
+end
 local function press(change)
     local s = first.scripts
     s.OnMouseDown(first, "LeftButton")
@@ -208,11 +241,11 @@ owned, delayed, learned = true, false, false
 press()
 learned = true; W:RefreshTradeUI()
 press(function() inventory[16207] = 0 end)
-assert(first.row.tool and not first.castBg:IsShown())
+assert(first.row.tool and not first.action:IsShown())
 press()
 inventory[16207] = 1; W:RefreshTradeUI()
 press(function() inventory[7078] = 0 end)
-assert(first.row.buyable == 1 and not first.castBg:IsShown())
+assert(first.row.buyable == 1 and first.action:IsShown() and first.action.label:GetText() == "+ 清单")
 local cartKey = "Workshop:enchant:" .. spell .. ":7078"
 assert(not cart[cartKey])
 G.RefreshUI = function() end
@@ -222,7 +255,61 @@ press(function() inventory[7078] = 1 end)
 assert(first.row.ready and casts == 1 and clicks == 1)
 press()
 assert(casts == 2 and clicks == 2 and opens == 2)
+-- A live theme switch must not rebuild the page or replace its current target.
+local extra = {25081, 25082, 25083, 25084, 25086, 20015}
+for _, id in ipairs(extra) do book.learned[id] = {name = "附魔披风 - " .. id} end
+W:RefreshTradeUI()
+assert(enchants.next:IsShown() and enchants.index:GetText() == "1 / 2")
+enchants.next.scripts.OnClick()
+local selected = first.row.id
+G.UI.SetTheme("blizz_classic")
+assert(first.row.id == selected and enchants.index:GetText() == "2 / 2")
+enchants.scripts.OnMouseWheel(enchants, 1)
+assert(first.row.id == spell and enchants.index:GetText() == "1 / 2")
+for _, id in ipairs(extra) do book.learned[id] = nil end
+W:RefreshTradeUI()
+assert(not enchants.next:IsShown() and casts == 2 and clicks == 2)
 print("PASS: slot 7 enchant, stale trade, materials, native action isolation and shopping list")
+
+-- Switch between trading roles and skins without recreating secure controls.
+do
+    local rogue = upvalue(W.RefreshTradeUI, "rogueBox")
+    local customer = upvalue(W.RefreshTradeUI, "customerBox")
+    local unlock = upvalue(W.RefreshTradeUI, "unlockBtn")
+    local place = upvalue(W.RefreshTradeUI, "placeBtn")
+    local whisper = upvalue(W.RefreshTradeUI, "whisperBtn")
+    assert(buttons[unlock] and buttons[place] and buttons[whisper])
+    assert(surfaces[rogue].role == "card" and surfaces[customer].role == "card")
+    assert(unlock.template == "SecureActionButtonTemplate" and not unlock.scripts.OnClick)
+    local pick = W.CanPickLock
+    W.CanPickLock = function() return true end
+    GetTradeTargetItemInfo = function(i) if i == 7 then return "锁箱",1,1,1,true,nil,16885 end end
+    GetTradeTargetItemLink = function() return "item:16885" end
+    C_TooltipInfo = {GetTradeTargetItem=function() return {lines={{leftText="已锁定"}}} end}
+    W:RefreshTradeUI()
+    assert(rogue:IsShown() and not enchants:IsShown() and unlock:IsShown() and not whisper:IsShown())
+    for _, skin in ipairs({"blizz_modern", "blizz_classic", "glass"}) do
+        G.UI.SetTheme(skin)
+        assert(unlock:GetAttribute("macrotext") == W:BuildTradeUnlockMacro())
+        assert(binding == "F:AllSetWorkshopTradeUnlockBtn" and panel:IsShown() and unlock:IsShown())
+    end
+    W.CanPickLock = pick
+    UnitExists = function() return true end
+    GetTradeTargetItemInfo = function() end
+    GetTradePlayerItemInfo = function() end
+    local boxes = W.GetLockedBagItems
+    W.GetLockedBagItems = function() return {{bag=0,slot=1}} end
+    W:RefreshTradeUI()
+    assert(customer:IsShown() and place:IsShown() and not unlock:IsShown() and enchants:IsShown())
+    assert(not binding and panel:GetWidth() == W.TRADE_ENCHANT_WIDTH)
+    G.UI.SetTheme("blizz_modern")
+    assert(place:IsShown() and customer._blizzChrome.tile:IsShown())
+    G.UI.SetTheme("glass")
+    assert(not customer._blizzChrome.tile:IsShown() and place._kind == "primary")
+    W.GetLockedBagItems = boxes
+    W:CleanupTradeSession()
+    assert(not panel:IsShown() and not binding)
+end
 
 -- Use the real bag tooltip hook and overlay attributes for a mage and a rogue.
 do
@@ -271,9 +358,10 @@ do
     AllSetDB = {}
     assert(loadfile("Modules/Workshop/Core.lua"))("AllSet", mage)
     assert(loadfile("Modules/Workshop/BagUnlock.lua"))("AllSet", mage)
+    assert(loadfile("Modules/Workshop/Conflicts.lua"))("AllSet", mage)
     local bag = mage.Workshop
     bag:InitDB()
-    assert(bag.db.bagComprehend and bag.db.bagModifier == "ALT")
+    assert(bag.db.bagComprehend == nil and bag.db.bagModifier == "ALT")
     bag.active=true
     bag:InitBagUnlock()
     local function hover() tipHook(GameTooltip, {id=scroll}) end
@@ -309,10 +397,18 @@ do
     hover()
     assert(overlay:IsShown() and overlay:GetAttribute("spell")==spell)
     bag.db.bagComprehend = false
+    bag.db.bagModifier = "CTRL"
+    bag.db.bagDisenchant = true
     bag:InitDB()
+    assert(bag.db.bagModifier == "CTRL" and bag.db.bagDisenchant)
+    bag.db.bagModifier, bag.db.bagDisenchant = "ALT", false
     hover()
-    assert(not overlay:IsShown() and lastHint == bag.L.SCROLL_DISABLED)
-    bag.db.bagComprehend = true
+    assert(overlay:IsShown() and overlay:GetAttribute("spell") == spell and bag.db.bagComprehend == nil)
+    bag.db.bagEnabled = false
+    events.scripts.OnEvent(events, "MODIFIER_STATE_CHANGED")
+    hover()
+    assert(not overlay:IsShown())
+    bag.db.bagEnabled = true
     local count = 0
     for id, requirement in pairs(bag.COMPREHEND_SCROLLS) do
         scroll, level = id, requirement
@@ -320,6 +416,140 @@ do
         count = count + 1
     end
     assert(count == 17)
+    do
+        -- A mage with enchanting can share a modifier, or move just disenchant.
+        local getItem, getTip = C_Container.GetContainerItemInfo, C_TooltipInfo.GetBagItem
+        local known, loaded = C_SpellBook.IsSpellKnown, C_AddOns.IsAddOnLoaded
+        local ctrl, canDE, guid = false, true, "Item-A"
+        local providers = { Baganator=true }
+        local bindings = { ["ALT-BUTTON1"]="CAMERAORSELECTORMOVE", F="ASSISTTARGET" }
+        GetBindingAction = function(key) return bindings[key] or "" end
+        C_AddOns.IsAddOnLoaded = function(name) return providers[name] end
+        IsControlKeyDown = function() return ctrl end
+        C_SpellBook.IsSpellKnown = function(id) return (id == 13262 and canDE) or known(id) end
+        bag.HasEnchanting = function() return canDE end
+        bag.conflictButton = W.conflictButton
+        Enum.ItemClass, Enum.ItemArmorSubclass = {Armor=4, Weapon=2}, {Cosmetic=5}
+        C_Container.GetContainerItemInfo = function(b, s)
+            local info = getItem(b, s)
+            info.quality, info.hyperlink = 3, "item:" .. scroll
+            return info
+        end
+        C_TooltipInfo.GetBagItem = function() return {lines=lines, guid=guid} end
+        scroll, level, spell, lines = 281018, 175, 1296017, {}
+        bag.db.bagDisenchant = true
+        assert(bag.db.disenchantModifier == "FOLLOW" and bag:InspectBagItem(0,1,true) == spell)
+        spell = nil
+        assert(not bag:InspectBagItem(0,1,true), "never disenchant an unreadable scroll")
+        spell = 1296017
+        hover()
+        assert(overlay:GetAttribute("spell") == spell)
+        overlay.scripts.OnMouseDown(overlay, "LeftButton")
+        scroll = 12967
+        hover()
+        overlay.scripts.PreClick(overlay, "LeftButton", false)
+        assert(not overlay:GetAttribute("type"), "never switch actions on mouse-up")
+        hover()
+        assert(overlay.scrollLabel:GetText() == bag.L.DE_BADGE and overlay:GetAttribute("spell") == 13262)
+        overlay.scripts.OnMouseDown(overlay, "LeftButton")
+        hover()
+        overlay.scripts.PreClick(overlay, "LeftButton", false)
+        assert(overlay:GetAttribute("type") == "spell", "tooltip redraw should not cancel a valid click")
+        overlay.scripts.OnMouseDown(overlay, "LeftButton")
+        guid = "Item-B"
+        hover()
+        overlay.scripts.PreClick(overlay, "LeftButton", false)
+        assert(not overlay:GetAttribute("type"), "same item ID, different instance")
+        C_Container.GetContainerItemEquipmentSetInfo = function() return true end
+        assert(not bag:InspectBagItem(0,1,true))
+        C_Container.GetContainerItemEquipmentSetInfo = nil
+        EUI_Bags = {IsItemProtected=function(id) return id == 12967 end}
+        assert(not bag:InspectBagItem(0,1,true))
+        EUI_Bags = nil
+        lines = {{leftText="已锁定"}}
+        assert(not bag:InspectBagItem(0,1,true), "do not fall through to disenchant")
+        lines = {}
+        EllesmereUI = {_bagsDB={profile={bagShowQuickIcon=true}}}
+        FojjiCoreDB = {qol={quickDE=true}}
+        local mark, markKey, trade = false, "alt", false
+        NaowhForever = {
+            ScrapMarker={On=function() return mark end, Modifier=function() return markKey end},
+            Professions={Settings={Get=function(key) return key=="enabled" or (key=="tradeEnchants" and trade) end}},
+        }
+        assert(#bag:CheckConflicts().lines == 0, "ignore stale saved settings")
+        providers.EllesmereUIBags, providers.FojjiCore = true, true
+        providers.NaowhForever_QoL, providers.NaowhForever_Professions = true, true
+        EllesmereUI._bagsDB.profile.bagShowQuickIcon, FojjiCoreDB.qol.quickDE = false, false
+        assert(#bag:CheckConflicts().lines == 0, "ignore disabled options")
+        EllesmereUI._bagsDB.profile.bagShowQuickIcon, FojjiCoreDB.qol.quickDE = true, true
+        local before = #messages
+        local report = bag:CheckConflicts()
+        assert(#report.lines == 2 and #report.tips[spell] == 1 and #report.tips[13262] == 2)
+        assert(bag.conflictButton.label:GetText() == bag.ConflictText.warning:format(2))
+        assert(#messages == before+1 and messages[#messages]:find("FojjiCore"))
+        bag:CheckConflicts()
+        assert(#messages == before+1, "automatic warning should only print once")
+        bag:CheckConflicts(true)
+        assert(#messages == before+2)
+        local tooltip = {}
+        bag:ShowConflictReport({SetText=function(_,v) tooltip[1]=v end,
+            AddLine=function(_,v) tooltip[#tooltip+1]=v end})
+        assert(tooltip[1] == bag.ConflictText.title and table.concat(tooltip):find("EllesmereUIBags"))
+        hover()
+        assert(lastHint:find("FojjiCore"))
+        bag.db.disenchantModifier = "CTRL"
+        report = bag:CheckConflicts()
+        assert(#report.lines == 1 and not report.tips[13262] and report.tips[spell])
+        hover()
+        assert(not overlay:IsShown() and not overlay:GetAttribute("type"))
+        ctrl = true
+        events.scripts.OnEvent(events, "MODIFIER_STATE_CHANGED")
+        assert(not overlay:IsShown(), "Alt+Ctrl is not Ctrl")
+        alt = false
+        events.scripts.OnEvent(events, "MODIFIER_STATE_CHANGED")
+        assert(overlay:GetAttribute("spell") == 13262)
+        ctrl, alt, scroll = false, true, 281018
+        hover()
+        assert(overlay:GetAttribute("spell") == spell and not lastHint:find("FojjiCore"))
+        providers.EllesmereUIBags, mark, markKey, trade = false, true, "ctrl", true
+        report = bag:CheckConflicts()
+        assert(#report.lines == 2 and not report.tips[spell] and report.tips[13262][1] == bag.ConflictText.marker)
+        bag.db.tradeEnchant, bag.db.bagDisenchant = false, false
+        assert(#bag:CheckConflicts().lines == 0)
+        bag.db.bagDisenchant, canDE, bag.db.disenchantModifier = true, false, "FOLLOW"
+        assert(#bag:CheckConflicts().lines == 0, "no disenchant skill")
+        canDE, providers.FojjiCore = true, false
+        bindings["ALT-BUTTON1"] = "CLICK OtherAddOn:LeftButton"
+        assert(bag:CheckConflicts().tips[spell][1]:find("OtherAddOn"))
+        bindings["ALT-BUTTON1"] = "CLICK AllSetWorkshopBagOverlayBtn:LeftButton"
+        assert(#bag:CheckConflicts().lines == 0)
+        markKey, bag.db.bagEnabled = "alt", false
+        assert(#bag:CheckConflicts().lines == 0)
+        player, bag.db.bagEnabled, bag.db.poisonHotkey = "ROGUE", true, "F"
+        report = bag:CheckConflicts()
+        assert(#report.lines == 2 and report.tips[1804] and not report.tips[spell])
+        mark, bag.db.poisonHotkey = false, "NONE"
+        assert(#bag:CheckConflicts().lines == 0 and bag.conflictButton.label:GetText() == bag.ConflictText.check)
+        local bagEvents, oldTimer = events, C_Timer
+        local callbacks = {}
+        C_Timer = {After=function(_, fn) callbacks[#callbacks+1]=fn end}
+        bag:InitConflictWatch()
+        combat, mark = true, true
+        events.scripts.OnEvent(events, "ADDON_LOADED")
+        assert(#callbacks == 0 and #bag:CheckConflicts().lines == 0)
+        combat = false
+        events.scripts.OnEvent(events, "PLAYER_REGEN_ENABLED")
+        events.scripts.OnEvent(events, "SPELLS_CHANGED")
+        assert(#callbacks == 1)
+        callbacks[1]()
+        assert(#bag.conflicts.lines == 1 and bag.conflicts.tips[1804])
+        mark, events, C_Timer = false, bagEvents, oldTimer
+        GetBindingAction, EllesmereUI, NaowhForever, FojjiCoreDB = nil, nil, nil, nil
+        C_Container.GetContainerItemInfo, C_TooltipInfo.GetBagItem = getItem, getTip
+        C_SpellBook.IsSpellKnown, C_AddOns.IsAddOnLoaded = known, loaded
+        bag.db.bagDisenchant, bag.db.tradeEnchant = false, true
+        assert(#bag:CheckConflicts().lines == 0)
+    end
     player, scroll = "ROGUE", 281018
     lines = {{leftText="已锁定"}, {leftText="需要理解 (175)",leftColor=red}}
     hover()
@@ -334,7 +564,9 @@ do
     assert(G.VERSION == W.VERSION and G.VERSION == bag.VERSION)
     for _, toc in ipairs({"AllSet.toc","AllSet_Wardrobe/AllSet_Wardrobe.toc"}) do
         local file = assert(io.open(toc))
-        local version = file:read("*a"):match("## Version: (%S+)")
+        local metadata = file:read("*a")
+        local version = metadata:match("## Version: (%S+)")
+        assert(metadata:match("## IconTexture: (%S+)") == G.LOGO_ICON)
         file:close()
         assert(version == G.VERSION and version:match("^%d+%.%d+%.%d+$"))
     end

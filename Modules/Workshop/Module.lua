@@ -11,7 +11,12 @@ function Workshop:StandaloneLoaded()
 end
 
 function Workshop:ApplyEnabled()
-    local enable = AllSetDB.workshopEnabled == true and not self:StandaloneLoaded()
+    local blocked = AllSetDB.workshopEnabled == true and self:StandaloneLoaded()
+    if blocked and not self.warnedStandalone then
+        self.warnedStandalone = true
+        self:Print(self.ConflictText.legacy)
+    end
+    local enable = AllSetDB.workshopEnabled == true and not blocked
     if self.active == enable then return end
     self.active = enable
     if enable then
@@ -21,12 +26,15 @@ function Workshop:ApplyEnabled()
             self:InitEnchantBook()
             self:InitTradeUnlock()
             self:InitPoisonBatch()
+            self:InitConflictWatch()
             initialized = true
         else
             self:ApplyPoisonBatch()
         end
+        self:CheckConflicts()
         if TradeFrame and TradeFrame:IsShown() then self:ScheduleTradeRefresh() end
     else
+        self.conflicts = nil
         G.Tabs.settings.ShowOverview()
         self:HideBagOverlay()
         self:CleanupTradeSession()
