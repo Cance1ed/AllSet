@@ -1,8 +1,5 @@
 local _, G = ...
 
--- /reload can keep the previous session's TOC metadata after an update.
-G.VERSION = "2.4.4"
-
 -------------------------------------------------------------------------------
 -- AllSet · Main Atmospheric Glass Window Shell
 --   * 924x620 spacious 4-tab layout (附魔体检 / 打本补给 / 拍卖配装 / 购物清单)
@@ -47,26 +44,25 @@ local lastScanLabel, lastScanAge = nil, nil
 local TAB_DEFS = {
     { key = "enchant", label = "附魔体检" },
     { key = "supply",  label = "打本补给" },
-    { key = "gear",    label = "拍卖配装", setting = "gearTabEnabled", defaultOn = true, fallback = "supply" },
+    { key = "gear",    label = "拍卖配装", fallback = "supply" },
+    { key = "scenarios", label = "场景配装" },
     { key = "cart",    label = "购物清单" },
-    { key = "wardrobe", label = "幻化间 Beta", setting = "wardrobeBeta", fallback = "settings" },
+    { key = "wardrobe", label = "幻化间 Beta" },
     { key = "settings", label = "设置" },
 }
 local TAB_BY_KEY = {}
 for _, def in ipairs(TAB_DEFS) do TAB_BY_KEY[def.key] = def end
 
 function G.IsTabVisible(key)
-    local def = TAB_BY_KEY[key]
-    if not def then return false end
-    if not def.setting then return true end
-    local value = AllSetDB and AllSetDB[def.setting]
-    if value == nil then return def.defaultOn == true end
-    return value == true
+    return TAB_BY_KEY[key] ~= nil and (not G.Modules[key] or G.IsModuleEnabled(key))
 end
 
 local function ResolveTab(key)
     local def = TAB_BY_KEY[key]
-    if def and not G.IsTabVisible(key) then return def.fallback end
+    if def and not G.IsTabVisible(key) then
+        if def.fallback and G.IsTabVisible(def.fallback) then return def.fallback end
+        return "settings"
+    end
     return key
 end
 
@@ -709,39 +705,6 @@ function G.SearchSingleItem(item, qty)
     })
 end
 
-function G.SearchSingleEnchant(ench, qty, slotRow)
-    if not ench then return end
-    qty = slotRow and G.GetEnchantNeedQty(slotRow, ench, qty) or qty or 1
-    if qty <= 0 then
-        G.Toast("当前装备的附魔已满足目标，无需采购", "ok")
-        return
-    end
-    local map = {}
-    if ench.kind == "item" and ench.itemID then
-        local m = G.GetPrepItemMeta(ench.itemID)
-        local need = qty - G.GetPrepEffectiveOwned(ench.itemID)
-        if need > 0 then
-            map[m.name] = { id = ench.itemID, baseName = m.baseName or m.name, quantity = need, exact = true }
-        end
-    elseif type(ench.reagents) == "table" then
-        for _, rg in ipairs(ench.reagents) do
-            if not rg.bop then
-                local m = G.GetPrepItemMeta(rg.id)
-                local eff = G.GetPrepEffectiveOwned(rg.id)
-                local need = math.max(0, qty * (rg.count or 1) - eff)
-                if need > 0 then
-                    map[m.name] = { id = rg.id, baseName = m.baseName or m.name, quantity = need, exact = true }
-                end
-            end
-        end
-    end
-    if not next(map) then
-        G.Toast("该附魔所需材料在背包/银行中已齐（或均为拾绑）", "ok")
-        return
-    end
-    G.RunAuctionatorSearch(map)
-end
-
 function G.ExecuteUnifiedBuy()
     local plan = G.GetUnifiedPlan(true)
     if #plan.buyable == 0 then
@@ -974,55 +937,6 @@ function G.ShowSupplyTooltip(owner, entry)
         end
     end
     GameTooltip:AddLine("左键勾选/取消 · 右键单买 · Shift+左键发链接", 0.56, 0.64, 0.74)
-    GameTooltip:Show()
-end
-
-function G.ShowEnchantTooltip(owner, ench, slotRow)
-    G.HideAllTooltips()
-    if not ench then return end
-    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
-    if ench.kind == "item" and ench.itemID then
-        GameTooltip:SetItemByID(ench.itemID)
-    else
-        GameTooltip:SetText(G.GetEnchantDisplayName(ench), 1, 0.86, 0.36)
-        if ench.stats and ench.stats ~= "" then
-            GameTooltip:AddLine(ench.stats, 0.34, 0.90, 0.58, true)
-        end
-    end
-
-    if slotRow and slotRow.equipped then
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("当前装备：" .. (slotRow.equipped.link or slotRow.equipped.name or ""), 0.86, 0.90, 0.96)
-        if slotRow.status == "missing" then
-            GameTooltip:AddLine("附魔体检：|cffff7066未附魔|r", 1, 1, 1)
-        elseif slotRow.status == "ok" then
-            GameTooltip:AddLine("附魔体检：|cff57e094已达标|r (" .. (slotRow.curEnchName or "") .. ")", 1, 1, 1)
-        elseif slotRow.status == "alt" then
-            GameTooltip:AddLine("附魔体检：|cffffb857可升级|r (当前：" .. (slotRow.curEnchName or "") .. ")", 1, 1, 1)
-        end
-    end
-
-    local qty = slotRow and G.GetEnchantNeedQty(slotRow, ench) or 1
-    if qty == 0 then
-        GameTooltip:AddLine("已满足 · 无需采购", 0.34, 0.90, 0.58)
-    elseif type(ench.reagents) == "table" and #ench.reagents > 0 then
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("所需原材料明细：", 0.50, 0.78, 1.0)
-        for _, rg in ipairs(ench.reagents) do
-            local m = G.GetPrepItemMeta(rg.id)
-            local eff = G.GetPrepEffectiveOwned(rg.id)
-            local p = (not rg.bop and G.GetSupplyMarketPrice and G.GetSupplyMarketPrice(rg.id)) or 0
-            local count = qty * (rg.count or 1)
-            local leftStr = ("  %s ×%d%s"):format(m.name, count, rg.bop and " |cffffb857[拾绑]|r" or "")
-            local rightStr = rg.bop
-                and ("有 %d"):format(eff)
-                or (p > 0 and ("%s (有%d)"):format(UI.Money(p * count), eff) or ("有 %d"):format(eff))
-            GameTooltip:AddDoubleLine(leftStr, rightStr, 0.90, 0.93, 0.98, 0.82, 0.86, 0.92)
-        end
-    elseif ench.hint and ench.hint ~= "" then
-        GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(ench.hint, 1.0, 0.76, 0.42, true)
-    end
     GameTooltip:Show()
 end
 
@@ -1404,12 +1318,19 @@ local function RefreshTabStyles(instant)
     local ar, ag, ab = UI.Accent()
 
     local activeBtn, tabX = nil, 0
+    local count = 0
+    for _, def in ipairs(TAB_DEFS) do
+        if G.IsTabVisible(def.key) then count = count + 1 end
+    end
+    local compact = count > 6
     for _, def in ipairs(TAB_DEFS) do
         local b = tabButtons[def.key]
         local visible = G.IsTabVisible(def.key)
         if b then b:SetShown(visible) end
         if b and not visible then b._over = nil end
         if b and visible then
+            local width = def.key == "settings" and 54 or (compact and 82 or 98)
+            if b:GetWidth() ~= width then b:SetWidth(width) end
             if b._tabX ~= tabX then
                 b._tabX = tabX
                 b:ClearAllPoints()
@@ -1430,7 +1351,7 @@ local function RefreshTabStyles(instant)
             elseif def.key == "cart" and buyN > 0 then
                 badge = (" |c%s(%d)|r"):format(UI.HEX.gold, buyN)
             end
-            b.label:SetText(def.label .. badge)
+            b.label:SetText(def.label .. (compact and "" or badge))
 
             local isCur = (def.key == activeTab)
             if isCur then activeBtn = b end
@@ -1502,6 +1423,9 @@ local function RefreshHeaderAndFooter()
     elseif toast.text and (GetTime() - toast.at) < 6 then
         local hex = toast.kind == "err" and UI.HEX.bad or (toast.kind == "warn" and UI.HEX.warn or UI.HEX.up)
         win.summaryText:SetText(("|c%s%s|r"):format(hex, toast.text))
+    elseif activeTab == "scenarios" then
+        toast.text = nil
+        win.summaryText:SetText("悬停配装图标切换已启用的方案  ·  拖动左上角方框调整位置  ·  右键方框选择自动或手动")
     else
         toast.text = nil
         local parts = {}
@@ -1525,10 +1449,12 @@ local function RefreshHeaderAndFooter()
 
     -- Context quick button
     local qBtn = win.quickBtn
-    win.summaryText:SetShown(activeTab ~= "settings")
-    qBtn:SetShown(activeTab ~= "cart" and activeTab ~= "settings")
-    win.cartJumpBtn:SetShown(activeTab ~= "cart" and activeTab ~= "settings")
-    win.buyBtn:SetShown(activeTab ~= "settings")
+    local shopping = activeTab ~= "settings" and activeTab ~= "scenarios"
+    local settingsNotice = activeTab == "settings" and toast.text ~= nil and (GetTime() - toast.at) < 6
+    win.summaryText:SetShown(shopping or settingsNotice or activeTab=="scenarios")
+    qBtn:SetShown(activeTab ~= "cart" and shopping)
+    win.cartJumpBtn:SetShown(activeTab ~= "cart" and shopping)
+    win.buyBtn:SetShown(shopping)
     win.summaryText:SetPoint("RIGHT", activeTab == "cart" and win.buyBtn or qBtn, "LEFT", -10, 0)
     if activeTab == "enchant" then
         qBtn.label:SetText("全选缺失附魔")
@@ -1562,23 +1488,8 @@ local function RefreshHeaderAndFooter()
 end
 
 local function OnQuickButtonClick()
-    if activeTab == "wardrobe" then
-        if G.Wardrobe then G.Wardrobe.RequestInspect("target") end
-    elseif activeTab == "enchant" then
-        local added = G.CheckAllMissingEnchants(false)
-        if added > 0 then
-            G.Toast(("已自动勾选 %d 个未附魔部位（原材料已自动展开汇总）"):format(added), "ok")
-        else
-            local addAlt = G.CheckAllMissingEnchants(true)
-            if addAlt > 0 then
-                G.Toast(("已勾选 %d 个可升级附魔部位"):format(addAlt), "ok")
-            else
-                G.Toast("当前所有已装备部位的附魔均已达标！", "ok")
-            end
-        end
-    elseif activeTab == "supply" or activeTab == "gear" then
-        G.Tabs[activeTab].CheckPlan()
-    end
+    local page = G.Tabs[activeTab]
+    if page and page.CheckPlan then page.CheckPlan() end
 end
 
 function G.SelectTab(key, instant)
@@ -1880,7 +1791,11 @@ local function EnsureWindow()
     end
 
     -- Default tab: Endgame players (Lv >= 55) land on 附魔体检; leveling players land on 拍卖配装
-    local defaultTab = ResolveTab(((UnitLevel("player") or 1) >= 55) and "enchant" or "gear")
+    local defaultTab = "settings"
+    local order = (UnitLevel("player") or 1) >= 55 and {"enchant", "supply", "gear"} or {"gear", "supply", "enchant"}
+    for _, key in ipairs(order) do
+        if G.IsTabVisible(key) then defaultTab = key break end
+    end
     activeTab = defaultTab
 
     win:SetScript("OnShow", function()
@@ -2296,11 +2211,28 @@ SLASH_ALLSET1 = "/prep"
 SLASH_ALLSET2 = "/bh"
 SlashCmdList.ALLSET = function(msg)
     local cmd = strtrim(msg or ""):lower()
-    if cmd == "workshop" or cmd == "工坊" then
+    if cmd == "water" or cmd == "stone" or cmd == "做糖" or cmd == "做水" then
+        local w = G.Workshop
+        if w and w.classesActive and w.Gifts.Role() then
+            w.Gifts.OpenPrep()
+        else
+            if G.GetActiveTab() ~= "settings" or not (AllSetWindow and AllSetWindow:IsShown()) then
+                G.ToggleWindow("settings")
+            end
+            if w then w:Print("请在法师或术士角色上开启职业助手。") end
+        end
+    elseif cmd == "workshop" or cmd == "工坊" then
         if G.Workshop and G.Workshop.active then
             G.Workshop:OpenSettings()
         elseif G.GetActiveTab() ~= "settings" or not (AllSetWindow and AllSetWindow:IsShown()) then
             G.ToggleWindow("settings")
+        end
+    elseif cmd == "scene" or cmd == "场景" then
+        local enabled = G.IsModuleEnabled("scenarios")
+        if not enabled then G.Tabs.settings.ShowOverview() end
+        G.ToggleWindow("scenarios")
+        if not enabled then
+            G.Toast(G.ModuleUnavailable("scenarios") or "请在左上角「场景配装」中点「启用并打开」。", "warn")
         end
     elseif cmd == "enchant" or cmd == "ench" or cmd == "fm" then
         G.ToggleWindow("enchant")

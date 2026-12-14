@@ -1,6 +1,7 @@
 -- Run from the addon directory with Lua 5.1. Prices and equipment are fixtures.
 local G = {}
-for _, file in ipairs({"Data_Prep", "Prep"}) do assert(loadfile(file .. ".lua"))("AllSet", G) end
+for _, file in ipairs({"Modules", "Data_Prep", "Prep"}) do assert(loadfile(file .. ".lua"))("AllSet", G) end
+assert(loadfile("AllSet_Enchants/Actions.lua"))("AllSet_Enchants", {})
 local db = {prepEnchantPicks={}, prepEnchantChecked={}}
 AllSetDB = db
 local spec, prices, gear, effect = "PALADIN:holy", {}, {}, {}

@@ -1315,8 +1315,7 @@ function G.EnsureDefaults()
     if db.dockToAH == nil then db.dockToAH = true end
     if db.auctionSearchEnabled == nil then db.auctionSearchEnabled = true end
     if db.showPlayerModels == nil then db.showPlayerModels = false end
-    if db.wardrobeBeta == nil then db.wardrobeBeta = false end
-    if db.workshopEnabled == nil then db.workshopEnabled = false end
+    G.InitModuleSettings(db)
 
     db.cart = db.cart or {}
     -- Never auto-populate cart from legacy v1 searchNames; shopping list must start empty and be strictly user-selected.
@@ -1399,7 +1398,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         MigrateLegacyItemsIfNeeded()
         prepDirty, gearDirty = true, true
         if G.InitUI then G.InitUI() end
-        if G.Workshop then G.Workshop:ApplyEnabled() end
+        G.StartModules()
 
         local fullEvents = Auctionator and Auctionator.FullScan and Auctionator.FullScan.Events
         local incEvents = Auctionator and Auctionator.IncrementalScan and Auctionator.IncrementalScan.Events

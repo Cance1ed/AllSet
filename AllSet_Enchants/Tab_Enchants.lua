@@ -1,4 +1,5 @@
-local _, G = ...
+local addonName = ...
+local G = AllSetCore
 
 -------------------------------------------------------------------------------
 -- AllSet · Tab 1: 附魔体检 (C-Key PaperDoll + Optimal Enchants & Mats)
@@ -272,15 +273,7 @@ function M.Build(page)
     local btnCheckMiss = UI.MakeButton(leftFoot, 132, 24, "全选缺失附魔", "primary")
     btnCheckMiss:SetPoint("LEFT", 0, 0)
     btnCheckMiss.label:SetFontObject(UI.Font(11))
-    btnCheckMiss:SetScript("OnClick", function()
-        local n = G.CheckAllMissingEnchants(false)
-        if n > 0 then
-            G.Toast(("已勾选 %d 个未附魔部位（原材料已自动汇总）"):format(n), "ok")
-        else
-            local m = G.CheckAllMissingEnchants(true)
-            G.Toast(m > 0 and ("已勾选 %d 个可升级部位"):format(m) or "全身附魔均已达标！", "ok")
-        end
-    end)
+    btnCheckMiss:SetScript("OnClick", M.CheckPlan)
 
     local btnClearEnch = UI.MakeButton(leftFoot, 130, 24, "清空附魔勾选", "subtle")
     btnClearEnch:SetPoint("RIGHT", 0, 0)
@@ -770,3 +763,15 @@ function M.Refresh()
     ui.columns.actionLabel:SetText(slotRow and "操作" or "换选")
     ui.footRight:SetText(slotRow and "点击行选用或取消 · 右键单买" or "点击行勾选 · 换选查看候选")
 end
+
+function M.CheckPlan()
+    local n = G.CheckAllMissingEnchants(false)
+    if n > 0 then
+        G.Toast(("已勾选 %d 个未附魔部位（原材料已自动汇总）"):format(n), "ok")
+    else
+        local m = G.CheckAllMissingEnchants(true)
+        G.Toast(m > 0 and ("已勾选 %d 个可升级部位"):format(m) or "全身附魔均已达标！", "ok")
+    end
+end
+
+G.RegisterModule("enchant", addonName)

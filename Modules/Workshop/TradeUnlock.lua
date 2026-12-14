@@ -181,6 +181,7 @@ local function BuildTradePanel()
     whisperBtn = CardButton(rogueBox, "default")
     whisperBtn:Hide()
     whisperBtn:SetScript("OnClick", function(self)
+        if not Workshop.classesActive then return end
         local target = GetPartnerWhisperTarget()
         if target and self._whisperMsg then
             Workshop:SendWhisper(target, self._whisperMsg)
@@ -194,6 +195,7 @@ local function BuildTradePanel()
     customerBox.status = UI.MakeSectionTitle(customerBox, 12, -13, "")
     placeBtn = CardButton(customerBox, "primary")
     placeBtn:SetScript("OnClick", function()
+        if not Workshop.classesActive then return end
         if InCombatLockdown() then
             Workshop:Print(Workshop.L.ERR_IN_COMBAT)
             return
@@ -226,7 +228,8 @@ end
 
 function Workshop:CleanupTradeSession()
     refreshID = refreshID + 1
-    self:ResetTradeEnchant()
+    if self.Gifts then self.Gifts.ResetTrade() end
+    if self.professionsActive then self:ResetTradeEnchant() end
     isCastingPickLock = false
     lockedItem = nil
     sawOwnLockedInSlot7 = false
@@ -237,9 +240,14 @@ function Workshop:CleanupTradeSession()
     whisperedDone = false
     eventFrame:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
     eventFrame:UnregisterEvent("SPELL_DATA_LOAD_RESULT")
+    eventFrame:UnregisterEvent("PLAYER_TARGET_CHANGED")
+    eventFrame:UnregisterEvent("SPELLS_CHANGED")
+    eventFrame:UnregisterEvent("UNIT_LEVEL")
     ClearTempHotkey()
     SetTradeButtonHighlight(false)
     if unlockBtn and not InCombatLockdown() then
+        unlockBtn:SetAttribute("type", nil)
+        unlockBtn:SetAttribute("macrotext", nil)
         unlockBtn:Hide()
     end
     if panel and not InCombatLockdown() then
@@ -288,7 +296,7 @@ function Workshop:RefreshTradeUI()
     end
     if InCombatLockdown() then return end
     eventFrame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-    eventFrame:RegisterEvent("SPELL_DATA_LOAD_RESULT")
+    if self.professionsActive then eventFrame:RegisterEvent("SPELL_DATA_LOAD_RESULT") end
     if not panel then
         BuildTradePanel()
     end
@@ -300,8 +308,8 @@ function Workshop:RefreshTradeUI()
     ---------------------------------------------------------------------------
     --  1) Rogue Side Evaluation
     ---------------------------------------------------------------------------
-    local canPick = self:CanPickLock()
-    local enchanter = self.db.tradeEnchant and self:HasEnchanting()
+    local canPick = self.classesActive and self:CanPickLock()
+    local enchanter = self.professionsActive and self.db.tradeEnchant and self:HasEnchanting()
     local slot7 = (self.db.tradeEnabled and canPick or enchanter) and self:InspectTradeTargetSlot(7)
     local showEnchant = enchanter and not (slot7 and slot7.isLocked)
     if self.db.tradeEnabled and canPick then
@@ -410,7 +418,7 @@ function Workshop:RefreshTradeUI()
 
     -- Keep the panel visible from the moment the trade opens. Never bind
     -- the key or offer to cast until we have actually seen a locked item.
-    if self.db.tradeEnabled and not showRogue and not (showEnchant and slot7)
+    if self.classesActive and self.db.tradeEnabled and not showRogue and not (showEnchant and slot7)
         and (canPick or select(2, UnitClass("player")) == "ROGUE") then
         showRogue = true
         local waiting = self.L.STATUS_WAIT_BOX
@@ -427,7 +435,7 @@ function Workshop:RefreshTradeUI()
     ---------------------------------------------------------------------------
     --  2) Customer ("Place Lockbox") Side Evaluation (when trading a Rogue)
     ---------------------------------------------------------------------------
-    if self.db.customerHelper and IsPartnerRogue() then
+    if self.classesActive and self.db.customerHelper and IsPartnerRogue() then
         -- Forever returns the player's modification in slot 5, the partner's in 6.
         local pName, _, _, _, pEnch = GetTradePlayerItemInfo(7)
         local bagBoxes = self:GetLockedBagItems()
@@ -476,8 +484,14 @@ function Workshop:RefreshTradeUI()
     SetTradeButtonHighlight(highlightTradeBtn)
 
     if showRogue and lockedItem and slot7 and slot7.enchantment then showEnchant = false end
-    if not showEnchant then self:ResetTradeEnchant() end
-    if not showRogue and not showCustomer and not showEnchant then
+    if self.professionsActive and not showEnchant then self:ResetTradeEnchant() end
+    local gifts = self.classesActive and self.Gifts.TradeCard(panel)
+    if gifts then
+        eventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+        eventFrame:RegisterEvent("SPELLS_CHANGED")
+        eventFrame:RegisterEvent("UNIT_LEVEL")
+    end
+    if not showRogue and not showCustomer and not showEnchant and not gifts then
         panel:Hide()
         return
     end
@@ -495,6 +509,7 @@ function Workshop:RefreshTradeUI()
     end
     LayoutCard(rogueBox, showRogue, (unlockBtn:IsShown() or whisperBtn:IsShown()) and 94 or 56)
     LayoutCard(customerBox, showCustomer, placeBtn:IsShown() and 74 or 38)
+    if gifts then LayoutCard(gifts, true, 90) end
     if showEnchant then
         yOffset = yOffset - self:LayoutTradeEnchant(panel, slot7, yOffset) - 8
     end
@@ -503,7 +518,9 @@ function Workshop:RefreshTradeUI()
 end
 
 function Workshop:InitTradeUnlock()
-    eventFrame = CreateFrame("Frame")
+    if eventFrame then eventFrame:UnregisterAllEvents() end
+    if not self.active then return end
+    eventFrame = eventFrame or CreateFrame("Frame")
     HookTradeFrame()
     eventFrame:RegisterEvent("TRADE_SHOW")
     eventFrame:RegisterEvent("TRADE_UPDATE")
@@ -511,30 +528,36 @@ function Workshop:InitTradeUnlock()
     eventFrame:RegisterEvent("TRADE_TARGET_ITEM_CHANGED")
     eventFrame:RegisterEvent("TRADE_PLAYER_ITEM_CHANGED")
     eventFrame:RegisterEvent("TRADE_ACCEPT_UPDATE")
-    eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
-    eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "player")
-    eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
-    eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player")
-    eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    if self.classesActive then
+        eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
+        eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_STOP", "player")
+        eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
+        eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player")
+        eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    end
     eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
     eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
 
     eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if not Workshop.active then return end
         if event == "TRADE_SHOW" then
+            if Workshop.Gifts then Workshop.Gifts.HidePrep() end
             Workshop:CleanupTradeSession()
             HookTradeFrame()
             Workshop:ScheduleTradeRefresh()
         elseif event == "TRADE_CLOSED" then
             Workshop:CleanupTradeSession()
         elseif event == "SPELL_DATA_LOAD_RESULT" then
-            if TradeFrame and TradeFrame:IsShown() and not Workshop.IsSecret(arg1) and Workshop.EnchantRecipes[arg1] then
+            if Workshop.professionsActive and TradeFrame and TradeFrame:IsShown()
+                and not Workshop.IsSecret(arg1) and Workshop.EnchantRecipes[arg1] then
                 Workshop:RefreshTradeUI()
             end
         elseif event == "GET_ITEM_INFO_RECEIVED" then
             -- Cached item data can arrive well after the short initial retries.
             if TradeFrame and TradeFrame:IsShown() and not Workshop.IsSecret(arg1) and arg1 then
-                if not Workshop.IsSecret(arg2) and arg2 ~= false then Workshop:EnchantItemLoaded(arg1) end
+                if Workshop.professionsActive and not Workshop.IsSecret(arg2) and arg2 ~= false then
+                    Workshop:EnchantItemLoaded(arg1)
+                end
                 for slot = 1, 7 do
                     if select(7, GetTradeTargetItemInfo(slot)) == arg1 then
                         Workshop:RefreshTradeUI()
@@ -550,7 +573,8 @@ function Workshop:InitTradeUnlock()
             Workshop:ScheduleTradeRefresh()
         elseif event == "PLAYER_REGEN_ENABLED" then
             Workshop:RefreshTradeUI()
-        elseif event == "BAG_UPDATE_DELAYED" or event == "TRADE_ACCEPT_UPDATE" then
+        elseif event == "BAG_UPDATE_DELAYED" or event == "TRADE_ACCEPT_UPDATE"
+            or event == "PLAYER_TARGET_CHANGED" or event == "SPELLS_CHANGED" or event == "UNIT_LEVEL" then
             if TradeFrame and TradeFrame:IsShown() then
                 Workshop:RefreshTradeUI()
             end

@@ -150,6 +150,12 @@ local function CreateOverlayButton()
     return btn
 end
 
+function Workshop:ResetBagTarget()
+    hovered = nil
+    if overlayBtn then overlayBtn._pressed = nil end
+    self:HideBagOverlay()
+end
+
 function Workshop:HideBagOverlay()
     if not overlayBtn then return end
     if InCombatLockdown() then return end
@@ -190,7 +196,7 @@ local function ShowOverlay(target)
         overlayBtn:SetAttribute("spell", target.spellID)
         overlayBtn:SetAttribute("target-bag", target.bag)
         overlayBtn:SetAttribute("target-slot", target.slot)
-    elseif target.kind == "trade7" then
+    elseif target.kind == "trade7" and Workshop.classesActive then
         overlayBtn:SetAttribute("type", "macro")
         overlayBtn:SetAttribute("macrotext", Workshop:BuildTradeUnlockMacro())
     else
@@ -261,7 +267,7 @@ local function RefreshOverlay()
         hovered.info = info
         ShowOverlay(hovered)
     elseif hovered.kind == "trade7" then
-        if not (TradeFrame and TradeFrame:IsShown()) then
+        if not (Workshop.classesActive and TradeFrame and TradeFrame:IsShown()) then
             hovered = nil
             Workshop:HideBagOverlay()
             return
@@ -335,7 +341,7 @@ local function OnTooltipSetItem(tooltip, data)
 
     -- Case A: Trade Recipient Slot 7 ("Will not be traded")
     if TradeRecipientItem7ItemButton and owner == TradeRecipientItem7ItemButton then
-        if not (TradeFrame and TradeFrame:IsShown() and Workshop:CanPickLock()) then return end
+        if not (Workshop.classesActive and TradeFrame and TradeFrame:IsShown() and Workshop:CanPickLock()) then return end
         local slot7 = Workshop:InspectTradeTargetSlot(7)
         if not (slot7 and slot7.isLocked and not slot7.enchantment) then return end
         if slot7.skillTooLow then
@@ -394,7 +400,7 @@ local function OnTooltipSetItem(tooltip, data)
     end
 end
 
-function Workshop:InitBagUnlock()
+local function HookBagTooltips()
     if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
         TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, OnTooltipSetItem)
     elseif GameTooltip and GameTooltip.HookScript then
@@ -410,30 +416,42 @@ function Workshop:InitBagUnlock()
             end
         end)
     end
+end
 
-    eventFrame = CreateFrame("Frame")
+local function OnBagEvent(_, event, arg1, _, arg3)
+    if not Workshop.active then return end
+    if event == "PLAYER_REGEN_DISABLED" then
+        hovered = nil
+        Workshop:HideBagOverlay()
+    elseif event == "MODIFIER_STATE_CHANGED" then
+        RefreshOverlay()
+    elseif event == "BAG_UPDATE_DELAYED" then
+        if overlayBtn and overlayBtn:IsShown() then
+            RefreshOverlay()
+        end
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        if not Workshop.IsSecret(arg1) and arg1 == "player" and not Workshop.IsSecret(arg3)
+            and ((Workshop.classesActive and (arg3 == Workshop.SPELL_PICK_LOCK or Workshop:IsComprehensionSpell(arg3)))
+                or (Workshop.professionsActive and arg3 == Workshop.SPELL_DISENCHANT))
+        then
+            -- Item state changed (e.g. box is now unlocked); clear overlay so user doesn't re-cast
+            C_Timer.After(0.1, RefreshOverlay)
+        end
+    end
+end
+
+function Workshop:InitBagUnlock()
+    if not self.active then
+        if eventFrame then eventFrame:UnregisterAllEvents() end
+        return
+    end
+    if not eventFrame then
+        HookBagTooltips()
+        eventFrame = CreateFrame("Frame")
+    end
     eventFrame:RegisterEvent("MODIFIER_STATE_CHANGED")
     eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
     eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
     eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-    eventFrame:SetScript("OnEvent", function(_, event, arg1, _, arg3)
-        if not Workshop.active then return end
-        if event == "PLAYER_REGEN_DISABLED" then
-            hovered = nil
-            Workshop:HideBagOverlay()
-        elseif event == "MODIFIER_STATE_CHANGED" then
-            RefreshOverlay()
-        elseif event == "BAG_UPDATE_DELAYED" then
-            if overlayBtn and overlayBtn:IsShown() then
-                RefreshOverlay()
-            end
-        elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-            if not Workshop.IsSecret(arg1) and arg1 == "player" and not Workshop.IsSecret(arg3)
-                and (arg3 == Workshop.SPELL_PICK_LOCK or arg3 == Workshop.SPELL_DISENCHANT or Workshop:IsComprehensionSpell(arg3))
-            then
-                -- Item state changed (e.g. box is now unlocked); clear overlay so user doesn't re-cast
-                C_Timer.After(0.1, RefreshOverlay)
-            end
-        end
-    end)
+    eventFrame:SetScript("OnEvent", OnBagEvent)
 end

@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: All Set [Supplies]
+## Title-zhCN: All Set [打本补给]
+## Category: All Set
+## Group: AllSet
+## IconTexture: Interface\Icons\INV_Chest_Chain_04
+## Notes: 团本备战、升级补给和自定义套餐。
+## Version: 2.5.0
+## Dependencies: AllSet
+
+Ranking.lua
+Tab_Supplies.lua

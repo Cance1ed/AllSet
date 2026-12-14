@@ -2026,7 +2026,7 @@ local function AttachQuickEquip(stage, slots)
         customFlyoutOnUpdate = function(frame) frame:SetScript("OnUpdate", nil) end,
     }
 
-    arrow:SetScript("OnClick", function(self)
+    local function ToggleQuickEquip(self)
         G.HideAllTooltips()
         if flyout:IsShown() and flyout.button == self then
             flyout:Hide()
@@ -2040,7 +2040,9 @@ local function AttachQuickEquip(stage, slots)
         else
             G.Toast(self.slot._short .. "没有可换装备")
         end
-    end)
+    end
+    local openedFromRow=false
+    arrow:SetScript("OnClick", ToggleQuickEquip)
     arrow:SetScript("OnEvent", function(self)
         if flyout.button == self and not self:IsMouseOver() and not flyout.buttonFrame:IsMouseOver()
             and not (flyout.NavigationFrame:IsVisible() and flyout.NavigationFrame:IsMouseOver()) then
@@ -2048,6 +2050,7 @@ local function AttachQuickEquip(stage, slots)
         end
     end)
     flyout:HookScript("OnHide", function()
+        openedFromRow=false
         arrow:UnregisterEvent("GLOBAL_MOUSE_DOWN")
         if arrow._kind == "primary" then arrow:SetKind("subtle") end
     end)
@@ -2076,7 +2079,27 @@ local function AttachQuickEquip(stage, slots)
         end
         arrow:Show()
     end
-    for _, slot in ipairs(slots) do slot:HookScript("OnEnter", ShowArrow) end
+    local function OnSlotEnter(slot)
+        -- A list-row click can put the open picker across the entire doll.
+        -- Keep its original target while the cursor crosses intervening slots.
+        if openedFromRow and flyout.button==arrow and flyout:IsShown() then
+            G.HideAllTooltips()
+            return
+        end
+        ShowArrow(slot)
+    end
+    for _, slot in ipairs(slots) do slot:HookScript("OnEnter", OnSlotEnter) end
+    function stage:OpenSlotPicker(id)
+        for _,slot in ipairs(slots) do
+            if slot._invSlot==id then
+                ShowArrow(slot)
+                ToggleQuickEquip(arrow)
+                openedFromRow=flyout.button==arrow and flyout:IsShown()
+                return true
+            end
+        end
+        return false
+    end
 end
 
 function UI.BuildPaperDollSlots(stage, createSlot)

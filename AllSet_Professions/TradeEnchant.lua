@@ -1,4 +1,5 @@
-local _, G = ...
+local addonName, M = ...
+local G = AllSetCore
 local Workshop, UI = G.Workshop, G.UI
 Workshop.TRADE_ENCHANT_WIDTH = 368
 local zh = GetLocale() == "zhCN" or GetLocale() == "zhTW"
@@ -80,7 +81,7 @@ end
 
 -- The slot, page and inventory can change between mouse down and release.
 local function CurrentRecipe(key, id)
-    if not Workshop.active or not Workshop.db.tradeEnchant or not Workshop:HasEnchanting() then return end
+    if not Workshop.professionsActive or not Workshop.db.tradeEnchant or not Workshop:HasEnchanting() then return end
     local slot = TradeFrame:IsShown() and Workshop:InspectTradeTargetSlot(7)
     local item = slot and not slot.isLocked and Workshop:EnchantTarget(slot)
     if item and item.key == key then
@@ -180,7 +181,7 @@ local function PrepareClick(self, mouse, down)
     self:SetAttribute("type", nil)
     local id, key, ready = self.pressedSpell, self.pressedItem, self.pressedReady
     self.pressedSpell = nil
-    if not id or not self:IsVisible() or not self.row or not Workshop.active then return end
+    if not id or not self:IsVisible() or not self.row or not Workshop.professionsActive then return end
     if not target or target.key ~= key or self.row.id ~= id or self.row.ready ~= ready then
         return RefreshWith(L.stale)
     end
@@ -216,7 +217,7 @@ local function FinishClick(self)
     self:SetAttribute("clickbutton", nil)
     if SpellIsTargeting and SpellIsTargeting() then
         C_Timer.After(0.15, function()
-            if Workshop.active and TradeFrame:IsShown() and SpellIsTargeting() then Workshop:Print(L.manual) end
+            if Workshop.professionsActive and TradeFrame:IsShown() and SpellIsTargeting() then Workshop:Print(L.manual) end
         end)
     end
 end
@@ -370,3 +371,5 @@ function Workshop:LayoutTradeEnchant(panel, slot, y)
     box:Show()
     return height
 end
+
+G.RegisterModule("professions", addonName)

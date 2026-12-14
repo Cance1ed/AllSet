@@ -17,12 +17,21 @@ local newFrame = CreateFrame
 CreateFrame = function(...)
     local frame = newFrame(...)
     frame.UnregisterEvent = function() end
+    frame.UnregisterAllEvents = function() end
     return frame
 end
 C_AddOns = { IsAddOnLoaded = function() return false end }
+function C_AddOns.LoadAddOn(name)
+    assert(name == "AllSet_Classes" or name == "AllSet_Professions")
+    local private = {}
+    for line in io.lines(name .. "/" .. name .. ".toc") do
+        if line:match("%.lua$") then assert(loadfile(name .. "/" .. line))(name, private) end
+    end
+    return true
+end
 C_TradeSkillUI = {}
 for line in io.lines("AllSet.toc") do
-    if line:match("^Modules") and line:match("%.lua$") then
+    if line:match("^Modules\\") and line:match("%.lua$") then
         local path = line:gsub("\\", "/")
         assert(loadfile(path))("AllSet", G)
     end
@@ -42,8 +51,11 @@ assert(loadfile("Window.lua"))("AllSet", G)
 assert(loadfile("Tab_Settings.lua"))("AllSet", G)
 SlashCmdList.ALLSET("workshop")
 assert(G.GetActiveTab() == "settings")
-local control = upvalue(G.Tabs.settings.Refresh, "switches").workshopEnabled
-local function toggle() control.scripts.OnClick(control) end
+local switch = upvalue(G.Tabs.settings.Refresh, "switches")
+local function toggle()
+    switch.classesEnabled.scripts.OnClick(switch.classesEnabled)
+    switch.professionsEnabled.scripts.OnClick(switch.professionsEnabled)
+end
 local cart = AllSetDB.cart
 toggle()
 assert(W.active and W.db == AllSetDB.workshop and G.Tabs.settings.workshopButton:IsShown())
@@ -77,7 +89,7 @@ for key in pairs(W.DEFAULTS) do
     assert(rows[key], "unreachable option " .. key)
     rowCount = rowCount + 1
 end
-assert(rowCount == 13 and not rows.bagComprehend and W.conflictButton:IsShown())
+assert(rowCount == 14 and not rows.bagComprehend and W.conflictButton:IsShown())
 local function clickSwitch(key)
     local sw = upvalue(rows[key].update, "sw")
     sw.scripts.OnClick(sw)
@@ -440,7 +452,11 @@ do
     local bag = mage.Workshop
     bag:InitDB()
     assert(bag.db.bagComprehend == nil and bag.db.bagModifier == "ALT")
-    bag.active=true
+    AllSetCore = mage
+    assert(loadfile("AllSet_Classes/ClassActions.lua"))("AllSet_Classes", {})
+    assert(loadfile("AllSet_Professions/Disenchant.lua"))("AllSet_Professions", {})
+    AllSetCore = G
+    bag.active, bag.classesActive, bag.professionsActive = true, true, true
     bag:InitBagUnlock()
     local function hover() tipHook(GameTooltip, {id=scroll}) end
     hover()

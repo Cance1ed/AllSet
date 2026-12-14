@@ -1,4 +1,5 @@
-local _, G = ...
+local addonName, M = ...
+local G = AllSetCore
 local Workshop = G.Workshop
 local L = Workshop.L
 local TS = C_TradeSkillUI
@@ -40,7 +41,7 @@ end
 -- Read the actual selection again on click. The shared crafting page also
 -- hosts other professions, linked recipes, and the guild crafting list.
 local function Selection()
-    if not Workshop.active or not page:IsVisible() or not page.CreateButton:IsShown() then return end
+    if not Workshop.classesActive or not page:IsVisible() or not page.CreateButton:IsShown() then return end
     local prof = TS.GetBaseProfessionInfo()
     if not prof or prof.professionID ~= POISONS then return end
     if TS.IsTradeSkillLinked() or TS.IsTradeSkillGuild() or TS.IsNPCCrafting() then return end
@@ -156,7 +157,7 @@ end
 -- Button, wheel and temporary key share one request. Only successful casts
 -- advance the target, even when multiple inputs arrive during the same cast.
 local function StartBatch()
-    if not Workshop.active or pending or not bar:IsVisible() or not submit:IsEnabled()
+    if not Workshop.classesActive or pending or not bar:IsVisible() or not submit:IsEnabled()
         or InCombatLockdown() or Workshop:IsRecordingHotkey() then return end
     local focus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
     if focus and focus ~= input then return end
@@ -253,8 +254,17 @@ local function SmallButton(x, width, text, onClick)
     return btn
 end
 
+local function WatchCasts()
+    bar:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    bar:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player")
+    bar:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
+    bar:RegisterEvent("UPDATE_TRADESKILL_CAST_STOPPED")
+    bar:RegisterEvent("PLAYER_REGEN_ENABLED")
+    bar:RegisterEvent("PLAYER_REGEN_DISABLED")
+end
+
 local function Attach()
-    if not Workshop.active or bar or not (ProfessionsFrame and ProfessionsFrame.CraftingPage) then return end
+    if not Workshop.classesActive or bar or not (ProfessionsFrame and ProfessionsFrame.CraftingPage) then return end
     page = ProfessionsFrame.CraftingPage
     if not (page.CreateButton and page.SchematicForm and page.ValidateControls) then return end
     bar = CreateFrame("Frame", "AllSetWorkshopPoisonBatch", page)
@@ -338,30 +348,32 @@ local function Attach()
         input:ClearFocus()
         recipeID, pending, made = nil, nil, 0
     end)
-    bar:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-    bar:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player")
-    bar:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
-    bar:RegisterEvent("UPDATE_TRADESKILL_CAST_STOPPED")
-    bar:RegisterEvent("PLAYER_REGEN_ENABLED")
-    bar:RegisterEvent("PLAYER_REGEN_DISABLED")
+    WatchCasts()
     bar:SetScript("OnEvent", OnEvent)
     hooksecurefunc(page, "ValidateControls", Update)
     page:HookScript("OnShow", Update)
     Update()
 end
 
+local loader
 function Workshop:ApplyPoisonBatch()
-    if not self.active then
-        if bar then bar:Hide() end
-    elseif TS and TS.CraftRecipe then
-        Attach()
-        self:RefreshPoisonBatch()
+    if not self.classesActive then
+        if loader then loader:UnregisterAllEvents() end
+        if bar then
+            bar:Hide()
+            bar:UnregisterAllEvents()
+        end
+        return
     end
-end
-
-function Workshop:InitPoisonBatch()
     if not (TS and TS.CraftRecipe) then return end
-    local loader = CreateFrame("Frame")
+    if bar then
+        WatchCasts()
+        self:RefreshPoisonBatch()
+        return
+    end
+    Attach()
+    if bar then return end
+    loader = loader or CreateFrame("Frame")
     loader:RegisterEvent("ADDON_LOADED")
     loader:RegisterEvent("TRADE_SKILL_SHOW")
     loader:SetScript("OnEvent", function(self, event, name)
@@ -369,6 +381,6 @@ function Workshop:InitPoisonBatch()
         Attach()
         if bar then self:UnregisterAllEvents() end
     end)
-    Attach()
-    if bar then loader:UnregisterAllEvents() end
 end
+
+G.RegisterModule("classes", addonName)

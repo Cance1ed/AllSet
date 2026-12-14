@@ -9,7 +9,7 @@ function GetInventoryItemID() end
 function time() return 123 end
 function strtrim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 C_Item, SlashCmdList = { GetItemInfo = noop, GetItemInfoInstant = noop }, {}
-for _, file in ipairs({"Gear", "Data_Prep", "Prep", "SupplyPlan", "Scan", "Window"}) do
+for _, file in ipairs({"Modules", "Gear", "Data_Prep", "Prep", "SupplyPlan", "Scan", "Window"}) do
     assert(loadfile(file .. ".lua"))("AllSet", G)
 end
 
