@@ -1,3 +1,19 @@
+# All Set 2.4.4
+
+## 中文
+
+- 修复交易附魔把高阶符文棒误判为缺少低阶棒的问题。例如，背包中有符文奥金棒，给项链附「法术强度」时无需再带符文真银棒。
+- 交易第 7 格放入装备后，随身工坊会核对已学配方、背包材料和符文棒，点击附魔时再次检查。符文棒不会计入缺料清单。低阶棒仍不能替代高阶棒，其他工具和场地要求仍须满足。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Fixed a trade enchanting check that reported a missing lower-tier runed rod when a higher-tier one was in your bags. A Runed Arcanite Rod now satisfies the Runed Truesilver Rod requirement for Enchant Necklace - Spell Power.
+- Workshop checks learned recipes, bag reagents and runed rods when the other player places an item in trade slot 7, then checks again on click. Rods stay off the shopping list. Lower-tier rods cannot replace higher-tier ones, and other tool and location requirements still apply.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.4.3
 
 ## 中文
