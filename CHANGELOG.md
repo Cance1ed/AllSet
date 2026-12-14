@@ -1,3 +1,23 @@
+# All Set 2.5.6
+
+## 中文
+
+- 新增「新版本提醒」。与公会和队伍中同样开启此功能的玩家交换版本号，发现更高版本时只在自己的聊天框提醒。战斗中会等到脱战再提示，同一版本 24 小时内不重复提醒。
+- 输入 `/prep version` 查看当前版本和最近 30 天见过的更高版本。提醒默认开启，可在「设置 → 通用设置」关闭。此功能不查询下载平台，也不会自动更新。
+- 修复过图、刚结束飞行或饰品暂时锁定时可能漏换骑速装备的问题。上马后会短暂复查骑乘状态和指定装备，原地不动也能换装。
+- 骑速悬浮窗现在显示预计加成。静止时显示「移速未测」，移动后显示实测速度。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Added version notices. All Set exchanges version numbers with guild and group members who also have this feature enabled. Only you see the chat notice. Notices wait until combat ends and appear at most once per version every 24 hours.
+- Use `/prep version` to see your version and the highest newer version seen in the past 30 days. Notices are on by default and can be disabled in General Settings. All Set does not contact download sites or install updates.
+- Fixed missed riding gear swaps after loading screens, flight paths or temporary trinket locks. All Set briefly rechecks mount state and selected gear, even while you stand still.
+- The riding display now shows the estimated bonus and distinguishes an unmeasured speed from a live reading while moving.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.5
 
 ## 中文

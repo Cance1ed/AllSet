@@ -124,7 +124,7 @@ end
 local function speedDetails()
     local r=S.RideStatus(state.rideTags)
     local lines=popup.speedLines
-    lines[1]:SetText(("理论  小马 %d%%  ·  千金马 %d%%"):format(r.normal,r.fast))
+    lines[1]:SetText(("加成 +%d%%  ·  小马 %d%%  ·  千金马 %d%%"):format(r.bonus,r.normal,r.fast))
     lines[2]:SetText(r.missing>0 and ("还可 +%d%%  ·  %s"):format(r.missing,r.need) or "装备加成已达本区上限")
     local gift=r.unknown and "未知" or r.gift and duration(r.remaining) or "未生效"
     lines[3]:SetText("飞奔的礼物 "..gift..(r.justice>0 and " · 正义追击 "..r.justice.."%" or ""))
@@ -139,7 +139,7 @@ local function speedTick(self,elapsed)
     self.detailAge=(self.detailAge or 0)+self.sampleAge
     self.sampleAge=0
     local actual=S.RideSpeed()
-    local text=actual and ("%.1f%%"):format(actual) or "等待移动"
+    local text=actual and ("%.1f%%"):format(actual) or "移速未测"
     if self.lastSpeed~=text then self.speed:SetText(text); self.lastSpeed=text end
     if self.detailAge>=1 and popup:IsShown() and not choosingMode then
         self.detailAge=0

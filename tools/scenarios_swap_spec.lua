@@ -473,6 +473,83 @@ assert(unrelated==0,"a saved mount outfit should skip unrelated bag items")
 C_Item.GetItemStats=stats
 ride(false)
 bag[1]=held
+-- Rut'theran Village: the taxi flag can outlive the transition. A personal
+-- mount may already be visible and stationary with no later display event.
+do
+    local zone,sub,taxi,speed,start=GetRealZoneText,GetSubZoneText,UnitOnTaxi,GetUnitSpeed,swaps
+    function GetRealZoneText() return "泰达希尔" end
+    function GetSubZoneText() return "鲁瑟兰村" end
+    function GetUnitSpeed() return 0 end
+    local flying=true
+    function UnitOnTaxi() return flying end
+    S.DB().activeDefense=true
+    timed(function(advance)
+        handler(nil,"PLAYER_LEAVING_WORLD")
+        mounted=true
+        handler(nil,"PLAYER_ENTERING_WORLD")
+        handler(nil,"PLAYER_CONTROL_GAINED")
+        advance(.55)
+        assert(swaps==start,"flight paths must not use riding gear")
+        flying=false
+        advance(1.1)
+        assert(gear[13].guid=="carrot" and swaps==start+1,"late taxi flag in Rut'theran must not lose the mount")
+    end)
+    ride(false)
+    assert(gear[13].guid=="base" and swaps==start+2)
+    timed(function(advance)
+        mounted=true
+        gear[13].locked=true
+        handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+        advance(.25)
+        assert(swaps==start+2)
+        gear[13].locked=false
+        advance(1.1)
+        assert(gear[13].guid=="carrot" and swaps==start+3,"a temporary worn slot lock must not disable the ride")
+    end)
+    ride(false)
+    timed(function(advance)
+        mounted=true
+        local held=bag[1]
+        bag[1]=nil
+        handler(nil,"ZONE_CHANGED_NEW_AREA")
+        advance(.42)
+        assert(swaps==start+4)
+        bag[1]=held
+        advance(1.2)
+        assert(gear[13].guid=="carrot" and swaps==start+5,"re-read the exact pin when bags arrive after a zone change")
+    end)
+    ride(false)
+    timed(function(advance)
+        mounted=true
+        refused=true
+        handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+        advance(3)
+        assert(swaps==start+7 and gear[13].guid=="base","do not resend an already rejected mount request")
+    end)
+    refused=false
+    ride(false)
+    -- A transfer can leave the saved pending move, but also restore the old
+    -- item server-side. Do not lose the new ride when the slot unlocks late.
+    timed(function(advance)
+        handler(nil,"PLAYER_LEAVING_WORLD")
+        mounted=true
+        local d=S.DB()
+        d.managed={mount=true,automatic=true,key="mount/mount",outfitKey=pinKey}
+        d.swapPending={slot=13,from=candidate(gear[13],13),to=candidate(bag[1],13)}
+        gear[13].locked=true
+        handler(nil,"PLAYER_ENTERING_WORLD")
+        advance(.5)
+        assert(swaps==start+7 and d.swapPending)
+        gear[13].locked=false
+        advance(1.2)
+        assert(swaps==start+8 and gear[13].guid=="carrot" and not d.swapPending,
+            "reconcile pending gear before planning the new ride")
+    end)
+    ride(false)
+    assert(gear[13].guid=="base" and swaps==start+9)
+    S.DB().activeDefense=nil
+    GetRealZoneText,GetSubZoneText,UnitOnTaxi,GetUnitSpeed,swaps=zone,sub,taxi,speed,start
+end
 do
     local zone,rest,outside=GetRealZoneText,IsResting,IsOutdoors
     local start=swaps

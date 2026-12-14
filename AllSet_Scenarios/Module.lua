@@ -1,7 +1,7 @@
 local G, S = AllSetCore, AllSetCore.Scenarios
 local frame = CreateFrame("Frame")
 local generation, group, pendingGroup, failed, notice, paused = 0
-local queuedAt, lastMounted
+local queuedAt, lastMounted, lastRiding
 local afterTalent,question,accepted
 local function dismiss(keepTalent)
     if question and S.HideFollowup then S.HideFollowup() end
@@ -268,7 +268,10 @@ local function automatic(ctx,inv)
     end
     local originals=S.Originals()
     local managed=db.managed
-    if managed and managed.mount and db.swapPending then return end
+    if db.swapPending and (managed and managed.mount or ctx.tags.mount and S.rideCheck) then
+        if S.rideCheck then S.rideCheck.retry=true end
+        return
+    end
     if not next(originals) then db.managed=nil; managed=nil end
     if managed and managed.manualOnly and not pendingGroup then dismiss(); return end
     if failed or paused==scene and not pendingGroup then dismiss(); return end
@@ -311,13 +314,22 @@ local function automatic(ctx,inv)
     local other=S.Conflict(ctx)
     if other then dismiss(true); return alert(other.."，All Set 已暂停，避免重复切换。") end
     local plan,issue=S.AutomaticPlan(inv)
+    local check=ctx.tags.mount and S.rideCheck
     if not plan then
         dismiss(issue~=nil)
+        -- Bags and item data can arrive later than the mount flag. Only
+        -- defer the warning inside the short transition window.
+        if issue and check then check.retry=true; return end
         if issue then alert("已保留当前穿戴 · "..issue) end
         return
     end
     if plan.count>0 and not plan.blocked[1] and not plan.warnings[1] then
-        if allowFollowup(ctx,scene,plan) then return S.Run(plan,false,true) end
+        if allowFollowup(ctx,scene,plan) then
+            if check and plan.mount then plan.settling=true end
+            local ok,why=S.Run(plan,false,true)
+            if check and not ok and why and not failed then check.retry=true end
+            return ok,why
+        end
     elseif plan.risk then
         dismiss(true)
         alert("保留当前装备 · "..plan.risk.warnings[1].."。可在 /prep scene 查看风险方案。")
@@ -338,11 +350,16 @@ end
 local function update(urgent)
     if not G.IsModuleEnabled("scenarios") then return end
     lastMounted=IsMounted and IsMounted()
+    lastRiding=lastMounted and not UnitOnTaxi("player") or false
     if S.Busy() or InCombatLockdown() or UnitAffectingCombat and UnitAffectingCombat("player") then
         dismiss(true)
         if S.RefreshHUD then S.RefreshHUD() end
-        -- The combat flag may clear a frame later than lockdown. Retry once.
-        if urgent and not S.Busy() and not InCombatLockdown() then S.Queue(0.1) end
+        -- The combat flag may clear later than lockdown. Use the bounded
+        -- riding check if present, otherwise retry once.
+        if not S.Busy() and not InCombatLockdown() then
+            if S.rideCheck then S.rideCheck.retry=true
+            elseif urgent then S.Queue(0.1) end
+        end
         if not urgent and showing() then S.RefreshPanel() end
         return
     end
@@ -392,6 +409,7 @@ local function update(urgent)
     end
     if (GetCursorInfo and GetCursorInfo()) or (SpellIsTargeting and SpellIsTargeting()) then
         dismiss(true)
+        if ctx.tags.mount and S.rideCheck then S.rideCheck.retry=true end
         if db.managed or pendingGroup or afterTalent then S.Queue(0.6) end
         return
     end
@@ -422,20 +440,34 @@ function S.OnTalentBindingChanged(target)
     S.Queue()
 end
 
--- Loading screens can hide the dismount event. Check only the cheap flags
--- while they settle, and let the normal planner validate the actual gear.
+-- Mount and taxi flags settle independently on either side of a portal.
+-- Only rerun the planner for a transition, outstanding restore or failed
+-- preflight. Never retry a move that was sent and rejected.
 local rideDelays={0.1,0.2,0.4,0.8,1.2}
 local function recheckRide()
-    local managed=S.DB().managed
-    if not (managed and managed.mount) then return end
+    local db=S.DB()
+    local managed=db.managed
+    if not (managed and managed.mount) and not (db.auto and S.IsRiding and S.FeatureEnabled("mount")
+        and hasAutomaticOutfit(db,{tags={mount=true}})) then return end
     local token={managed=managed}
     local index=1
     local function check()
         if S.rideCheck~=token then return end
-        if S.DB().managed~=managed then S.rideCheck=nil; return end
+        if S.DB().managed~=managed then
+            -- A stale receipt may be cleared before the bag slot has loaded.
+            if not S.DB().managed and token.retry then
+                managed,token.managed=nil,nil
+            else
+                S.rideCheck=nil
+                return
+            end
+        end
         index=index+1
         if rideDelays[index] then C_Timer.After(rideDelays[index],check) else S.rideCheck=nil end
-        if not InCombatLockdown() and not UnitAffectingCombat("player") and not S.IsRiding() and not S.Busy() then
+        if InCombatLockdown() or UnitAffectingCombat("player") or S.Busy() then return end
+        local riding=not not S.IsRiding()
+        if riding~=lastRiding or managed and managed.mount and not riding or token.retry then
+            token.retry=nil
             S.Queue(0)
         end
     end
@@ -515,13 +547,17 @@ frame:SetScript("OnEvent",function(_,event,unit)
         return S.Queue(group~=S.Group() and 0 or 0.1)
     elseif event=="PLAYER_MOUNT_DISPLAY_CHANGED" then
         S.Queue(0)
-        -- The display event can precede the actual flag. Avoid another scan
-        -- if the first frame or a subsequent event already saw the new state.
-        return C_Timer.After(0.1,function()
-            if G.IsModuleEnabled("scenarios") and lastMounted~=IsMounted() then S.Queue(0) end
-        end)
-    elseif event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_CONTROL_GAINED" then
         recheckRide()
+        if not S.rideCheck then
+            C_Timer.After(0.1,function()
+                if G.IsModuleEnabled("scenarios") and lastMounted~=IsMounted() then S.Queue(0) end
+            end)
+        end
+        return
+    elseif event=="ZONE_CHANGED_NEW_AREA" or event=="ZONE_CHANGED" then
+        if IsMounted and IsMounted() then recheckRide() end
+    elseif event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_CONTROL_GAINED" then
+        if event=="PLAYER_CONTROL_GAINED" or S.DB().managed or IsMounted and IsMounted() then recheckRide() end
         return S.Queue(0)
     end
     S.Queue()
