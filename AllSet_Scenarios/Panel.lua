@@ -6,7 +6,7 @@ local f,inv,plan,focus,risk,consent,savedKey,slot
 local section,page,filter,query,warning,comparison="talent",1,"match","",1,false
 local targetGroup,activeGroup,encounter
 local draft
-local tabs={{"talent","天赋换装"},{"mount","野外骑速"},{"special","特攻配装"},{"resistance","元素抗性"},{"saved","我的方案"}}
+local tabs={{"talent","天赋换装"},{"mount","骑速换装"},{"special","特攻配装"},{"resistance","元素抗性"},{"saved","我的方案"}}
 local resistFilters={{"match","全部抗装"},{"owned","已持有"},{"missing","待获取"}}
 local filters={{"match","当前类型"},{"goal","专精目标装"},{"all","全部特攻"},{"owned","穿戴与背包"},{"bis","专精 BiS"},{"raid","团本掉落"},{"world","全服装备"}}
 local rows={}
@@ -228,7 +228,7 @@ local function pinMenu(self)
         tag=tag or (row.data and row.data.tags and row.data.tags[1])
     end
     if not tag then return S.Notify("请先在上方选择要配置的特攻类型。") end
-    if tag=="mount" and section~="mount" then return S.Notify("请在「野外骑速」中指定骑速装备。") end
+    if tag=="mount" and section~="mount" then return S.Notify("请在「骑速换装」中指定骑速装备。") end
     local profile=inv.ctx.profile
     local pins=profile.pins[tag] or {}
     local entries={{text=tag=="mount" and "指定即保存并启用骑速方案" or S.TagLabel({tag}).." · 指定位置",isHeader=true}}
@@ -354,7 +354,7 @@ local function save(editing)
     end
     local icons={}
     local name,icon
-    local title=kind=="mount" and "野外骑速" or kind=="special" and (focus and S.Tags[focus] or S.SceneLabel(previewInventory(inv).ctx)).."特攻"
+    local title=kind=="mount" and "骑速换装" or kind=="special" and (focus and S.Tags[focus] or S.SceneLabel(previewInventory(inv).ctx)).."特攻"
         or kind=="resistance" and (encounter and encounter[2].." · " or "")..S.Resistances[focus].name
         or "自定义配装"
     if editing and not prior then return end
@@ -827,9 +827,9 @@ render=function()
     local title=talent and ("天赋 "..targetGroup)
         or saved and (current and (current.label or current.name or "天赋换装") or "我的方案")
         or resistance and (encounter and encounter[2].." · " or "")..school.name
-        or section=="mount" and "野外骑速套" or "特攻配装 · "..(focus and S.Tags[focus] or S.SceneLabel(previewInventory(inv).ctx))
+        or section=="mount" and "骑速换装" or "特攻配装 · "..(focus and S.Tags[focus] or S.SceneLabel(previewInventory(inv).ctx))
     f.title:SetText(title)
-    local summary=plan.mount and "仅公共野外骑乘生效  ·  下马还原"
+    local summary=plan.mount and "上马换装  ·  下马还原  ·  飞行路线除外"
         or ("命中 %s → %s   基础分 %+.1f"):format(plan.hitBefore and ("%.1f%%"):format(plan.hitBefore) or "未知",
             plan.hitAfter and ("%.1f%%"):format(plan.hitAfter) or "未知",plan.delta)
     if riding and riding.ridingProfile then
@@ -859,8 +859,8 @@ render=function()
         or section=="mount" and db.activeDefense and (not db.auto and "切至自动挡后，主动防御才会生效。"
             or S.defending and "主动防御中 · 暂停骑速换装，目标离开范围 2 秒后恢复。"
             or "主动防御已开启 · 可攻击目标进入 10 码时提前还原装备。")
-        or riding and riding.ridingProfile and riding.enabled and (db.auto and "公共野外上马换装，下马还原。" or "当前为手动挡。开启自动挡后，上马时换装。")
-        or plan.mount and "指定部位即保存并启用。自动挡在公共野外上马换装，下马还原。"
+        or riding and riding.ridingProfile and riding.enabled and (db.auto and "上马换装，下马还原。主城和休息区也生效。" or "当前为手动挡。开启自动挡后，上马时换装。")
+        or plan.mount and "指定部位即保存并启用。自动挡上马换装，下马还原。"
         or filter=="goal" and "按特攻增益与专精排名选择，未计触发。"
         or "点击背包装备指定部位，悬停查看来源。"
     f.warning.text:SetText((#alerts>1 and ("[%d/%d] "):format(warning,#alerts) or "")..message)
@@ -1038,7 +1038,7 @@ function M.Build(parent)
     f.defense:SetPoint("LEFT",466,0)
     f.defense:SetHitRectInsets(-4,-125,-6,-6)
     f.defense._tipTitle="主动防御 · 10 码"
-    f.defense._tipBody="自动挡在公共野外骑乘时生效。选中的可攻击目标进入约 10 码，提前穿回上马前的装备。目标离开范围、死亡或取消选中满 2 秒后，仍在骑乘就恢复骑速装。战斗中暂停换装。"
+    f.defense._tipBody="自动挡骑乘时生效。选中的可攻击目标进入约 10 码，提前穿回上马前的装备。目标离开范围、死亡或取消选中满 2 秒后，仍在骑乘就恢复骑速装。战斗中暂停换装。"
     f.defenseText=label(bar,506,11,140,12)
     f.defenseText:SetText("主动防御 · 10 码")
     f.select=UI.AddChevron(button(bar,437,6,112,"跟随场景",typesMenu))

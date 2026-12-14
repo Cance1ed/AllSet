@@ -29,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "AllSet_Scenarios" / "Catalog.lua"
 TAGS = {
-    "mount": "野外骑乘", "winter": "冬泉谷", "plague": "东西瘟疫之地",
+    "mount": "骑乘中", "winter": "冬泉谷", "plague": "东西瘟疫之地",
     "forest": "森林与草原", "swamp": "沼泽与湿地", "wasteland": "废土",
     "desert": "沙漠", "snow": "雪地", "mountain": "山地", "haunted": "闹鬼区域",
     "cave": "洞穴与地下", "city": "要塞与城市", "volcanic": "火山",

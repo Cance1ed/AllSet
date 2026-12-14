@@ -3,7 +3,7 @@ local G,S=AllSetCore,AllSetCore.Scenarios
 local defaults={talent="Interface\\Icons\\Ability_Marksmanship",custom="Interface\\Icons\\INV_Chest_Chain_04",
     special="Interface\\Icons\\Ability_Hunter_SniperShot",mount="Interface\\Icons\\Ability_Mount_RidingHorse"}
 defaults.resistance="Interface\\Icons\\Spell_Holy_MagicalSentry"
-local labels={talent="天赋换装",mount="野外骑速",special="特攻配装",custom="自定义",resistance="手动抗性"}
+local labels={talent="天赋换装",mount="骑速换装",special="特攻配装",custom="自定义",resistance="手动抗性"}
 -- A page switch is independent of the global mode and each outfit's own
 -- enabled flag. Retain saved items, pins and preferences while hidden.
 S.OptionalFeatures={mount=labels.mount,special=labels.special,resistance="元素抗性"}
@@ -364,7 +364,7 @@ end
 
 function S.SceneLabel(ctx)
     if S.defending and ctx.tags.mount then return "主动防御" end
-    if ctx.tags.mount and S.FeatureEnabled("mount") then return "野外骑乘" end
+    if ctx.tags.mount and S.FeatureEnabled("mount") then return "骑乘中" end
     if not S.FeatureEnabled("special") then return ctx.zone and ctx.zone~="" and ctx.zone or "日常" end
     local tags={}
     for tag in pairs(ctx.tags) do

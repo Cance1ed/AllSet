@@ -36,7 +36,9 @@ function S.SceneKey(ctx)
         end
     end
     table.sort(keys)
-    return ctx.profileID.."/"..ctx.zone.."/"..table.concat(keys,",")
+    -- Crossing a city boundary keeps the same riding set unless its regional bonuses change.
+    local zone=ctx.tags.mount and "" or ctx.zone
+    return ctx.profileID.."/"..zone.."/"..table.concat(keys,",")
 end
 
 function S.Pins(ctx,focus)
@@ -80,7 +82,7 @@ end
 
 local function pollDefense()
     local db=S.DB()
-    if not db.activeDefense or not db.auto or not S.FeatureEnabled("mount") or not IsMounted()
+    if not db.activeDefense or not db.auto or not S.FeatureEnabled("mount") or not S.IsRiding()
         or InCombatLockdown() or UnitAffectingCombat("player") or UnitIsDeadOrGhost("player") then
         stopDefense()
         return
@@ -117,7 +119,7 @@ function S.Run(plan,confirmed,automatic)
     if automatic and plan.resistance then return end
     local ctx,db = plan.ctx,S.DB()
     if automatic and not plan.restore and (not db.auto and not plan.talentChange or not S.CanAutoUse(ctx,plan.outfitKey)) then return end
-    if plan.mount and not ctx.tags.mount then return S.Notify("请在公共野外骑乘时使用骑速套。") end
+    if plan.mount and not ctx.tags.mount then return S.Notify("请骑上自己的坐骑后再使用骑速套。") end
     if plan.blocked[1] then return alert(plan.blocked[1]) end
     if plan.warnings[1] and not confirmed then return alert(plan.warnings[1].."，请到场景配装查看。") end
     if plan.count==0 then return end
@@ -419,7 +421,7 @@ frame:SetScript("OnEvent",function(_,event,unit)
         end)
     end
     if event=="PLAYER_REGEN_DISABLED" then dismiss(true); stopDefense() end
-    if event=="PLAYER_TARGET_CHANGED" and S.DB().activeDefense and S.DB().auto and S.FeatureEnabled("mount") and IsMounted() then
+    if event=="PLAYER_TARGET_CHANGED" and S.DB().activeDefense and S.DB().auto and S.FeatureEnabled("mount") and S.IsRiding() then
         return S.Queue(0)
     end
     if event=="PLAYER_FLAGS_CHANGED" and unit~="player" then return end

@@ -6,7 +6,7 @@ local live={}
 function GetInventoryItemID(_,s) return live[s] and live[s].id end
 ItemLocation={CreateFromEquipmentSlot=function(_,s)return live[s] end}
 C_Item={GetItemGUID=function(v) return v.guid end}
-local S={slotIndex={[1]=1,[13]=2},Tags={mount="野外骑乘",undead="亡灵"},
+local S={slotIndex={[1]=1,[13]=2},Tags={mount="骑乘中",undead="亡灵"},
     DB=function() return db end,Group=function()return group end,Context=function()return ctx end,
     Originals=function()return {} end,Busy=function()return false end,Score=function()return 0 end,
     Eligible=function()return true end,Queue=function()end,Notify=function()end}

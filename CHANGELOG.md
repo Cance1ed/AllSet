@@ -1,3 +1,19 @@
+# All Set 2.5.2
+
+## 中文
+
+- 「野外骑速」更名为「骑速换装」，保留已有方案和指定部位。自动挡在铁炉堡等主城、休息区和允许骑乘的副本也能上马换装，下马还原。乘坐飞行路线时仍暂停自动换装。
+- 骑乘进出主城时，如果骑速装备的生效条件没有变化，就保持穿戴，避免重复换装。沙漠玫瑰等有区域限制的装备仍按所在地判断。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Riding outfits now work wherever you can ride your own mount, including cities such as Ironforge, rest areas and mountable parts of instances. Existing outfits and pinned slots are preserved. Automatic mode restores your gear on dismount and stays paused on flight paths.
+- Riding across a city boundary keeps your gear equipped when the same riding bonuses apply. Region-specific bonuses still depend on your location.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.1
 
 ## 中文

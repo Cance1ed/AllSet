@@ -412,6 +412,31 @@ assert(unrelated==0,"a saved mount outfit should skip unrelated bag items")
 C_Item.GetItemStats=stats
 ride(false)
 bag[1]=held
+do
+    local zone,rest,outside=GetRealZoneText,IsResting,IsOutdoors
+    local start=swaps
+    function GetRealZoneText() return "铁炉堡" end
+    function IsResting() return true end
+    function IsOutdoors() return false end
+    ride(true)
+    assert(swaps==start+1 and gear[13].guid=="carrot" and gear[14].guid=="second","mount in Ironforge")
+    function GetRealZoneText() return "丹莫罗" end
+    IsResting,IsOutdoors=rest,outside
+    handler(nil,"ZONE_CHANGED_NEW_AREA")
+    settle()
+    assert(swaps==start+1 and gear[13].guid=="carrot","do not re-equip when leaving town")
+    function GetRealZoneText() return "铁炉堡" end
+    function IsResting() return true end
+    function IsOutdoors() return false end
+    handler(nil,"PLAYER_UPDATE_RESTING")
+    handler(nil,"ZONE_CHANGED_NEW_AREA")
+    settle()
+    assert(swaps==start+1 and gear[13].guid=="carrot","do not re-equip when entering town")
+    ride(false)
+    assert(swaps==start+2 and gear[13].guid=="base" and gear[14].guid=="second" and not next(S.Originals()))
+    GetRealZoneText,IsResting,IsOutdoors=zone,rest,outside
+    swaps=start
+end
 assert(S.EnableSaved(pinKey,false))
 ride(true)
 assert(swaps==2 and #S.OutfitList()==0,"disabled pins must not be silently re-enabled")

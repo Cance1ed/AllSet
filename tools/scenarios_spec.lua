@@ -3,11 +3,11 @@ assert(loadfile("Gear.lua"))("AllSet", G)
 AllSetCore, AllSetDB = G, {}
 function UnitClass() return "潜行者", "ROGUE" end
 function UnitLevel() return 60 end
-local mounted, inside, resting, taxi = true, false, false, false
+local mounted, instance, resting, outdoors, taxi = true, "none", false, true, false
 function IsMounted() return mounted end
-function IsInInstance() return inside, inside and "raid" or "none" end
+function IsInInstance() return instance~="none", instance end
 function IsResting() return resting end
-function IsOutdoors() return true end
+function IsOutdoors() return outdoors end
 function UnitOnTaxi() return taxi end
 function GetRealZoneText() return "塔纳利斯" end
 function UnitCreatureType() return "亡灵", 6 end
@@ -19,11 +19,17 @@ dofile("AllSet_Scenarios/Context.lua")
 local S = G.Scenarios
 S.Zones, S.Bosses = {desert={"塔纳利斯"}}, {}
 assert(S.Context().tags.mount and S.Context().tags.desert)
-for i=1,3 do
-    inside, resting, taxi = i==1, i==2, i==3
-    assert(not S.Context().tags.mount)
+resting, outdoors = true, false
+assert(S.Context().tags.mount, "mounting in an indoor rest area must count")
+resting = false
+for _,kind in ipairs({"party","raid","pvp"}) do
+    instance = kind
+    local ctx = S.Context()
+    assert(ctx.tags.mount and ctx.instance==kind, "riding allowed in "..kind)
 end
-inside, resting, taxi, mounted = false, false, false, false
+instance, outdoors, taxi = "none", true, true
+assert(not S.Context().tags.mount, "a taxi is not a personal mount")
+taxi, mounted = false, false
 assert(S.Context().tags.undead and not S.Context().tags.mount)
 assert(not S.DB().auto)
 local worn, bag = {[13]=9001,[14]=9002}, {11122}
