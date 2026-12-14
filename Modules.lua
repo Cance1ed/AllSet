@@ -3,7 +3,7 @@ local _, G = ...
 -- Each folder has its own private table. Export one bridge, and register a
 -- component only after the last file in its TOC has finished loading.
 AllSetCore = G
-G.VERSION = "2.5.3"
+G.VERSION = "2.5.4"
 G.Modules = {
     enchant = { addon = "AllSet_Enchants", title = "附魔体检", setting = "enchantTabEnabled", defaultOn = true },
     supply = { addon = "AllSet_Supplies", title = "打本补给", setting = "supplyTabEnabled", defaultOn = true },

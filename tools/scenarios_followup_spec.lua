@@ -41,6 +41,7 @@ function S.Execute(p)
     if p.permanent then S.Queue() end
     return true
 end
+dofile("AllSet_Scenarios/Riding.lua")
 dofile("AllSet_Scenarios/Module.lua")
 S.ApplyEnabled();drain()
 tags.undead=true;change()

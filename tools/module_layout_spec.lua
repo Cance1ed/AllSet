@@ -436,11 +436,19 @@ local function run(mask, coldStart)
             local outfit=s.OutfitList()[1]
             assert(outfit and s.Saved(outfit.key).items[13].guid=="carrot" and not s.DB().auto)
             assert(controls.summary:GetText():find("已保存") and controls.save.label:GetText()=="另存为")
+            local api,other=C_SpecializationInfo,3-s.Group()
+            C_SpecializationInfo={GetActiveSpecGroup=function()return other end}
+            s.RefreshPanel()
+            assert(controls.summary:GetText():find("全天赋") and controls.clear:IsEnabled())
+            assert(row.name:GetText():find("指定") and row.piece:GetText():find("饰品1"))
             row.scripts.OnClick(row)
+            assert(menu[2].checked and menu[2].text:find("取消指定"))
             menu[3].onClick()
+            C_SpecializationInfo=api
+            s.RefreshPanel()
             assert(#s.OutfitList()==1 and s.Saved(outfit.key).items[14].guid=="carrot" and row.piece:GetText():find("饰品2"))
             controls.clear.scripts.OnClick(controls.clear)
-            assert(#s.OutfitList(true)==0 and not s.Context().profile.pins.mount)
+            assert(#s.OutfitList(true)==0 and not s.Pins(s.Context(),"mount") and not controls.clear:IsEnabled())
             s.Scan,G.UI.ShowDropdown,IsShiftKeyDown,ItemLocation,C_Item.GetItemGUID=scan,dropdown,shift,loc,readGUID
         end
         controls.special.scripts.OnClick(controls.special)

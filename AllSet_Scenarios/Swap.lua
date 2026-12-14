@@ -66,9 +66,13 @@ end
 -- value. Relinquish a slot the player or another addon has changed manually.
 local function Reconcile(db)
     local pending, changed = db.swapPending
+    -- The client can briefly return an empty slot on the new map.
+    local settling = S.rideCheck and S.rideCheck.managed == db.managed
     if pending then
         local now = Worn(pending.slot)
-        if not now or now.locked then return nil, "上次换装尚未确认，请等装备解锁后再试。" end
+        if not now or now.locked or (settling and now.empty and not pending.to.empty) then
+            return nil, "上次换装尚未确认，请等装备解锁后再试。"
+        end
         if Same(now, pending.to) then
             Commit(db, pending)
         else
@@ -78,7 +82,8 @@ local function Reconcile(db)
     end
     for slot, original in pairs(db.originals) do
         local now = Worn(slot)
-        if now and not now.locked and (Same(now,original) or not Same(now, db.applied[slot])) then
+        if now and not now.locked and not (settling and now.empty)
+            and (Same(now,original) or not Same(now, db.applied[slot])) then
             db.originals[slot], db.applied[slot] = nil, nil
             if not Same(now, original) then changed = true end
         end
@@ -93,7 +98,7 @@ end
 
 function S.Originals()
     local db, out = Records(), {}
-    if not active and not InCombatLockdown() then
+    if not active and not S.loadingWorld and not InCombatLockdown() then
         local ok, reason = Reconcile(db)
         if ok == false then Report(reason) end
     end
@@ -108,6 +113,7 @@ function S.Originals()
 end
 
 local function Ready(plan)
+    if S.loadingWorld then return "正在切换区域，进入后再检查装备。", true end
     if InCombatLockdown() or UnitAffectingCombat("player") then return "战斗中不能换装，请脱战后重试。", true end
     if UnitIsDeadOrGhost("player") then return "死亡或灵魂状态下不能换装。", true end
     if plan.automatic and UnitOnTaxi("player") then return "飞行途中暂停自动换装。", true end
@@ -271,6 +277,11 @@ local function Confirmed(job, step)
     -- Events and fallback timers can arrive in either order, even after the
     -- next slot has started. Only the outstanding receipt can advance the job.
     if active ~= job or job.db.swapPending ~= step then return true end
+    if S.loadingWorld then
+        -- Keep the outstanding receipt. Reconcile it against the new world.
+        active=nil
+        return true
+    end
     local now = Worn(step.slot)
     if not now or now.locked or not Same(now, step.to) then return false end
     Commit(job.db, step)
@@ -342,6 +353,9 @@ function S.Execute(plan, confirmed)
     local clean, why = Reconcile(db)
     if not clean then return Report(why) end
     local steps, problem = Prepare(plan, db)
+    -- Only defer preflight errors while the zone loads. Never resend a
+    -- request that was issued and rejected by the client.
+    if not steps and plan.settling then return false, problem end
     if not steps then return Report(problem) end
     if #steps == 0 then return false, "无需换装。" end
     active = { db=db, plan=plan, steps=steps, index=1 }

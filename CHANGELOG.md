@@ -1,3 +1,25 @@
+# All Set 2.5.4
+
+## 中文
+
+- 同一角色的所有天赋共用骑速指定和首选方案。切换天赋后，在主城或野外上马都能使用原来的指定，下马穿回本次上马前的装备。已有多套天赋骑速指定时，优先沿用正在使用的方案，其他方案保留为停用的备份。
+- 修复骑马进入战斗后穿过副本入口，自动下马却仍戴着「棍子上的胡萝卜」的问题。进本后如果还在骑乘，会继续保留骑速装。下马并脱战后，自动穿回原来的装备。
+- 过图时保留原装备记录。若脱战状态更新较慢或装备暂时锁定，插件会短暂复查，跳过玩家已手动更换的部位。
+- 骑速换装新增「区域增配」，默认开启。自动挡会在已启用的骑速方案上，按所在地从背包挑选沙漠玫瑰、冬泉谷手套或瘟疫之地骑手两件套。优先用未指定的部位，只为提高总骑速换装。离开区域后恢复基础方案。
+- 分开计算装备和附魔，比较可叠加的总收益、两件互斥的 5% 装备和圣骑士「正义追击」。骑乘时悬浮图标显示实测移速，悬停可查看两档坐骑的理论移速、缺少的加成和「飞奔的礼物」剩余时间。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Riding pins and the preferred riding outfit now apply to all talent groups on the same character. After switching talents, mounting in town or outdoors uses the same pins. Dismounting restores the gear worn before that ride. If several talent groups had their own pinned outfits, All Set favors the one in use and keeps the others as disabled backups.
+- Fixed Carrot on a Stick staying equipped after entering combat on a mount and getting dismounted at an instance portal. Riding gear stays on while mounted. Your original gear returns once you are dismounted and out of combat.
+- All Set now keeps track of the original items through loading screens and briefly rechecks combat status and item locks. It leaves manually changed slots alone.
+- Regional upgrades are on by default. In automatic mode, an enabled riding outfit can use The Desert Rose, Winterspring gloves or two Rider of the Plaguelands pieces from your bags. All Set favors unpinned slots, swaps only for a net speed gain and restores the base outfit when you leave.
+- Riding calculations now separate enchants from item bonuses and compare the stackable total with the two non-stacking 5% items and Pursuit of Justice. The floating icon shows measured movement speed while riding. Hover for both standard mount speed estimates, missing bonuses and the time left on Gift of Galloping.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.3
 
 ## 中文

@@ -236,6 +236,9 @@ function S.Guide(inv,focus,query,filter)
             if not G.IsItemEligibleForSlot(stats,S.slotIndex[slot],60,ctx.class,false,ctx.spec) then return end
         end
         local effect=data and data.effect or world and world.effect or ""
+        if item and item.enhancement and item.enhancement~=data and item.enhancement.kind=="mount" and data and data.kind=="mount" then
+            effect=effect.." · "..item.enhancement.name.." +"..item.enhancement.value.."%"
+        end
         local source=S.DisplaySource and S.DisplaySource(id,info,data) or info and info.source or data and data.source
         local tags=data and S.TagLabel(data.tags or {}) or ""
         local text=table.concat({name,tostring(id),piece,tags,effect,source or "",
@@ -258,7 +261,12 @@ function S.Guide(inv,focus,query,filter)
             if not ok then note=why
             elseif item.bindRisk then note="可能绑定，请先手动穿戴确认" end
         end
-        if data and data.manual then note=(note and note.." · " or "").."需手动核实生效条件" end
+        if data and data.manual then
+            local hint=data.spell==1314065 and "与可叠加骑速总和取高"
+                or data.setId==2130 and "东西瘟疫之地任意两件生效，第三件不再提速"
+                or "需手动核实生效条件"
+            note=(note and note.." · " or "")..hint
+        end
         if choiceNote then note=choiceNote..(note and (" "..note) or "") end
         local priority=(relevant and 1000 or 0)+(item and 500 or 0)+(info and info.rank and 100/info.rank or 0)
         if item then priority=priority+math.min(99,S.Score(item,slot,ctx)/10) end

@@ -234,8 +234,8 @@ local function pinMenu(self)
     if not tag then return S.Notify("请先在上方选择要配置的特攻类型。") end
     if tag=="mount" and section~="mount" then return S.Notify("请在「骑速换装」中指定骑速装备。") end
     local profile=inv.ctx.profile
-    local pins=profile.pins[tag] or {}
-    local entries={{text=tag=="mount" and "指定即保存并启用骑速方案" or S.TagLabel({tag}).." · 指定位置",isHeader=true}}
+    local pins=S.Pins(inv.ctx,tag) or {}
+    local entries={{text=tag=="mount" and "全天赋共用 · 指定即启用" or S.TagLabel({tag}).." · 指定位置",isHeader=true}}
     for _,index in ipairs(item.indices) do
         local slot=G.inventorySlots[index]
         if not item.slot or item.slot==slot then
@@ -754,7 +754,8 @@ render=function()
     local resistance=section=="resistance"
     local school=S.Resistances[plan.resistance]
     local current=S.Saved(currentKey())
-    local pref=current and current.tag and ctx.profile.preferred and ctx.profile.preferred[current.tag]==savedKey
+    local prefs=current and current.tag and S.SceneProfile(ctx,current.tag).preferred
+    local pref=prefs and prefs[current.tag]==savedKey
     local enabled=current and current.enabled==true or false
     local busy=S.Busy() or InCombatLockdown()
     f.select:SetShown(section=="special" or resistance)
@@ -771,11 +772,14 @@ render=function()
     f.defense:SetShown(section=="mount")
     f.defenseText:SetShown(section=="mount")
     f.defense:SetChecked(db.activeDefense==true,false)
+    f.regional:SetShown(section=="mount")
+    f.regionalText:SetShown(section=="mount")
+    f.regional:SetChecked(db.regionalRide~=false,false)
     local showMode=not talent and not school and (S.FeatureEnabled("mount") or S.FeatureEnabled("special"))
     f.auto:SetShown(showMode)
     f.mode:SetShown(showMode)
     f.mode:SetText(db.auto and "自动挡" or "手动挡")
-    f.context:SetShown(not talent and not school)
+    f.context:SetShown(not talent and not school and section~="mount")
     f.context:SetText(talent and "" or S.SceneLabel(ctx))
     f.target:SetShown(talent)
     f.how:SetShown(talent)
@@ -820,9 +824,10 @@ render=function()
     f.prefer:SetEnabled(enabled)
     f.prefer.label:SetText(pref and "取消首选" or "设为首选")
     local riding=section=="mount" and S.Saved(plan.outfitKey)
+    local pinnedRide=riding and plan.outfitKey=="mount"
     f.save.label:SetText(talent and "解除绑定" or saved and "保存穿戴" or riding and "另存为" or "保存方案")
     f.save:SetEnabled(not busy and (not talent or current~=nil))
-    f.clear:SetEnabled(focus and next(ctx.profile.pins[focus] or {})~=nil or false)
+    f.clear:SetEnabled(focus and next(S.Pins(ctx,focus) or {})~=nil or false)
     f.alt:SetShown(guide and (plan.risk~=nil or risk or false))
     f.alt.label:SetText(risk and "返回推荐" or "风险方案")
     f.clear:SetShown(guide and not risk and not plan.risk)
@@ -834,16 +839,20 @@ render=function()
         or resistance and (encounter and encounter[2].." · " or "")..school.name
         or section=="mount" and "骑速换装" or "特攻配装 · "..(focus and S.Tags[focus] or S.SceneLabel(previewInventory(inv).ctx))
     f.title:SetText(title)
-    local summary=plan.mount and "上马换装  ·  下马还原  ·  飞行路线除外"
+    local summary=plan.mount and "全天赋共用  ·  上马换装  ·  下马还原"
         or ("命中 %s → %s   基础分 %+.1f"):format(plan.hitBefore and ("%.1f%%"):format(plan.hitBefore) or "未知",
             plan.hitAfter and ("%.1f%%"):format(plan.hitAfter) or "未知",plan.delta)
-    if riding and riding.ridingProfile then
-        summary=riding.enabled and ("已保存并启用 · 仅换指定的 %d 个部位"):format(riding.count)
-            or "已停用 · 可在「我的方案」重新启用"
+    if pinnedRide then
+        summary=riding.enabled and ("全天赋 · 已保存 %d 件 · 已启用"):format(riding.count)
+            or "全天赋已停用 · 可在「我的方案」重新启用"
     elseif school then
         summary=("装备%s %d → %d (%+d)   命中 %s"):format(school.short,plan.beforeResist,plan.afterResist,plan.gain,
             plan.hitAfter and ("%.1f%%"):format(plan.hitAfter) or "未知")
     elseif current and not enabled then summary="未启用  ·  仅可在本页手动应用" end
+    if section=="mount" and plan.rideAfter and not plan.blocked[1] then
+        local extra=(plan.regional or 0)>0 and (" · 增配 %d 件"):format(plan.regional) or ""
+        f.title:SetText(("骑速换装  ·  预计 +%d%%"):format(plan.rideAfter)..extra)
+    end
     f.summary:SetText(summary)
     local alerts=plan.blocked[1] and plan.blocked or plan.warnings
     warning=math.min(warning,math.max(1,#alerts))
@@ -860,11 +869,12 @@ render=function()
         or alerts[warning] or plan.risk and "有风险更高的方案，可查看损失。"
         or school and (encounter and table.concat(encounter," · ") or "仅统计装备抗性，不含临时增益和套装加成。手动换上后可还原。")
         or showMode and S.Conflict(ctx)
-        or saved and (pref and "已设为本专精的场景首选。" or "悬停屏幕上的图标可手动切换。")
+        or saved and (pref and (current.kind=="mount" and "已设为本角色全天赋的骑速首选。" or "已设为本专精的场景首选。") or "悬停屏幕上的图标可手动切换。")
         or section=="mount" and db.activeDefense and (not db.auto and "切至自动挡后，主动防御才会生效。"
             or S.defending and "主动防御中 · 暂停骑速换装，目标离开范围 2 秒后恢复。"
             or "主动防御已开启 · 可攻击目标进入 10 码时提前还原装备。")
-        or riding and riding.ridingProfile and riding.enabled and (db.auto and "上马换装，下马还原。主城和休息区也生效。" or "当前为手动挡。开启自动挡后，上马时换装。")
+        or plan.rideSuppressed and plan.count==0 and "现有骑速已达到或超过方案加成，保留当前穿戴。"
+        or pinnedRide and riding.enabled and (db.auto and "上马换装，下马还原。主城和休息区也生效。" or "当前为手动挡。开启自动挡后，上马时换装。")
         or plan.mount and "指定部位即保存并启用。自动挡上马换装，下马还原。"
         or filter=="goal" and "按特攻增益与专精排名选择，未计触发。"
         or "点击背包装备指定部位，悬停查看来源。"
@@ -909,7 +919,7 @@ local function showSection()
     end
     if enabled then return true end
     inv,plan,consent,f.guideRows,f.coverage=nil,nil,nil,nil,nil
-    for _,control in ipairs({f.select,f.savedMenu,f.floor,f.context,f.encounter,f.manual,f.target,f.how,f.mode,f.auto,f.sync,f.defense,f.defenseText}) do
+    for _,control in ipairs({f.select,f.savedMenu,f.floor,f.context,f.encounter,f.manual,f.target,f.how,f.mode,f.auto,f.sync,f.defense,f.defenseText,f.regional,f.regionalText}) do
         control:Hide()
     end
     S.PaintCurrentEquipment(f)
@@ -1046,6 +1056,17 @@ function M.Build(parent)
     f.defense._tipBody="自动挡骑乘时生效。选中的可攻击目标进入约 10 码，提前穿回上马前的装备。目标离开范围、死亡或取消选中满 2 秒后，仍在骑乘就恢复骑速装。战斗中暂停换装。"
     f.defenseText=label(bar,506,11,140,12)
     f.defenseText:SetText("主动防御 · 10 码")
+    f.regional=UI.MakeSwitch(bar,function(on)
+        S.DB().regionalRide=on
+        S.Resume()
+        refresh()
+    end)
+    f.regional:SetPoint("LEFT",632,0)
+    f.regional:SetHitRectInsets(-4,-62,-6,-6)
+    f.regional._tipTitle="区域增配"
+    f.regional._tipBody="自动挡下，基于已启用的骑速方案，在沙漠、冬泉谷和东西瘟疫之地挑选背包里能提高总骑速的装备。优先用未指定部位，离开后恢复基础套。关闭后只用方案内的装备。"
+    f.regionalText=label(bar,672,11,70,12)
+    f.regionalText:SetText("区域增配")
     f.select=UI.AddChevron(button(bar,437,6,112,"跟随场景",typesMenu))
     f.savedMenu=UI.AddChevron(button(bar,346,6,203,"选择已存方案",savedMenu))
     f.floor=UI.AddChevron(button(bar,555,6,120,"命中下限",hitMenu,"subtle"))

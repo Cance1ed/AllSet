@@ -85,7 +85,7 @@ local function evaluate(inv, selection, flags)
         end
         if item.guid then seen[item.guid]=true end
         if item.unique then groups[item.unique]=true end
-        if flags.mount and item.data and item.data.kind=="mount" and not item.data.pieces then
+        if flags.mount and item.data and item.data.kind=="mount" and not item.data.pieces and item.data.spell~=1314065 then
             local effect=item.data.spell or item.id
             if riding[effect] then insert(plan.blocked,"重复骑速效果 · "..item.name) end
             riding[effect]=true
@@ -95,7 +95,15 @@ local function evaluate(inv, selection, flags)
     if inv.baseHit and (hit == 0 or inv.perHit) then
         plan.hitAfter = inv.baseHit + hit / (inv.perHit or 1)
     end
-    if plan.count == 0 or flags.mount or flags.restore then return plan end
+    if flags.mount then
+        local tags=flags.rideTags or S.MatchTags(ctx,"mount")
+        local justice=flags.justice or S.RidingJustice(ctx.class)
+        plan.rideBefore=S.RidingStats(worn,tags,justice).bonus
+        plan.rideAfter=S.RidingStats(final,tags,justice).bonus
+        plan.gain=plan.rideAfter-plan.rideBefore
+        return plan
+    end
+    if plan.count == 0 or flags.restore then return plan end
     checkSets(plan, worn, final)
     if ctx.floor > 0 then
         if uncertain or not plan.hitAfter then
@@ -155,16 +163,19 @@ function S.WornEffect(item,ctx,tags)
 end
 
 function S.CheckRidingBenefit(plan,tags)
-    local gain=0
-    for _,item in pairs(plan.changes) do
-        local value=benefit(item,plan.ctx,tags)
-        local old=S.WornEffect(item.before,plan.ctx,tags)
-        if not item.restore and (value==0 or value<old) then
-            insert(plan.warnings,item.name.." 的骑速未确认提升，请核对后再换装")
+    local gain=plan.rideAfter-plan.rideBefore
+    local added=false
+    for slot,item in pairs(plan.changes) do
+        if not item.restore then
+            if gain>0 or not S.RideRollback(slot,item.before,tags) then added=true end
+            if not S.RideCandidate(item,tags) then
+                insert(plan.warnings,item.name.." 的骑速未确认提升，请核对后再换装")
+            end
         end
-        gain=gain+value-old
     end
-    if gain<0 and not plan.warnings[1] then insert(plan.warnings,"更换后骑速可能降低，请核对后再换装") end
+    if gain<=0 and added and not plan.warnings[1] then
+        insert(plan.warnings,("骑速 +%d%% → +%d%%，互斥或条件限制，未提升。"):format(plan.rideBefore,plan.rideAfter))
+    end
     return gain
 end
 
@@ -208,6 +219,7 @@ local function better(a,b)
     if math.abs(a.gain-b.gain)>0.0001 then return a.gain>b.gain end
     if a.resistance and a.delta~=b.delta then return a.delta>b.delta end
     if a.count~=b.count then return a.count<b.count end
+    if a.mount and a.cost~=b.cost then return (a.cost or 0)<(b.cost or 0) end
     return a.key<b.key
 end
 
@@ -215,7 +227,7 @@ end
 -- must never eliminate the only usable alternative in a paired slot.
 local function optimize(inv, tags, pins, resistance)
     local ctx, choices, fixed, errors = inv.ctx, {}, {}, {}
-    local flags = {mount=tags.mount}
+    local flags = {mount=tags.mount,rideTags=tags,justice=tags.mount and S.RidingJustice(ctx.class)}
     for slot,guid in pairs(pins or {}) do
         local item = inv.byGuid[guid]
         if not item then insert(errors,G.shortSlots[S.slotIndex[slot]].." · 指定装备不在背包，请取回或取消指定")
@@ -226,7 +238,7 @@ local function optimize(inv, tags, pins, resistance)
     end
     for _, item in ipairs(inv.bags) do
         local value = resistance and S.ResistValue(item,resistance) or benefit(item,ctx,tags)
-        if value > 0 and not item.bindRisk then
+        if (value>0 or tags.mount and S.RideCandidate(item,tags)) and not item.bindRisk then
             for _, i in ipairs(item.indices) do
                 local slot = G.inventorySlots[i]
                 if not fixed[slot] and (not resistance or value>S.ResistValue(inv.worn[slot],resistance)) and S.Eligible(item,slot,ctx) then
@@ -238,18 +250,16 @@ local function optimize(inv, tags, pins, resistance)
     end
     local function make(selection)
         local p=evaluate(inv,selection,flags)
-        p.gain, p.key, p.selection = tags.mount and 0 or p.delta, "", selection
+        p.gain, p.key, p.selection = tags.mount and p.gain or p.delta, "", selection
         if resistance then S.MeasureResistance(inv,p,resistance) end
         for _,slot in ipairs(G.inventorySlots) do
             local new = p.changes[slot]
             if new then
                 if not resistance then
                     local old = inv.worn[slot]
-                    local bonus = benefit(new,ctx,tags)-(tags.mount and S.WornEffect(old,ctx,tags) or benefit(old,ctx,tags))
                     if tags.mount then
-                        -- Compare riding speed first and prefer the weaker slot only for ties.
-                        p.gain = p.gain + bonus*100000 - S.Score(old,slot,ctx)
-                    else p.gain = p.gain + bonus end
+                        p.cost=(p.cost or 0)+S.Score(old,slot,ctx)
+                    else p.gain=p.gain+benefit(new,ctx,tags)-benefit(old,ctx,tags) end
                 end
                 p.key = p.key.."/"..slot.."-"..tostring(new.guid)
             end

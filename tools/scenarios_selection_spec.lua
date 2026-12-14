@@ -14,6 +14,7 @@ function S.Originals()return {} end
 function InCombatLockdown()return false end
 function S.Matches(data,tags)return tags[data.tags[1]] end
 dofile("AllSet_Scenarios/Talents.lua")
+dofile("AllSet_Scenarios/Riding.lua")
 dofile("AllSet_Scenarios/Planner.lua")
 dofile("AllSet_Scenarios/Outfits.lua")
 local inv={ctx=ctx,owned={},worn={},byGuid={},bags={}}

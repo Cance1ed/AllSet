@@ -113,6 +113,40 @@ local function makeRow(n)
     return b
 end
 
+local function duration(seconds)
+    if not seconds then return "生效中" end
+    local mins=math.ceil(seconds/60)
+    if mins>=1440 then return ("%d天%d小时"):format(math.floor(mins/1440),math.floor(mins/60)%24) end
+    if mins>=60 then return ("%d小时%d分"):format(math.floor(mins/60),mins%60) end
+    return mins.."分钟"
+end
+
+local function speedDetails()
+    local r=S.RideStatus(state.rideTags)
+    local lines=popup.speedLines
+    lines[1]:SetText(("理论  小马 %d%%  ·  千金马 %d%%"):format(r.normal,r.fast))
+    lines[2]:SetText(r.missing>0 and ("还可 +%d%%  ·  %s"):format(r.missing,r.need) or "装备加成已达本区上限")
+    local gift=r.unknown and "未知" or r.gift and duration(r.remaining) or "未生效"
+    lines[3]:SetText("飞奔的礼物 "..gift..(r.justice>0 and " · 正义追击 "..r.justice.."%" or ""))
+    local check=r.unknown and "增益待核实" or not r.actual and "移动后校验"
+        or r.mismatch and "与理论值不同" or "与理论值相符"
+    lines[4]:SetText((r.actual and ("实测 %.1f%%"):format(r.actual) or "暂无实测").."  ·  "..check)
+end
+
+local function speedTick(self,elapsed)
+    self.sampleAge=(self.sampleAge or 0)+elapsed
+    if self.sampleAge<0.2 then return end
+    self.detailAge=(self.detailAge or 0)+self.sampleAge
+    self.sampleAge=0
+    local actual=S.RideSpeed()
+    local text=actual and ("%.1f%%"):format(actual) or "等待移动"
+    if self.lastSpeed~=text then self.speed:SetText(text); self.lastSpeed=text end
+    if self.detailAge>=1 and popup:IsShown() and not choosingMode then
+        self.detailAge=0
+        speedDetails()
+    end
+end
+
 local function render()
     local entries=state.entries
     if choosingMode then
@@ -149,7 +183,17 @@ local function render()
     popup.help:SetShown(not choosingMode)
     popup.hint:ClearAllPoints()
     popup.hint:SetPoint("BOTTOMLEFT",10,choosingMode and 8 or 25)
-    popup:SetSize(width,(choosingMode and 79 or 96)+30*math.min(perPage,#entries-first))
+    local listHeight=30*math.min(perPage,#entries-first)
+    local showRide=not choosingMode and state.rideTags~=nil
+    for i,line in ipairs(popup.speedLines) do
+        line:SetShown(showRide)
+        if showRide then
+            line:ClearAllPoints()
+            line:SetPoint("TOPLEFT",10,-55-listHeight-(i-1)*17)
+        end
+    end
+    if showRide then speedDetails() end
+    popup:SetSize(width,(choosingMode and 79 or 96)+listHeight+(showRide and 72 or 0))
     -- The two hit rectangles touch. Flip at the right edge and clamp vertically.
     local x=hud:GetCenter()
     popup:ClearAllPoints()
@@ -170,7 +214,10 @@ local function displayState()
     state=S.HUDState()
     hud.scene:SetText(state.scene)
     local long=hud.scene.GetUnboundedStringWidth and (hud.scene:GetUnboundedStringWidth() or 0)>80
-    hud:SetSize(86,long and 77 or 61)
+    hud:SetSize(86,(long and 77 or 61)+(state.rideTags and 17 or 0))
+    hud.speed:SetShown(state.rideTags~=nil)
+    hud:SetScript("OnUpdate",state.rideTags and speedTick or nil)
+    if state.rideTags then speedTick(hud,0.2) end
     hud.icon:SetTexture(state.icon or defaultIcon)
     hud.icon:SetDesaturated(state.busy==true)
     hud.mode:SetText(state.auto and "自动" or "手动")
@@ -265,6 +312,8 @@ local function makePopup()
     popup.help:SetPoint("BOTTOMLEFT",10,8)
     popup.help:SetText("左键拖动小方框，右键选择切换方式")
     popup.rows={}
+    popup.speedLines={}
+    for i=1,4 do popup.speedLines[i]=label(popup,10,0,width-20,11) end
     for n=1,perPage do popup.rows[n]=makeRow(n) end
 end
 
@@ -323,6 +372,9 @@ local function build()
     surface(hud)
     hud.icon=icon(hud,45,4,36)
     hud.scene=label(hud,3,43,80,12,"CENTER")
+    hud.speed=UI.MakeLabel(hud,12)
+    hud.speed:SetPoint("BOTTOM",hud,"BOTTOM",0,5)
+    UI.RegisterTitle(hud.speed,true)
     hud.scene:SetWordWrap(true)
     if hud.scene.SetMaxLines then hud.scene:SetMaxLines(2) end
     makePopup()

@@ -84,6 +84,23 @@ assert(h:IsShown() and h.icon.texture==987 and h.scene.text=="亡灵" and h.mode
 assert(not h.popup:IsShown())
 h:fire("OnEnter")
 assert(h.popup:IsShown() and h.popup.rows[1].label.text=="方案 1")
+state.rideTags={mount=true,desert=true}
+function S.RideSpeed()return 219 end
+function S.RideStatus(tags)
+    assert(tags.desert)
+    return {actual=219,normal=179,fast=219,bonus=19,missing=7,need="玫瑰",gift=true,remaining=3660,justice=0}
+end
+S.RefreshHUD()
+assert(h.speed:IsShown() and h.speed.text=="219.0%")
+local lines=h.popup.speedLines
+assert(lines[1].text:find("179%%") and lines[1].text:find("219%%"))
+assert(lines[2].text:find("玫瑰") and lines[3].text:find("1小时"))
+function S.RideSpeed()return nil end
+h:fire("OnUpdate",0.25)
+assert(not h.speed.text:find("219"))
+state.rideTags=nil
+S.RefreshHUD()
+assert(not h.speed:IsShown() and not lines[1]:IsShown() and not h.scripts.OnUpdate)
 h.popup.over=true
 h.popup:fire("OnUpdate",0.5)
 assert(h.popup:IsShown(),"popup must remain clickable while moving onto a child")

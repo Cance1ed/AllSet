@@ -68,6 +68,7 @@ function GetCombatRatingBonus() return 8 end
 function GetCombatRating() return 80 end
 function GetHitModifier() return 0 end
 CR_HIT_MELEE=6
+dofile("AllSet_Scenarios/Riding.lua")
 dofile("AllSet_Scenarios/Planner.lua")
 local plan = S.Plan(inv)
 assert(plan.changes[14] and not plan.changes[13] and #plan.warnings == 0)
