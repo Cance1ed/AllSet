@@ -1,5 +1,7 @@
 local _, G = ...
-local Workshop = G.Workshop
+local Workshop, UI = G.Workshop, G.UI
+local NARROW_WIDTH = 292
+local INSET = 10
 
 -------------------------------------------------------------------------------
 --  TradeUnlock.lua
@@ -32,13 +34,6 @@ local lastUnlockedKey = nil
 local lastCustUnlockedKey = nil
 local whisperedMisplaced = false
 local whisperedDone = false
-
-local BACKDROP_DARK = {
-    bgFile   = "Interface\\Buttons\\WHITE8x8",
-    edgeFile = "Interface\\Buttons\\WHITE8x8",
-    edgeSize = 1,
-    insets   = { left = 1, right = 1, top = 1, bottom = 1 },
-}
 
 local function GetPartnerWhisperTarget()
     local name = GetUnitName("npc", true)
@@ -78,21 +73,17 @@ end
 local function SetTradeButtonHighlight(show)
     if not TradeFrameTradeButton or (not show and not tradeHighlight) then return end
     if not tradeHighlight then
-        tradeHighlight = CreateFrame("Frame", nil, TradeFrame, "BackdropTemplate")
+        tradeHighlight = CreateFrame("Frame", nil, TradeFrame)
         tradeHighlight:EnableMouse(false)
         tradeHighlight:SetFrameStrata("DIALOG")
         tradeHighlight:SetPoint("TOPLEFT", TradeFrameTradeButton, "TOPLEFT", -3, 3)
         tradeHighlight:SetPoint("BOTTOMRIGHT", TradeFrameTradeButton, "BOTTOMRIGHT", 3, -3)
-        tradeHighlight:SetBackdrop({
-            edgeFile = "Interface\\Buttons\\WHITE8x8",
-            edgeSize = 2,
-        })
-        tradeHighlight:SetBackdropBorderColor(0.22, 0.92, 0.56, 1)
-
+        for _, edge in ipairs(UI.AddBorder(tradeHighlight, nil, nil, nil, nil, 2)) do
+            UI.PaintAccent(edge, 1)
+        end
         local glow = tradeHighlight:CreateTexture(nil, "BACKGROUND")
         glow:SetAllPoints()
-        glow:SetColorTexture(0.22, 0.92, 0.56, 0.14)
-
+        UI.PaintAccent(glow, 0.14)
         local ag = tradeHighlight:CreateAnimationGroup()
         ag:SetLooping("BOUNCE")
         local a = ag:CreateAnimation("Alpha")
@@ -116,38 +107,27 @@ local function SetTradeButtonHighlight(show)
     end
 end
 
-local function MakeStyledButton(name, parent, template, w, h, r, g, b)
-    local btn = CreateFrame("Button", name, parent, template)
-    btn:SetSize(w, h)
-    btn:SetBackdrop(BACKDROP_DARK)
-    btn:SetBackdropColor(r, g, b, 0.25)
-    btn:SetBackdropBorderColor(r, g, b, 0.85)
-
-    local text = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    text:SetPoint("CENTER")
-    text:SetJustifyH("CENTER")
-    btn.label = text
-
-    btn:SetScript("OnEnter", function(self)
-        self:SetBackdropColor(r, g, b, 0.42)
-    end)
-    btn:SetScript("OnLeave", function(self)
-        self:SetBackdropColor(r, g, b, 0.25)
-    end)
-    return btn
+local function CardButton(card, kind, existing)
+    local b = UI.MakeButton(card, NARROW_WIDTH - 4 * INSET, 28, "", kind, existing)
+    b:SetPoint("BOTTOMLEFT", INSET, INSET)
+    b:SetPoint("BOTTOMRIGHT", -INSET, INSET)
+    return b
 end
 
 local function BuildTradePanel()
     if panel then return end
-    panel = CreateFrame("Frame", "AllSetWorkshopTradePanel", TradeFrame, "SecureHandlerStateTemplate,BackdropTemplate")
-    panel:SetWidth(236)
+    panel = CreateFrame("Frame", "AllSetWorkshopTradePanel", TradeFrame, "SecureHandlerStateTemplate")
+    panel:SetWidth(NARROW_WIDTH)
     panel:SetClampedToScreen(true)
-    panel:SetPoint("TOPLEFT", TradeFrame, "TOPRIGHT", 6, -18)
+    panel:EnableMouse(true)
+    panel:SetPoint("TOPLEFT", TradeFrame, "TOPRIGHT", 8, -18)
     panel:SetFrameStrata("HIGH")
-    panel:SetBackdrop(BACKDROP_DARK)
-    panel:SetBackdropColor(0.07, 0.08, 0.11, 0.94)
-    panel:SetBackdropBorderColor(0.22, 0.85, 0.66, 0.55)
     panel:Hide()
+    panel.bg = UI.Crisp(panel:CreateTexture(nil, "BACKGROUND"))
+    panel.bg:SetAllPoints()
+    UI.AddBorder(panel)
+    UI.RegisterSurface(panel, "compact", { usePop = true })
+    UI.AddTopWash(panel, 52, 0.14)
     -- Secure actions and override bindings cannot be changed from a Lua
     -- combat event. Disarm them here, then re-evaluate on leaving combat.
     panel:SetAttribute("_onstate-combat", [[
@@ -158,79 +138,47 @@ local function BuildTradePanel()
     ]])
     RegisterStateDriver(panel, "combat", "[combat] on; off")
 
-    -- Header bar
-    local header = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    header:SetPoint("TOPLEFT", 10, -9)
-    header:SetText("|cff38d9a9" .. Workshop.L.ADDON_TITLE .. "|r")
-    panel.header = header
+    local logo = UI.MakeIconBox(panel, 24)
+    logo:SetPoint("TOPLEFT", 12, -9)
+    logo:EnableMouse(false)
+    logo.tex:SetTexture(G.LOGO_ICON)
+    UI.RegisterSurface(logo, "emblem", { bgTex = logo.bg })
+    panel.header = UI.RegisterTitle(UI.MakeLabel(panel, 14))
+    panel.header:SetPoint("LEFT", logo, "RIGHT", 8, 0)
+    panel.header:SetText(Workshop.L.ADDON_TITLE)
 
-    local cfgLink = CreateFrame("Button", nil, panel)
-    cfgLink:SetSize(36, 16)
-    cfgLink:SetPoint("TOPRIGHT", -8, -8)
-    local cfgText = cfgLink:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    cfgText:SetPoint("RIGHT")
-    cfgText:SetText(GetLocale():match("^zh") and "设置" or "Edit")
-    cfgLink:SetScript("OnClick", function()
-        Workshop:OpenSettings()
-    end)
-    cfgLink:SetScript("OnEnter", function() cfgText:SetTextColor(0.22, 0.85, 0.66) end)
-    cfgLink:SetScript("OnLeave", function() cfgText:SetTextColor(0.55, 0.55, 0.55) end)
+    local settings = UI.MakeButton(panel, 62, 24, GetLocale():match("^zh") and "设置" or "Settings", "subtle")
+    settings:SetPoint("TOPRIGHT", -10, -9)
+    settings:SetScript("OnClick", function() Workshop:OpenSettings() end)
+    local divider = UI.MakeGlowRule(panel, 125, 0.72)
+    divider:SetPoint("TOPLEFT", 10, -41)
+    divider:SetPoint("TOPRIGHT", -10, -41)
 
-    local divider = panel:CreateTexture(nil, "ARTWORK")
-    divider:SetPoint("TOPLEFT", 8, -26)
-    divider:SetPoint("TOPRIGHT", -8, -26)
-    divider:SetHeight(1)
-    divider:SetColorTexture(1, 1, 1, 0.1)
-
-    ---------------------------------------------------------------------------
-    --  Section 1: Rogue Unlock Section
-    ---------------------------------------------------------------------------
-    rogueBox = CreateFrame("Frame", nil, panel)
-    rogueBox:SetPoint("TOPLEFT", 10, -32)
-    rogueBox:SetPoint("TOPRIGHT", -10, -32)
-    rogueBox:SetHeight(98)
-
-    local icon = rogueBox:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(32, 32)
-    icon:SetPoint("TOPLEFT", 0, -2)
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    rogueBox.icon = icon
-
-    local itemName = rogueBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    itemName:SetPoint("TOPLEFT", icon, "TOPRIGHT", 8, -1)
-    itemName:SetPoint("RIGHT", rogueBox, "RIGHT", 0, 0)
+    rogueBox = UI.MakeGlassCard(panel)
+    local icon = UI.MakeIconBox(rogueBox, 36)
+    icon:SetPoint("TOPLEFT", INSET, -10)
+    icon:EnableMouse(false)
+    UI.RegisterSurface(icon, "emblem", { bgTex = icon.bg })
+    rogueBox.icon = icon.tex
+    local itemName = UI.RegisterTitle(UI.MakeLabel(rogueBox, 13))
+    itemName:SetPoint("TOPLEFT", icon, "TOPRIGHT", 10, -1)
+    itemName:SetPoint("TOPRIGHT", rogueBox, "TOPRIGHT", -INSET, -11)
     itemName:SetJustifyH("LEFT")
     itemName:SetWordWrap(false)
     rogueBox.itemName = itemName
-
-    local status = rogueBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    status:SetPoint("TOPLEFT", icon, "TOPRIGHT", 8, -17)
-    status:SetPoint("RIGHT", rogueBox, "RIGHT", 0, 0)
+    local status = UI.RegisterTitle(UI.MakeLabel(rogueBox, 12), true)
+    status:SetPoint("TOPLEFT", icon, "TOPRIGHT", 10, -20)
+    status:SetPoint("TOPRIGHT", rogueBox, "TOPRIGHT", -INSET, -30)
     status:SetJustifyH("LEFT")
+    status:SetWordWrap(false)
     rogueBox.status = status
 
-    -- Secure One-Click / Hotkey Unlock Button
-    unlockBtn = MakeStyledButton(
-        "AllSetWorkshopTradeUnlockBtn",
-        rogueBox,
-        "SecureActionButtonTemplate,BackdropTemplate",
-        216, 32,
-        0.22, 0.85, 0.66
-    )
-    unlockBtn:SetPoint("BOTTOMLEFT", rogueBox, "BOTTOMLEFT", 0, 4)
+    local secure = CreateFrame("Button", "AllSetWorkshopTradeUnlockBtn", rogueBox, "SecureActionButtonTemplate")
+    unlockBtn = CardButton(rogueBox, "primary", secure)
     unlockBtn:RegisterForClicks("LeftButtonUp", "LeftButtonDown")
     unlockBtn:SetAttribute("type", "macro")
     unlockBtn:Hide()
-
-    -- Non-secure Whisper Helper Button (used for misplaced slot 1-6 or low skill)
-    whisperBtn = MakeStyledButton(
-        nil,
-        rogueBox,
-        "BackdropTemplate",
-        216, 28,
-        0.95, 0.72, 0.22
-    )
-    whisperBtn:SetPoint("BOTTOMLEFT", rogueBox, "BOTTOMLEFT", 0, 4)
+    whisperBtn = CardButton(rogueBox, "default")
     whisperBtn:Hide()
     whisperBtn:SetScript("OnClick", function(self)
         local target = GetPartnerWhisperTarget()
@@ -240,27 +188,11 @@ local function BuildTradePanel()
     end)
 
     ---------------------------------------------------------------------------
-    --  Section 2: Customer ("Place Lockbox") Section
+    --  Customer ("Place Lockbox") Section
     ---------------------------------------------------------------------------
-    customerBox = CreateFrame("Frame", nil, panel)
-    customerBox:SetPoint("TOPLEFT", 10, -32)
-    customerBox:SetPoint("TOPRIGHT", -10, -32)
-    customerBox:SetHeight(62)
-
-    local custStatus = customerBox:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    custStatus:SetPoint("TOPLEFT", 0, -2)
-    custStatus:SetPoint("RIGHT", 0, 0)
-    custStatus:SetJustifyH("LEFT")
-    customerBox.status = custStatus
-
-    placeBtn = MakeStyledButton(
-        nil,
-        customerBox,
-        "BackdropTemplate",
-        216, 30,
-        0.35, 0.68, 0.98
-    )
-    placeBtn:SetPoint("BOTTOMLEFT", customerBox, "BOTTOMLEFT", 0, 2)
+    customerBox = UI.MakeGlassCard(panel)
+    customerBox.status = UI.MakeSectionTitle(customerBox, 12, -13, "")
+    placeBtn = CardButton(customerBox, "primary")
     placeBtn:SetScript("OnClick", function()
         if InCombatLockdown() then
             Workshop:Print(Workshop.L.ERR_IN_COMBAT)
@@ -391,7 +323,7 @@ function Workshop:RefreshTradeUI()
 
             rogueBox.icon:SetTexture(slot7.texture or self:GetSpellTexture(self.SPELL_PICK_LOCK))
             rogueBox.itemName:SetText(slot7.link or slot7.name)
-            rogueBox.status:SetText("|cff38d9a9" .. self.L.STATUS_UNLOCKED .. "|r")
+            rogueBox.status:SetText("|c" .. UI.HEX.up .. self.L.STATUS_UNLOCKED .. "|r")
 
             local key = (slot7.link or slot7.name or "") .. ":" .. tostring(slot7.enchantment)
             if lastUnlockedKey ~= key then
@@ -413,7 +345,7 @@ function Workshop:RefreshTradeUI()
             if slot7.skillTooLow then
                 ClearTempHotkey()
                 unlockBtn:Hide()
-                rogueBox.status:SetText("|cffff6b6b" .. self.L.STATUS_SKILL_LOW .. "|r")
+                rogueBox.status:SetText("|c" .. UI.HEX.bad .. self.L.STATUS_SKILL_LOW .. "|r")
                 whisperBtn.label:SetText(self.L.BTN_WHISPER_SKILL)
                 whisperBtn._whisperMsg = string.format(self.L.WHISPER_SKILL_LOW, slot7.reqText or "")
                 whisperBtn:Show()
@@ -430,9 +362,9 @@ function Workshop:RefreshTradeUI()
                 end
 
                 if isCastingPickLock then
-                    rogueBox.status:SetText("|cffffd43b" .. self.L.STATUS_CASTING .. "|r")
+                    rogueBox.status:SetText("|c" .. UI.HEX.gold .. self.L.STATUS_CASTING .. "|r")
                 else
-                    rogueBox.status:SetText("|cff38d9a9" .. self.L.STATUS_READY .. "|r")
+                    rogueBox.status:SetText("|c" .. UI.HEX.up .. self.L.STATUS_READY .. "|r")
                 end
 
                 unlockBtn:Show()
@@ -454,7 +386,7 @@ function Workshop:RefreshTradeUI()
                 showRogue = true
                 rogueBox.icon:SetTexture(misplaced.texture or self:GetSpellTexture(self.SPELL_PICK_LOCK))
                 rogueBox.itemName:SetText(misplaced.link or misplaced.name)
-                rogueBox.status:SetText("|cffffa94d" .. self.L.STATUS_MISPLACED .. "|r")
+                rogueBox.status:SetText("|c" .. UI.HEX.warn .. self.L.STATUS_MISPLACED .. "|r")
                 whisperBtn.label:SetText(self.L.BTN_WHISPER_SLOT7)
                 whisperBtn._whisperMsg = self.L.WHISPER_SLOT7
                 whisperBtn:Show()
@@ -489,7 +421,7 @@ function Workshop:RefreshTradeUI()
         end
         rogueBox.icon:SetTexture(self:GetSpellTexture(self.SPELL_PICK_LOCK))
         rogueBox.itemName:SetText(self.L.TRADE_TITLE_ROGUE)
-        rogueBox.status:SetText("|cffadb5bd" .. waiting .. "|r")
+        rogueBox.status:SetText(waiting)
     end
 
     ---------------------------------------------------------------------------
@@ -518,7 +450,7 @@ function Workshop:RefreshTradeUI()
         if pName and pEnch and sawOwnLockedInSlot7 then
             showCustomer = true
             highlightTradeBtn = true
-            customerBox.status:SetText("|cff38d9a9" .. self.L.STATUS_CUST_UNLOCKED .. "|r")
+            customerBox.status:SetText("|c" .. UI.HEX.up .. self.L.STATUS_CUST_UNLOCKED .. "|r")
             placeBtn:Hide()
 
             local cKey = tostring(pName) .. ":" .. tostring(pEnch)
@@ -528,12 +460,12 @@ function Workshop:RefreshTradeUI()
             end
         elseif not pName and count > 0 then
             showCustomer = true
-            customerBox.status:SetText("|cffadb5bd" .. self.L.TRADE_TITLE_CUSTOMER .. "|r")
+            customerBox.status:SetText(self.L.TRADE_TITLE_CUSTOMER)
             placeBtn.label:SetText(string.format(self.L.BTN_PUT_LOCKBOX, count))
             placeBtn:Show()
         elseif pName and not pEnch and sawOwnLockedInSlot7 then
             showCustomer = true
-            customerBox.status:SetText("|cffffd43b" .. string.format(self.L.STATUS_WAIT_ROGUE, count) .. "|r")
+            customerBox.status:SetText("|c" .. UI.HEX.gold .. string.format(self.L.STATUS_WAIT_ROGUE, count) .. "|r")
             placeBtn:Hide()
         end
     end
@@ -550,36 +482,23 @@ function Workshop:RefreshTradeUI()
         return
     end
 
-    panel:SetWidth(showEnchant and 328 or 236)
-    local yOffset = -32
-    if showRogue then
-        rogueBox:ClearAllPoints()
-        rogueBox:SetPoint("TOPLEFT", panel, "TOPLEFT", 10, yOffset)
-        rogueBox:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -10, yOffset)
-        local h = (unlockBtn:IsShown() or whisperBtn:IsShown()) and 90 or 50
-        rogueBox:SetHeight(h)
-        rogueBox:Show()
-        yOffset = yOffset - h - 8
-    else
-        rogueBox:Hide()
+    panel:SetWidth(showEnchant and self.TRADE_ENCHANT_WIDTH or NARROW_WIDTH)
+    local yOffset = -50
+    local function LayoutCard(card, visible, height)
+        card:SetShown(visible)
+        if not visible then return end
+        card:ClearAllPoints()
+        card:SetPoint("TOPLEFT", panel, "TOPLEFT", INSET, yOffset)
+        card:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -INSET, yOffset)
+        card:SetHeight(height)
+        yOffset = yOffset - height - 8
     end
-
-    if showCustomer then
-        customerBox:ClearAllPoints()
-        customerBox:SetPoint("TOPLEFT", panel, "TOPLEFT", 10, yOffset)
-        customerBox:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -10, yOffset)
-        local h = placeBtn:IsShown() and 58 or 28
-        customerBox:SetHeight(h)
-        customerBox:Show()
-        yOffset = yOffset - h - 8
-    else
-        customerBox:Hide()
-    end
-
+    LayoutCard(rogueBox, showRogue, (unlockBtn:IsShown() or whisperBtn:IsShown()) and 94 or 56)
+    LayoutCard(customerBox, showCustomer, placeBtn:IsShown() and 74 or 38)
     if showEnchant then
-        yOffset = yOffset - self:LayoutTradeEnchant(panel, slot7, yOffset) - 4
+        yOffset = yOffset - self:LayoutTradeEnchant(panel, slot7, yOffset) - 8
     end
-    panel:SetHeight(math.abs(yOffset) + 4)
+    panel:SetHeight(-yOffset + INSET - 8)
     panel:Show()
 end
 

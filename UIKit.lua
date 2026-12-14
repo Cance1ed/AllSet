@@ -602,6 +602,9 @@ local function ApplySurfaceTheme(frame, info)
                 UI.SetBorderColor(frame, UI.P.cardLine[1], UI.P.cardLine[2], UI.P.cardLine[3], UI.P.cardLine[4])
             end
         end
+    elseif role == "listRow" then
+        info.bgTex:SetColorTexture(unpack(info.alternate and UI.P.zebraAlt or UI.P.zebra))
+        info.hoverTex:SetColorTexture(unpack(UI.P.rowHover))
     elseif role == "titleBar" then
         info.bgTex:SetShown(theme == "blizz_modern")
         if theme == "blizz_modern" then
@@ -919,8 +922,9 @@ end
 -------------------------------------------------------------------------------
 -- Tactile Glass Button, Split-Cell Scan Button, Sliding Switch, Check, IconBox
 -------------------------------------------------------------------------------
-function UI.MakeButton(parent, w, h, text, kind)
-    local btn = CreateFrame("Button", nil, parent)
+-- An existing secure button keeps its template's native OnClick handler.
+function UI.MakeButton(parent, w, h, text, kind, existing)
+    local btn = existing or CreateFrame("Button", nil, parent)
     btn:SetSize(w, h)
     btn._kind = kind or "default"
     btn._down = false

@@ -39,10 +39,9 @@ local L_ZH = {
     TIP_HINT_CLICK_NOW   = ">>> 点击左键立即施放：%s <<<",
     TIP_SKILL_LOW        = "|cffff6b6b[随身工坊]|r 技能等级不足（%s）",
     SCROLL_BADGE         = "理解",
-    SCROLL_DISABLED      = "在 /prep workshop 开启「法师卷轴解读」。",
+    DE_BADGE             = "分解",
     SCROLL_UNLEARNED     = "尚未学会「理解卷轴」，请先向法师训练师学习。",
     SCROLL_SKILL_LOW     = "当前理解 %d，解读这张卷轴需要 %d。",
-    SCROLL_ONLY_MAGE     = "仅法师可以解读卷轴。",
     SCROLL_NEED          = "需要理解 %d。",
     TRADE_TITLE_ROGUE    = "交易开锁助手",
     TRADE_TITLE_CUSTOMER = "自助放箱助手",
@@ -89,13 +88,15 @@ local L_ZH = {
     CFG_RESET_DONE        = "随身工坊已恢复默认设置。",
     CFG_SEC_BAG           = "背包操作",
     CFG_BAG_ENABLED       = "快捷操作",
-    CFG_BAG_HINT          = "在背包中快速开锁，也可启用下方两种操作。",
+    CFG_BAG_HINT          = "卷轴只用理解，锁箱只用开锁，装备分解需单独开启。",
     CFG_BAG_MODIFIER      = "触发按键",
     CFG_MOD_HINT          = "按住 %s，再左键点击物品。",
     CFG_BAG_DE            = "分解装备",
     CFG_BAG_DE_HINT       = "仅限绿、蓝、紫装，跳过已加入装备方案的物品。",
-    CFG_BAG_COMPREHEND    = "法师卷轴解读",
-    CFG_BAG_SCROLL_HINT   = "使用 %s + 左键对背包中的卷轴施放「理解」。",
+    CFG_DE_KEY            = "分解按键",
+    CFG_FOLLOW            = "跟随",
+    CFG_DE_FOLLOW         = "跟随 %s + 左键，按物品区分。",
+    CFG_DE_HINT           = "分解装备时按 %s + 左键。",
     CFG_SEC_TRADE         = "交易开锁",
     CFG_ROLE_ROGUE        = "已学会开锁",
     CFG_ROLE_OTHER        = "当前角色未学开锁",
@@ -142,10 +143,9 @@ local L_EN = {
     TIP_HINT_CLICK_NOW   = ">>> Left-Click now to cast: %s <<<",
     TIP_SKILL_LOW        = "|cffff6b6b[Workshop]|r Skill too low (%s)",
     SCROLL_BADGE         = "Read",
-    SCROLL_DISABLED      = "Enable Mage scrolls in /prep workshop.",
+    DE_BADGE             = "DE",
     SCROLL_UNLEARNED     = "Learn Comprehend Scroll from a mage trainer first.",
     SCROLL_SKILL_LOW     = "Comprehension %d. This scroll requires %d.",
-    SCROLL_ONLY_MAGE     = "Only mages can decipher scrolls.",
     SCROLL_NEED          = "Requires Comprehension %d.",
     TRADE_TITLE_ROGUE    = "Trade Lockpick",
     TRADE_TITLE_CUSTOMER = "Lockbox Helper",
@@ -158,7 +158,7 @@ local L_EN = {
     STATUS_CASTING       = "Picking lock...",
     STATUS_UNLOCKED      = "Unlocked! Click Trade to finish",
     STATUS_SKILL_LOW     = "Lockpicking skill too low",
-    STATUS_MISPLACED     = "Locked box placed in normal trade slot!",
+    STATUS_MISPLACED     = "Move the lockbox to slot 7.",
     BTN_WHISPER_SLOT7    = "Whisper: Use Slot 7",
     BTN_WHISPER_SKILL    = "Whisper: Skill Low",
     WHISPER_SLOT7        = "Please place the lockbox in the bottom 'Will not be traded' slot so I can unlock it!",
@@ -192,13 +192,15 @@ local L_EN = {
     CFG_RESET_DONE        = "Workshop defaults restored.",
     CFG_SEC_BAG           = "Bag actions",
     CFG_BAG_ENABLED       = "Quick actions",
-    CFG_BAG_HINT          = "Pick locks in bags and optionally enable the actions below.",
+    CFG_BAG_HINT          = "Scrolls and locks are separate from gear disenchanting.",
     CFG_BAG_MODIFIER      = "Modifier",
     CFG_MOD_HINT          = "Hold %s and left-click an item.",
     CFG_BAG_DE            = "Disenchant gear",
     CFG_BAG_DE_HINT       = "Uncommon to epic gear only. Skips saved equipment sets.",
-    CFG_BAG_COMPREHEND    = "Mage scrolls",
-    CFG_BAG_SCROLL_HINT   = "Use %s + left-click to decipher scrolls in your bags.",
+    CFG_DE_KEY            = "Disenchant key",
+    CFG_FOLLOW            = "Auto",
+    CFG_DE_FOLLOW         = "Uses %s + click on gear only.",
+    CFG_DE_HINT           = "%s + click to disenchant gear.",
     CFG_SEC_TRADE         = "Trade lockpicking",
     CFG_ROLE_ROGUE        = "Pick Lock learned",
     CFG_ROLE_OTHER        = "Pick Lock not learned",
@@ -244,7 +246,7 @@ Workshop.DEFAULTS = {
     bagEnabled          = true,
     bagModifier         = "ALT",       -- "ALT" | "CTRL" | "SHIFT"
     bagDisenchant       = false,
-    bagComprehend       = select(2, UnitClass("player")) == "MAGE",
+    disenchantModifier  = "FOLLOW",
     tradeEnabled        = true,
     tradeEnchant        = true,
     tradeHotkey         = "F",         -- Any key name or "NONE"
@@ -258,6 +260,8 @@ Workshop.DEFAULTS = {
 
 function Workshop:InitDB()
     AllSetDB.workshop = AllSetDB.workshop or {}
+    -- Scrolls now follow the bag shortcut, including on existing mages.
+    AllSetDB.workshop.bagComprehend = nil
     for k, v in pairs(self.DEFAULTS) do
         if AllSetDB.workshop[k] == nil then
             AllSetDB.workshop[k] = v
@@ -323,6 +327,13 @@ function Workshop:CanPickLock()
         and C_SpellBook.IsSpellKnownOrInSpellBook(self.SPELL_PICK_LOCK) or false
 end
 
+function Workshop:CanDisenchant()
+    local id = self.SPELL_DISENCHANT
+    if self:IsSpellKnown(id) or (IsPlayerSpell and IsPlayerSpell(id)) then return true end
+    return C_SpellBook and C_SpellBook.IsSpellKnownOrInSpellBook
+        and C_SpellBook.IsSpellKnownOrInSpellBook(id) or false
+end
+
 function Workshop:IsComprehensionSpell(spellID)
     for _, id in ipairs(comprehendSpells) do
         if id == spellID then return true end
@@ -358,8 +369,17 @@ local function ComprehensionSkill()
     end
 end
 
-function Workshop:IsModifierDown()
-    local mod = self.db and self.db.bagModifier or "ALT"
+function Workshop:ModifierFor(spellID)
+    local db = self.db
+    if spellID == self.SPELL_DISENCHANT and db then
+        local key = db.disenchantModifier
+        if key == "ALT" or key == "CTRL" or key == "SHIFT" then return key end
+    end
+    return db and db.bagModifier or "ALT"
+end
+
+function Workshop:IsModifierDown(spellID)
+    local mod = self:ModifierFor(spellID)
     if mod == "CTRL" then
         return IsControlKeyDown() and not IsAltKeyDown() and not IsShiftKeyDown()
     elseif mod == "SHIFT" then
@@ -369,8 +389,8 @@ function Workshop:IsModifierDown()
     end
 end
 
-function Workshop:GetModifierLabel()
-    local mod = self.db and self.db.bagModifier or "ALT"
+function Workshop:GetModifierLabel(spellID)
+    local mod = self:ModifierFor(spellID)
     if mod == "CTRL" then return self.L.MOD_CTRL end
     if mod == "SHIFT" then return self.L.MOD_SHIFT end
     return self.L.MOD_ALT
@@ -437,10 +457,6 @@ end
 local function InspectScroll(result, required, lines)
     local L = Workshop.L
     if select(2, UnitClass("player")) ~= "MAGE" then return nil, result end
-    if not Workshop.db.bagComprehend then
-        result.scrollHint = L.SCROLL_DISABLED
-        return nil, result
-    end
     local spell = Workshop:GetComprehensionSpell()
     if not spell then
         result.scrollHint = L.SCROLL_UNLEARNED
@@ -506,7 +522,8 @@ function Workshop:InspectBagItem(bag, slot, checkOptionalSpells)
     if bag < self.FIRST_BAG or bag > self.LAST_BAG then return nil, nil end
 
     local info = C_Container and C_Container.GetContainerItemInfo(bag, slot)
-    if not info or not info.itemID then return nil, nil end
+    if not info or self.IsSecret(info.itemID) or not info.itemID or self.IsSecret(info.hyperlink)
+        or self.IsSecret(info.isLocked) or self.IsSecret(info.quality) then return nil, nil end
 
     local tip = C_TooltipInfo and C_TooltipInfo.GetBagItem and C_TooltipInfo.GetBagItem(bag, slot)
     local isLocked, skillTooLow, reqText, notDisenchantable = self:AnalyzeTooltipLines(tip and tip.lines)
@@ -516,6 +533,7 @@ function Workshop:InspectBagItem(bag, slot, checkOptionalSpells)
         slot = slot,
         itemID = info.itemID,
         hyperlink = info.hyperlink,
+        guid = tip and not self.IsSecret(tip.guid) and tip.guid or nil,
         iconFileID = info.iconFileID,
         isLocked = isLocked,
         skillTooLow = skillTooLow,
@@ -535,8 +553,9 @@ function Workshop:InspectBagItem(bag, slot, checkOptionalSpells)
     end
 
     -- Rogue Pick Lock
-    if isLocked and self:CanPickLock() then
-        return self.SPELL_PICK_LOCK, result
+    if isLocked then
+        if self:CanPickLock() then return self.SPELL_PICK_LOCK, result end
+        return nil, result
     end
 
     if not checkOptionalSpells then
@@ -544,16 +563,22 @@ function Workshop:InspectBagItem(bag, slot, checkOptionalSpells)
     end
 
     -- Optional: Enchanting Disenchant
-    if self.db and self.db.bagDisenchant and self:IsSpellKnown(self.SPELL_DISENCHANT) then
-        local _, _, _, _, _, classID, subID = C_Item.GetItemInfoInstant(info.itemID)
+    if self.db and self.db.bagDisenchant and self:CanDisenchant()
+        and C_Item and C_Item.GetItemInfoInstant then
+        local _, _, _, loc, _, classID, subID = C_Item.GetItemInfoInstant(info.itemID)
         local isWeapon = Enum and Enum.ItemClass and classID == Enum.ItemClass.Weapon
         local isArmor  = Enum and Enum.ItemClass and classID == Enum.ItemClass.Armor
         local isCosmetic = Enum and Enum.ItemArmorSubclass and subID == Enum.ItemArmorSubclass.Cosmetic
         local q = info.quality or 0
-        if (isWeapon or isArmor) and q >= 2 and q <= 4 and not (isArmor and isCosmetic)
+        if (isWeapon or isArmor) and loc and loc ~= "" and loc ~= "INVTYPE_NON_EQUIP_IGNORE"
+            and q >= 2 and q <= 4 and not (isArmor and isCosmetic) and not info.isLocked
             and not notDisenchantable
             and not (C_Container.GetContainerItemEquipmentSetInfo and C_Container.GetContainerItemEquipmentSetInfo(bag, slot))
         then
+            if type(EUI_Bags) == "table" and type(EUI_Bags.IsItemProtected) == "function" then
+                local ok, protected = pcall(EUI_Bags.IsItemProtected, info.itemID)
+                if not ok or self.IsSecret(protected) or protected then return nil, result end
+            end
             return self.SPELL_DISENCHANT, result
         end
     end

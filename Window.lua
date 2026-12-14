@@ -1,7 +1,7 @@
 local _, G = ...
 
 -- /reload can keep the previous session's TOC metadata after an update.
-G.VERSION = "2.4.2"
+G.VERSION = "2.4.3"
 
 -------------------------------------------------------------------------------
 -- AllSet · Main Atmospheric Glass Window Shell
@@ -14,6 +14,7 @@ G.VERSION = "2.4.2"
 
 local UI = G.UI
 local LOGO_ICON = "Interface\\Icons\\INV_Chest_Chain_04"
+G.LOGO_ICON = LOGO_ICON
 local SCAN_ICON = "Interface\\Icons\\INV_Misc_Spyglass_03"
 local BUY_ICON  = "Interface\\Icons\\INV_Misc_Coin_02"
 local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"

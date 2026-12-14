@@ -20,7 +20,7 @@ function Workshop:HasEnchanting()
         end
         return false
     end
-    return self:IsSpellKnown(7411) or self:IsSpellKnown(self.SPELL_DISENCHANT)
+    return self:IsSpellKnown(7411) or self:CanDisenchant()
 end
 
 local function ForeignBook()

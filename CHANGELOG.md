@@ -1,3 +1,25 @@
+# All Set 2.4.3
+
+## 中文
+
+- 随身工坊新增「检查冲突」。发现同键操作时，聊天框和物品提示会标出相关插件。可在工坊设置中查看详情、改键并重新检查。
+- 分解装备可跟随背包触发按键，也可单独使用 Alt、Ctrl 或 Shift。兼修附魔的法师仍用「理解」处理卷轴，只有符合条件的装备才显示「分解」。点击时会再次核对物品。
+- 随身工坊的交易侧栏沿用 All Set 主窗口的皮肤。交易中切换皮肤，开锁、放箱和附魔面板会一起更新。
+- 角色选择界面的插件列表中，All Set 和 All Set - Wardrobe Data 都使用主窗口的护甲图标。
+- 法师卷轴解读已并入背包快捷操作，移除了单独开关。原来关闭解读的角色也可直接使用。默认按住 Alt，左键点击标有「理解」的卷轴。自选触发键和装备分解设置保持不变。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Workshop checks for overlapping shortcuts and trade panels. Review warnings in chat, in bag tooltips or under Check conflicts in Workshop settings.
+- Disenchant can follow the bag shortcut or use a separate Alt, Ctrl or Shift modifier. Mage scrolls always use Comprehension. Only eligible gear shows Disenchant, and Workshop checks the target again on click.
+- Workshop's trade panel follows the main All Set theme. Switching themes during a trade immediately updates lockpicking, lockbox placement and enchanting.
+- All Set and All Set - Wardrobe Data now display the main window's armor icon in the AddOns list.
+- Mage scrolls now work whenever bag shortcuts are enabled, even if the old scroll option was off. Hold Alt or your chosen modifier and left-click a scroll marked Read. Disenchanting remains a separate option.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.4.2
 
 ## 中文
