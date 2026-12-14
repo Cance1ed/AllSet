@@ -42,12 +42,13 @@ end
 -- the guide only, never inputs to the equipment manager or swap plan.
 local function assignLead(leads,changes,inv,tags,row,level,classID)
     local slot=row.slot
-    if not S.slotIndex[slot] then return end
+    if row.unavailable or not S.slotIndex[slot] then return end
     if slot==12 or slot==14 then slot=slot-1 end
     local last=(slot==11 or slot==13) and slot+1 or slot
     local score=S.EffectScore(row.data,inv.ctx,tags)
     local pick,best=nil,0
     for s=slot,last do
+        if row.data.uniqueGroup and leads[s] and leads[s].data.uniqueGroup==row.data.uniqueGroup then return end
         local gain=score-S.WornEffect(inv.worn[s],inv.ctx,tags)
         if gain>best and not changes[s] and not leads[s] then pick,best=s,gain end
     end

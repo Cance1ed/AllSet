@@ -189,6 +189,52 @@ C_Item.GetItemInfoInstant=function(id)
     return ID(id),nil,nil,"INVTYPE_TRINKET",1,4,0
 end
 local gear={ctx=realCtx,byGuid={},owned={},bags={},worn={}}
+-- Forest quest trinkets are not undead bonuses. The two Dawn items are
+-- alternative rewards, even when the client has no uniqueness metadata.
+do
+    for _,id in ipairs({19120,270275}) do
+        assert(#S.Guide(gear,"forest",tostring(id),"match")==1)
+        assert(#S.Guide(gear,"undead",tostring(id),"match")==0)
+    end
+    local savedWorn,savedBag=worn,bag
+    worn,bag={},{13209}
+    local seal=S.Scan(realCtx)
+    local rune=S.Guide(seal,"undead","19812","match")[1]
+    assert(rune and rune.status=="互斥" and rune.note:find("黎明之印"),"already chose Seal of the Dawn")
+    assert(#S.Guide(seal,"undead","19812","missing")==0)
+    assert(S.Guide(seal,"undead","13209","match")[1].status=="在背包")
+    worn,bag={[14]=19812},{}
+    local equipped=S.Scan(realCtx)
+    assert(S.Guide(equipped,"undead","13209","match")[1].status=="互斥")
+    assert(#S.Guide(equipped,"undead","13209","goal")==0)
+    for _,id in ipairs({13209,19812}) do
+        local row=S.Guide(gear,"undead",tostring(id),"match")[1]
+        assert(row.status=="二选一" and row.note:find("只能装备一件"))
+    end
+    bag={13209}
+    local both=S.Scan(realCtx)
+    local conflict=S.Plan(both,"undead",{[13]="guid13209"})
+    assert(conflict.blocked[1] and conflict.blocked[1]:find("黎明饰品"),"do not equip both Dawn rewards")
+    assert(not S.SaveOutfit(both,conflict,"重复饰品",123,true,"undead"))
+    local replace=S.Plan(both,"undead",{[14]="guid13209"})
+    assert(not replace.blocked[1] and replace.changes[14].id==13209,"replacing a Dawn trinket is valid")
+    assert(S.SlotCoverage(both).undead.slots[13].have==1)
+    local presets=S.DB().outfits
+    S.DB().outfits={legacy={kind="special",tag="undead",enabled=true,label="旧亡灵套",
+        items={[13]={id=13209,guid="guid13209"},[14]={id=19812,guid="guid19812"}}}}
+    local auto,reason=S.AutomaticPlan(both)
+    assert(not auto and reason:find("黎明饰品"),"skip a conflicting saved outfit in automatic mode")
+    assert(S.SavedPlan(both,"legacy",true).blocked[1]:find("黎明饰品"))
+    S.DB().outfits=presets
+    local quests=C_QuestLog
+    C_QuestLog={IsQuestFlaggedCompleted=function(id) return id==5213 end}
+    local banked=S.Guide(gear,"undead","13209","match")[1]
+    assert(banked.status=="任务已交" and banked.unavailable and banked.note:find("银行"))
+    assert(#S.Guide(gear,"undead","13209","goal")==0)
+    assert(S.Guide(seal,"undead","13209","match")[1].status=="在背包")
+    C_QuestLog=quests
+    worn,bag=savedWorn,savedBag
+end
 local wishlist=S.Guide(gear,"mount","","goal")
 local wanted={}
 for _,r in ipairs(wishlist) do wanted[r.id]=true end

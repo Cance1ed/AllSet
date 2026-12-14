@@ -79,7 +79,9 @@ local function evaluate(inv, selection, flags)
     local seen, groups, riding = {}, {}, {}
     for _, item in pairs(final) do
         if item.guid and seen[item.guid] or item.unique and groups[item.unique] then
-            insert(plan.blocked,"重复使用同一件或唯一装备 · "..item.name)
+            local groupName=item.data and item.data.uniqueGroup
+            insert(plan.blocked,groupName and groupName.."只能装备一件，请替换原饰品。"
+                or "重复使用同一件或唯一装备 · "..item.name)
         end
         if item.guid then seen[item.guid]=true end
         if item.unique then groups[item.unique]=true end

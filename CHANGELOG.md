@@ -1,3 +1,23 @@
+# All Set 2.5.3
+
+## 中文
+
+- 每套 C 键装备方案只能绑定一栏天赋。导入时会标明已绑定的天赋，保存、另存为和同步都会阻止覆盖另一栏的方案。解除绑定后可重新分配。
+- 旧版两栏共用同一套方案时，天赋 1 保留 C 键绑定，天赋 2 在 All Set 中保留独立副本。穿齐后可用新名称同步到 C 键。
+- 亡灵特攻列表会标明「黎明之印」和「黎明符文」是任务「活跃的探子」的二选一奖励。已持有一件时，另一件显示「互斥」，不再提示获取或升级。任务已交但身上和背包都找不到奖励时，提示检查银行。
+- 黎明饰品只占一个可用部位。专精目标装、手动指定和自动换装都会检查互斥关系，允许在同一栏替换，阻止同时穿戴两件。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Each Equipment Manager set can be linked to one talent group. Import shows which group owns a set. Save, Save As and Sync prevent overwriting the other group's set. Unlink it first to reassign it.
+- If both groups previously shared a set, group 1 keeps the link and group 2 gets an independent copy in All Set. Equip the copy to sync it to Equipment Manager under a new name.
+- The Undead gear list now marks Seal of the Dawn and Rune of the Dawn as alternative rewards from The Active Agent. Owning one removes the other from acquisition and upgrade suggestions. If the quest is complete and neither reward is equipped or in your bags, the guide suggests checking your bank.
+- Dawn trinkets count toward one slot. Specialization recommendations, pinned outfits and automatic swaps respect the shared equip limit. You can replace one with the other in the same slot.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.2
 
 ## 中文

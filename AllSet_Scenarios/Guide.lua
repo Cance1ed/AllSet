@@ -23,7 +23,7 @@ end
 -- alternatives in the list. Two rings/trinkets need two separate instances.
 function S.SlotCoverage(inv,resistance)
     local sets,seen={},{}
-    local function add(tag,slot,id,copies)
+    local function add(tag,slot,id,copies,group)
         if slot==12 or slot==14 then slot=slot-1 end
         local cap=(slot==11 or slot==13) and 2 or 1
         local set=sets[tag]
@@ -31,12 +31,13 @@ function S.SlotCoverage(inv,resistance)
         local s=set.slots[slot]
         if not s then s={items={},ids={},have=0,total=0}; set.slots[slot]=s end
         local was=s.total
-        if not s.ids[id] then
-            s.ids[id]=true
+        local key=group or id
+        if not s.ids[key] then
+            s.ids[key]=true
             s.total=math.min(cap,s.total+1)
         end
         for _,piece in ipairs(copies or {}) do
-            local guid=piece.unique or piece.guid or piece
+            local guid=group or piece.unique or piece.guid or piece
             if not s.items[guid] and s.have<cap then
                 s.items[guid]=true; s.have=s.have+1; set.have=set.have+1
             end
@@ -67,8 +68,8 @@ function S.SlotCoverage(inv,resistance)
             if tag=="mount" then add("mount",slot,id,copies); return end
         end
         for _,tag in ipairs(data.tags) do
-            add(tag,slot,id,copies)
-            if inv.ctx.tags[tag] then add("current",slot,id,copies) end
+            add(tag,slot,id,copies,data.uniqueGroup)
+            if inv.ctx.tags[tag] then add("current",slot,id,copies,data.uniqueGroup) end
         end
     end
     for id,data in pairs(S.Catalog) do record(id,data) end
@@ -173,6 +174,22 @@ local function sortRows(a,b)
     return tostring(a.item and a.item.guid)<tostring(b.item and b.item.guid)
 end
 
+local function rewardChoice(inv,data,item)
+    local other=data and data.choiceWith and S.Catalog[data.choiceWith]
+    if not other then return end
+    local limit=data.uniqueGroup.."只能装备一件。"
+    local note="与"..other.name.."为二选一奖励。"..limit
+    if item then return nil,note end
+    if inv.owned[data.choiceWith] and next(inv.owned[data.choiceWith]) then
+        return "互斥","已持有"..other.name.."，任务奖励二选一。"..limit,true
+    end
+    local completed=C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted
+    if completed and completed(data.choiceQuest) then
+        return "任务已交","任务已交，身上和背包均未找到奖励，请检查银行。"..note,true
+    end
+    return "二选一",note
+end
+
 function S.Guide(inv,focus,query,filter)
     local ctx, result, indexed=inv.ctx,{},{}
     query=query or ""
@@ -193,6 +210,8 @@ function S.Guide(inv,focus,query,filter)
         end
         if filter=="match" and not relevant then return end
         if (filter=="match" or goal or filter=="missing") and (not classOK(data,ctx) or not classOK(world,ctx)) then return end
+        local choice,choiceNote,unavailable=rewardChoice(inv,data,item)
+        if unavailable and (goal or filter=="missing") then return end
         local effectScore=S.EffectScore(data,ctx,active)
         if goal and (not relevant or effectScore<=0) then return end
         local cn=not (data and data.enchant) and S.ChineseName and S.ChineseName(id,item and item.name)
@@ -240,6 +259,7 @@ function S.Guide(inv,focus,query,filter)
             elseif item.bindRisk then note="可能绑定，请先手动穿戴确认" end
         end
         if data and data.manual then note=(note and note.." · " or "").."需手动核实生效条件" end
+        if choiceNote then note=choiceNote..(note and (" "..note) or "") end
         local priority=(relevant and 1000 or 0)+(item and 500 or 0)+(info and info.rank and 100/info.rank or 0)
         if item then priority=priority+math.min(99,S.Score(item,slot,ctx)/10) end
         if data and data.kind=="resistance" then priority=(item and 10000 or 0)+(data.value or 0) end
@@ -247,7 +267,7 @@ function S.Guide(inv,focus,query,filter)
             priority=effectScore+(not active.mount and info and info.rank and 12/math.max(1,info.rank) or 0)
             if not active.mount then effect=("%.1f 特攻分 · "):format(effectScore)..effect end
         end
-        result[#result+1]={id=id,item=item,name=name,slot=slot,piece=piece,status=status,note=note,
+        result[#result+1]={id=id,item=item,name=name,slot=slot,piece=piece,status=choice or status,note=note,unavailable=unavailable,
             source=source, world=world, effect=effect,tags=tags,data=data,
             priority=priority,rank=info and info.rank,raid=info and info.raid}
     end
@@ -285,12 +305,14 @@ function S.Guide(inv,focus,query,filter)
     end
     table.sort(result,sortRows)
     if goal then
-        local kept,used={},{}
+        local kept,used,groups={},{},{}
         for _,row in ipairs(result) do
             local slot=row.slot
             if slot==12 or slot==14 then slot=slot-1 end
             local capacity=(slot==11 or slot==13) and 2 or 1
-            if (used[slot] or 0)<capacity then
+            local group=row.data.uniqueGroup
+            if (used[slot] or 0)<capacity and not groups[group] then
+                if group then groups[group]=true end
                 used[slot]=(used[slot] or 0)+1
                 kept[#kept+1]=row
             end

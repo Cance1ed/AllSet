@@ -37,21 +37,49 @@ local missing=setmetatable({},{__mode="k"})
 function S.MissingSet(binding)
     return missing[binding]==true
 end
+
+-- Older versions allowed both groups to write the same native set. Keep
+-- group 1 linked and give group 2 its own editable snapshot, without writing
+-- to the game. Retry on the next set refresh if the contents aren't ready.
+local function splitSharedSet(groups,sets)
+    local second=groups[2]
+    if not second or missing[second] or not S.BindingConflict(2,second) then return end
+    local items=S.ManagerContents(second.id,second.copies)
+    if not items then return end
+    local snapshot,count={},0
+    for _,slot in ipairs(G.inventorySlots) do
+        if items[slot] then snapshot[slot]=items[slot]; count=count+1 end
+    end
+    if count==0 then return end
+    local used={}
+    for _,set in pairs(sets) do used[set.name:lower()]=true end
+    local label,n=second.label or "天赋 2",1
+    while used[label:lower()] do
+        label="天赋 2 副本 "..n
+        n=n+1
+    end
+    groups[2]={items=snapshot,count=count,enabled=second.enabled==true,pendingSync=true,
+        label=label,icon=sets[second.id].icon or second.icon}
+    if S.Notify then S.Notify("两栏天赋曾共用同一方案。天赋 1 保留 C 键绑定，天赋 2 已独立保存到 All Set。") end
+end
+
 function S.CheckTalentBindings()
     local groups=S.DB().groups
-    local names
+    local byID
     for group=1,2 do
         local v=groups[group]
         if v and v.id~=nil then
-            if not names then
+            if not byID then
                 local sets,err=S.ManagerSets()
                 if err then return end
-                names={}
-                for _,set in ipairs(sets) do names[set.id]=set.name end
+                byID={}
+                for _,set in ipairs(sets) do byID[set.id]=set end
             end
-            missing[v]=names[v.id]~=v.name or nil
+            local set=byID[v.id]
+            missing[v]=not set or set.name~=v.name or nil
         end
     end
+    if byID then splitSharedSet(groups,byID) end
 end
 
 local function sourceItems(binding)
@@ -200,6 +228,12 @@ function S.ExportGroup(ctx,targetID,confirmed,customName,source,group)
         end
         if not target and confirmed~=nil then return false,"目标方案已变化，请重新保存。" end
     end
+    -- Check again on confirmation. The other talent may have imported this
+    -- set after the dialog opened, including when saving by a typed name.
+    if target then
+        local conflict=S.BindingConflict(group,target)
+        if conflict then return false,conflict end
+    end
     if not (api.IsSlotIgnoredForSave and api.IgnoreSlotForSave and api.UnignoreSlotForSave)
         or target and not api.SaveEquipmentSet
         or not target and not (api.CreateEquipmentSet and api.GetEquipmentSetID) then
@@ -221,8 +255,6 @@ function S.ExportGroup(ctx,targetID,confirmed,customName,source,group)
             signature=plan.signature,expires=GetTime()+15}
         local message=("用当前穿戴的 %d 件装备覆盖「%s」并绑定到天赋 %d？保留原图标和忽略部位。"):format(plan.count,target.name,group)
         if plan.omitted>0 then message=message..("另有 %d 个部位将改为忽略。"):format(plan.omitted) end
-        local other=S.DB().groups[3-group]
-        if other and other.id==target.id and other.name==target.name then message=message.." 另一栏天赋也使用此方案，将一起更新。" end
         return false,message,pending
     end
     if not token or token~=confirmed or token.id~=targetID or token.name~=target.name or token.typed~=name or token.binding~=binding
@@ -245,13 +277,21 @@ function S.SaveGroup(inv,group,name,icon,confirmed,asNew,sync)
     local prior=db.groups[group]
     if sync then
         if group~=inv.ctx.group or not prior or not prior.pendingSync then return false,"天赋方案已改变，请刷新。" end
+        local selected={}
         for slot,ref in pairs(prior.items) do
             local worn=snapshot.items[slot]
-            if not worn or worn.id~=ref.id or worn.guid~=ref.guid then
+            if not worn or worn.id~=ref.id or ref.guid and worn.guid~=ref.guid then
                 return false,"请先穿齐已保存的天赋方案，再同步到 C 键。"
             end
+            if not ref.guid then
+                local copies=inv.owned and inv.owned[ref.id]
+                if not copies or #copies~=1 or copies[1].guid~=worn.guid then
+                    return false,"无法确认同名装备，请手动换选后再保存。"
+                end
+            end
+            selected[slot]=worn
         end
-        snapshot.items,snapshot.pendingSync=prior.items,true
+        snapshot.items,snapshot.pendingSync=selected,true
     end
     if not asNew and S.MissingSet(prior) then
         asNew,name,icon=true,name or prior.name,icon or prior.icon
@@ -261,9 +301,9 @@ function S.SaveGroup(inv,group,name,icon,confirmed,asNew,sync)
     local ok,message,result,verify=S.ExportGroup(inv.ctx,id,confirmed,name,snapshot,group)
     local function accept(binding)
         if db.groups[group]~=prior then return false,"角色方案已保存，但天赋绑定已变化，请重新导入。" end
+        local conflict=S.BindingConflict(group,binding)
+        if conflict then return false,conflict end
         db.groups[group]=binding
-        local other=db.groups[3-group]
-        if other and other.id==binding.id and other.name==binding.name then other.copies=binding.copies end
         if S.OnTalentBindingChanged then S.OnTalentBindingChanged(group) end
         return true,("天赋 %d 已启用「%s」，已同步到角色装备管理。"):format(group,binding.name)
     end
