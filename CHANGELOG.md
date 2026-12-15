@@ -1,3 +1,19 @@
+# All Set 2.5.7
+
+## 中文
+
+- 新增可选的「装备绿字简写」。在「设置 → 通用设置」开启后，已识别的简体中文常驻装备属性会显示成「治疗 +22 法伤 +7」「暴击 +1%」等。默认关闭。
+- 保留原有绿字颜色、主动和触发特效，以及无法准确识别的原文。配装和扫描使用的物品数据不变。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Added an optional compact equipment stat display for Simplified Chinese tooltips. Enable it in General Settings to shorten recognized passive stats. Off by default.
+- Preserves the original color, use and proc effects, and unrecognized text. Gear planning and scans still use the original item data.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.6
 
 ## 中文
