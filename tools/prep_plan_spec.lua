@@ -9,6 +9,7 @@ function CreateFrame()
     end}
 end
 SlashCmdList = {}
+function InCombatLockdown() return false end
 function UnitClass() return "潜行者", "ROGUE" end
 function UnitLevel() return 60 end
 function time() return 123 end
