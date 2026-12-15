@@ -12,6 +12,7 @@
 
 Modules.lua
 VersionCheck.lua
+TooltipStats.lua
 Gear.lua
 Data_Prep.lua
 Prep.lua
