@@ -1,3 +1,21 @@
+# All Set 2.5.8
+
+## 中文
+
+- 新增独立的「仇恨预警」模块。默认在仇恨比例超过 75% 且仇恨值超过 2,000 点时显示中央提示。确认拉到仇恨时立即提醒，低仇恨值不会挡住提醒。
+- 默认监测当前目标和已被你拉到仇恨的其他可见敌人。也可选择「只看目标」或「群怪最高」。怪物临时点名时，单独显示「目标是你」。
+- 可查看距离 OT 还差多少仇恨，以及差距缩小时的预计时间。输入 `/prep threat` 预览效果，调整位置、阈值和动效。默认对坦克隐藏，提示音默认关闭。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。首次安装新模块后请重启游戏。
+
+## English
+
+- Added the standalone Threat module. By default, a central warning appears above 75% of the pull threshold and 2,000 threat. Confirmed aggro always bypasses the minimum threat filter.
+- Track your target plus other visible enemies you have aggro on, or switch to target only or highest threat. Being targeted without confirmed aggro has a separate indicator.
+- See the remaining threat gap and estimated time to pull while closing it. Use `/prep threat` to preview and adjust position, thresholds and effects. Hidden for tanks by default, with sound off.
+
+For WoW Forever 1.60.1. Auctionator is optional. Restart the game after installing the new module for the first time.
+
 # All Set 2.5.7
 
 ## 中文

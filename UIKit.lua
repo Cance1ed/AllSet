@@ -388,6 +388,7 @@ local function ApplyGradient(tex, orientation, r1, g1, b1, a1, r2, g2, b2, a2)
     end
     tex:SetVertexColor(r1, g1, b1, (a1 + a2) * 0.5)
 end
+UI.ApplyGradient = ApplyGradient
 
 local accentTextures = setmetatable({}, { __mode = "k" })
 local themedSurfaces = setmetatable({}, { __mode = "k" })

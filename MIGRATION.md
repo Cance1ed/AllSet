@@ -1,18 +1,18 @@
-# 升级至 All Set 2.5.0
+# 安装或升级 All Set
 
-1. 完全退出游戏，在 `Interface/AddOns` 下并排安装 `AllSet`、`AllSet_Enchants`、`AllSet_Supplies`、`AllSet_Gear`、`AllSet_Wardrobe`、`AllSet_Professions`、`AllSet_Classes` 和 `AllSet_Scenarios`。请勿将子插件嵌套在 `AllSet` 内。
+1. 完全退出游戏，在 `Interface/AddOns` 下并排安装 `AllSet`、`AllSet_Enchants`、`AllSet_Supplies`、`AllSet_Gear`、`AllSet_Wardrobe`、`AllSet_Professions`、`AllSet_Classes`、`AllSet_Scenarios` 和 `AllSet_Threat`。请勿将子插件嵌套在 `AllSet` 内。
 2. 重新启动游戏，在插件列表展开 All Set。保留核心，按需勾选其他模块。首次安装新目录需要重启游戏，仅重载界面可能无法识别新目录。
 3. 输入 `/prep settings` 查看当前角色设置。专业助手和职业助手在首次升级时各自继承旧工坊开关。存档仍由核心管理，无需删除 WTF 或复制已有的 AllSet 存档。
 
-## Upgrading to 2.5.0
+## Installing or upgrading All Set
 
-Install all eight folders side by side under `Interface/AddOns` and restart the game completely. Keep the core enabled. Select add-ons in the game list and configure each character with `/prep settings`. The core keeps the same saved variables. Both assistants inherit the old Workshop switch on first upgrade. Scenarios starts disabled and defaults to manual mode.
+Install all nine folders side by side under `Interface/AddOns` and restart the game completely. Keep the core enabled. Select add-ons in the game list and configure each character with `/prep settings`. The core keeps the same saved variables. Both assistants inherit the old Workshop switch on first upgrade. Scenarios starts disabled and defaults to manual mode. Use `/prep threat` to preview and position the threat warning.
 
 # Legacy migration from AuctionGearPicker
 
 Version 2.0.2 uses `Interface/AddOns/AllSet/AllSet.toc`, with saved variables named `AllSetGlobalDB` and `AllSetDB`.
 
-For new installations, follow the eight-folder steps above.
+For new installations, follow the steps above.
 
 To keep settings and auction scan caches from an installation using the old `AuctionGearPicker` folder:
 
