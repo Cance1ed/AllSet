@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: All Set [Threat]
+## Title-zhCN: All Set [仇恨预警]
+## Category: All Set
+## Group: AllSet
+## IconTexture: Interface\Icons\INV_Chest_Chain_04
+## Notes: 屏幕中央提示当前目标或群怪仇恨，输入 /prep threat 调整。
+## Version: 2.5.8
+## Dependencies: AllSet
+## LoadOnDemand: 1
+
+Threat.lua
+Display.lua
+Settings.lua

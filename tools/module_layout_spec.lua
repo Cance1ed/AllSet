@@ -22,7 +22,8 @@ function UnitCanAttack() return false end
 DEFAULT_CHAT_FRAME = { AddMessage=noop }
 C_TradeSkillUI = {}
 C_SpellBook = { IsSpellKnown = function() return false end }
-local keys = {"enchant", "supply", "gear", "wardrobe", "professions", "classes", "scenarios"}
+function wipe(t) for k in pairs(t) do t[k]=nil end end
+local keys = {"enchant", "supply", "gear", "wardrobe", "professions", "classes", "scenarios", "threat"}
 local chunks = {}
 local function loadToc(addon, private)
     if not chunks[addon] then
@@ -88,7 +89,7 @@ local function run(mask, coldStart)
         local on = available[def.addon] == true and not (coldStart and key=="scenarios")
         assert(G.IsModuleLoaded(key) == on and G.IsModuleEnabled(key) == on, key)
         if def.onDemand then assert((calls[def.addon] == true) == on, def.addon) end
-        if key ~= "classes" and key ~= "professions" then
+        if key ~= "classes" and key ~= "professions" and key ~= "threat" then
             assert(G.IsTabVisible(key) == on and (G.Tabs[key] ~= nil) == on)
             assert(G.IsTabVisible(resolve(key)) and G.Tabs[resolve(key)])
         end
@@ -132,12 +133,103 @@ local function run(mask, coldStart)
         assert(AllSetDB.versionNotices)
         for _, key in ipairs(keys) do assert(not switches[G.Modules[key].setting]:IsEnabled()) end
         assert(not G.Tabs.settings.sceneButton:IsEnabled())
+        assert(not G.Tabs.settings.threatButton:IsEnabled())
         SlashCmdList.ALLSET("cart")
         assert(G.GetActiveTab()=="cart")
         for _, cmd in ipairs({"fm","gear","raid","mog","workshop","scene"}) do
             SlashCmdList.ALLSET(cmd)
             assert(G.GetActiveTab()=="settings")
         end
+    end
+    if mask == 128 then
+        G.UI.AnimateOpen=function(frame) AllSetWindow=frame; frame:Show(); frame.scripts.OnShow(frame) end
+        SlashCmdList.ALLSET("threat")
+        local M,T=G.Tabs.settings,G.Threat
+        local panel=upvalue(M.Refresh,"threat")
+        assert(G.GetActiveTab()=="settings" and panel:IsShown())
+        local controls=panel.controls
+        local function click(b) b.scripts.OnClick(b) end
+        local sample=upvalue(T.RefreshConfig,"sample")
+        local stages=upvalue(T.RefreshConfig,"selectors")
+        assert(sample.title.text:find("82%%") and sample.value.text=="12,680")
+        assert(controls.threshold.label.text=="75%" and not controls.sound.toggle._checked)
+        assert(controls.minThreat.label.text=="2000" and sample.detail.text:find("2,783") and sample.detail.text:find("秒"))
+        click(controls.minThreat.minus)
+        assert(AllSetDB.threat.minThreat==1500)
+        click(controls.forecast.choices[2])
+        assert(sample.detail.text:find("2,783") and not sample.detail.text:find("秒"))
+        click(controls.forecast.choices[1])
+        assert(sample.detail.text=="")
+        click(controls.forecast.choices[3])
+        click(controls.threshold.plus)
+        click(controls.scope.choices[3])
+        click(controls.size.plus)
+        click(controls.amount.toggle)
+        click(controls.effect.choices[1])
+        click(stages[4])
+        assert(sample.title.text:find("已获得仇恨") and sample.enemy.text=="熔岩巨人" and sample.value.text=="")
+        assert(sample.detail.text=="")
+        assert(sample.size==25 and sample.scripts.OnUpdate==nil and AllSetDB.threat.threshold==76)
+        click(controls.effect.choices[2])
+        click(controls.amount.toggle)
+        T.Display(80,12400,nil,false,"a")
+        local hud=upvalue(T.Display,"hud")
+        local function tick(n)
+            for _=1,n do if hud.scripts.OnUpdate then hud.scripts.OnUpdate(hud,.05) end end
+        end
+        tick(6)
+        assert(hud.opacity==1 and not hud.scripts.OnUpdate and hud.level==1)
+        T.Display(88,15200,nil,false,"a")
+        tick(1)
+        assert(hud.current>80 and hud.current<88,"percentage should ease")
+        tick(6)
+        assert(hud.title.text:find("88%%") and hud.value.text=="15,200")
+        T.Display(89.1,15200,nil,false,"a",1859,6)
+        assert(hud.title.text:find("89%%") and hud.level==1 and hud.detail.text:find("1,859") and hud.detail.text:find("6 秒"))
+        T.Display(89.5,15300,nil,false,"a",1795)
+        assert(hud.title.text:find("90%%") and hud.level==1 and not hud.detail.text:find("秒"))
+        T.Display(95,17000,nil,false,"a")
+        tick(13)
+        assert(hud.level==2 and hud.scripts.OnUpdate and hud.fill.width==hud.barWidth*.95)
+        T.Display(99.7,18700,nil,false,"a",56,1)
+        assert(hud.title.text:find("100%%") and hud.level==2 and not hud.title.text:find("已获得仇恨"))
+        T.Display(100,18800,nil,false,"a")
+        assert(hud.level==3 and hud.title.text:find("即将 OT") and hud.detail.text=="")
+        T.Display(100,19000,nil,true,"a")
+        tick(22)
+        assert(hud.level==4 and not hud.scripts.OnUpdate and hud.title.text:find("已获得仇恨"))
+        T.Display(nil,nil,nil,false,"a",nil,nil,"targeted")
+        assert(hud.title.text=="目标是你" and not hud.track:IsShown() and hud.detail.text=="")
+        T.Display(nil,nil,nil,false,"a",nil,nil,"near")
+        assert(hud.title.text=="仇恨危险" and not hud.fill:IsShown())
+        T.Display(100,73,nil,true,"a")
+        assert(hud.title.text:find("已获得仇恨") and hud.track:IsShown() and hud.fill:IsShown())
+        tick(22)
+        T.Clear(false)
+        tick(1)
+        assert(hud.opacity>0 and hud.opacity<1)
+        tick(6)
+        assert(not hud:IsShown() and not hud.scripts.OnUpdate)
+        T.MovePreview()
+        assert(hud.finish:IsShown() and not AllSetWindow:IsShown())
+        hud.GetCenter=function() return UIParent:GetWidth()*.4,UIParent:GetHeight()*.6 end
+        hud.scripts.OnDragStop(hud)
+        assert(AllSetDB.threat.x==.4 and AllSetDB.threat.y==.6)
+        -- The fixture does not propagate a window's visibility to child pages.
+        local host=upvalue(M.OpenThreat,"pageHost")
+        host:Hide()
+        click(hud.finish)
+        assert(not hud:IsShown() and AllSetWindow:IsShown() and panel:IsShown())
+        T.ResetPosition()
+        assert(not AllSetDB.threat.x and not AllSetDB.threat.y)
+        assert(M.ShowOverview() and M.threatButton:IsEnabled())
+        local toggle=upvalue(M.Refresh,"switches").threatEnabled
+        click(toggle)
+        assert(not G.IsModuleEnabled("threat") and M.threatButton.label.text=="启用并设置")
+        click(M.threatButton)
+        assert(G.IsModuleEnabled("threat") and panel:IsShown() and controls.threshold.label.text=="76%")
+        assert(controls.minThreat.label.text=="1500" and AllSetDB.threat.forecast==2)
+        AllSetWindow:Hide()
     end
     if mask == 64 or mask == 127 then
         local saved=C_Container
@@ -537,7 +629,7 @@ local function run(mask, coldStart)
         C_Container=saved
         AllSetWindow:Hide()
     end
-    if mask==127 then
+    if mask==255 then
         for _, key in ipairs(keys) do
             assert(G.SetModuleEnabled(key, false))
             assert(not G.IsModuleEnabled(key))
@@ -550,9 +642,9 @@ local function run(mask, coldStart)
     end
 end
 
-for mask = 0, 127 do run(mask) end
+for mask = 0, 255 do run(mask) end
 run(64,true) -- first use with only the core and Scenarios installed
 local db = {workshopEnabled=true, professionsEnabled=false}
 AllSetCore.InitModuleSettings(db)
 assert(db.classesEnabled and db.professionsEnabled == false)
-print("PASS: 128 addon combinations, native disable/missing, core-only navigation, legacy settings and live switches")
+print("PASS: 256 addon combinations, native disable/missing, core-only navigation, legacy settings and live switches")

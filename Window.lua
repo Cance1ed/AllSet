@@ -2236,6 +2236,8 @@ SlashCmdList.ALLSET = function(msg)
     local cmd = strtrim(msg or ""):lower()
     if cmd == "version" or cmd == "版本" then
         G.PrintVersion()
+    elseif cmd == "threat" or cmd == "仇恨" then
+        G.Tabs.settings.OpenThreat()
     elseif cmd == "water" or cmd == "stone" or cmd == "做糖" or cmd == "做水" then
         local w = G.Workshop
         if w and w.classesActive and w.Gifts.Role() then
