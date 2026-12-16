@@ -3,6 +3,9 @@
 local enabled,combat,role,main,clock,reads,sounds=true,false,"DAMAGER",false,0,0,0
 local frame,shown,hidden,timers,units,plates=nil,nil,nil,{},{},{}
 local unknown={}
+local instance,capacity="party",5
+function IsInInstance() return instance~="none",instance end
+function GetInstanceInfo() return "zone",instance,1,"normal",capacity end
 function wipe(t) for k in pairs(t) do t[k]=nil end end
 function issecretvalue(v) return v==unknown end
 function UnitExists(u) return units[u]~=nil end
@@ -319,6 +322,36 @@ assert(shown.gap==2560 and not shown.seconds and not shown.value)
 cfg.forecast=0
 update(12000,11200,1.3)
 assert(not shown.gap and not shown.seconds)
+-- Transition while a threat sample is pending. Even a confirmed pull must
+-- be silent outdoors, in PvP, scenarios and oversized non-raid instances.
+cfg.sound=true
+m.tanking=true
+fire("UNIT_THREAT_LIST_UPDATE","target")
+local oldReads,oldSounds=reads,sounds
+for _,kind in ipairs({"none","pvp","arena","scenario","party"}) do
+    instance,capacity=kind,10
+    fire("ZONE_CHANGED_NEW_AREA")
+    assert(not shown and not frame.events.UNIT_THREAT_SITUATION_UPDATE,"leaving clears the old alert immediately")
+    T.ApplyEnabled()
+    fire("PLAYER_REGEN_DISABLED")
+    fire("UNIT_THREAT_SITUATION_UPDATE","target")
+    advance(7)
+    assert(not shown and sounds==oldSounds and reads==oldReads and #timers==0,"unwanted alert in "..kind)
+    assert(not frame.events.NAME_PLATE_UNIT_ADDED and not frame.events.UNIT_THREAT_LIST_UPDATE)
+end
+instance,capacity="raid",40
+fire("PLAYER_ENTERING_WORLD")
+advance(.2)
+assert(shown and shown.aggro and sounds==oldSounds+1,"raid entry in combat")
+fire("PLAYER_LEAVING_WORLD")
+fire("PLAYER_ALIVE")
+fire("PLAYER_REGEN_DISABLED")
+advance(1)
+assert(not shown and #timers==0,"no stale combat work during a loading screen")
+instance,capacity="party",5
+fire("ZONE_CHANGED_NEW_AREA")
+advance(.2)
+assert(shown and shown.aggro,"five-player dungeons do not require a full group")
 enabled=false
 T.ApplyEnabled()
 assert(not shown and not next(frame.events))
@@ -328,4 +361,18 @@ AllSetDB.threat={multi=true,threshold=81}
 assert(T.Options().scope==2 and T.Options().threshold==81)
 AllSetDB.threat={multi=false,threshold=85}
 assert(T.Options().scope==1 and T.Options().threshold==85)
+AllSetDB.threat={size=31,opacity=80,effect=2,threshold=86,x=.6,y=.3}
+local upgraded=T.Options()
+for i=1,4 do
+    local style=upgraded.stages[i]
+    assert(style.size==31 and style.effect==2 and style.opacity==80,"respect old appearance")
+end
+upgraded.stages[2].size=17
+upgraded.stages[1].color="not rgb"
+upgraded.stages[3].motion=999
+upgraded.stages[4]=false
+upgraded=T.Options()
+assert(upgraded.stages[2].size==17 and upgraded.stages[1].size==31)
+assert(upgraded.stages[1].color:match("^%x%x%x%x%x%x$") and upgraded.stages[3].motion<=4)
+assert(upgraded.stages[4].size==24 and upgraded.threshold==86 and upgraded.x==.6 and upgraded.y==.3)
 print("PASS: threat thresholds, net pull gap and ETA, role, nameplates, secret values, combat and throttling")

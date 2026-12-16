@@ -1,3 +1,21 @@
+# All Set 2.5.9
+
+## 中文
+
+- 仇恨预警改为默认关闭，保留每个角色手动设置的开关。输入 `/prep threat` 可以先预览，再决定是否启用。
+- 文字预警和提示音仅在 5 人副本和团队副本中生效。离开副本时立即清除提示，野外组团也不会触发。
+- 新增经典细条、纯文字和宽进度条三种布局。预警、高仇恨、即将 OT 和已拉到四个阶段可分别调整颜色、字号、不透明度、动效及强度。支持单独重置当前阶段。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Threat warnings are now off by default. Each character keeps its explicit on or off setting. Use `/prep threat` to preview the alert before enabling it.
+- Visual and sound alerts only run in five-player dungeons and raids. Leaving an instance clears active alerts. Outdoor groups do not trigger warnings.
+- Choose a thin bar, text only, or a wide bar. Customize color, font size, opacity, animation and intensity separately for warning, high threat, about to pull and aggro gained. Reset any stage independently.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.8
 
 ## 中文

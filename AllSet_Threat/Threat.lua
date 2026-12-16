@@ -3,23 +3,45 @@ local G = AllSetCore
 G.Threat = T
 local events = CreateFrame("Frame")
 local TARGET, ALSO_AGGRO, ALL = 0, 1, 2
-local defaults = {threshold=75, minThreat=2000, forecast=2, size=24, opacity=95, effect=1,
-    amount=true, scope=ALSO_AGGRO, hideTank=true, sound=false}
+local defaults = {threshold=75, minThreat=2000, forecast=2,
+    amount=true, scope=ALSO_AGGRO, hideTank=true, sound=false, layout=1}
 T.limits = {threshold={1,99}, minThreat={0,50000}, forecast={0,2}, scope={TARGET,ALL},
-    size={16,36}, opacity={30,100}, effect={0,2}}
+    size={16,36}, opacity={30,100}, effect={0,2}, layout={1,3}, motion={1,4}}
+
+local colors={"FFD45E","FF8C33","FF4A38","FF402E"}
+local function option(key,value,default)
+    if type(value)~=type(default) or value~=value then return default end
+    local limits=T.limits[key]
+    if limits then return math.max(limits[1],math.min(limits[2],math.floor(value))) end
+    return value
+end
+
+local function normalizeStyle(s,level,legacy)
+    s.size=option("size",s.size,option("size",legacy.size,24))
+    s.opacity=option("opacity",s.opacity,option("opacity",legacy.opacity,95))
+    s.effect=option("effect",s.effect,option("effect",legacy.effect,1))
+    s.motion=option("motion",s.motion,level)
+    if type(s.color)~="string" or not s.color:match("^%x%x%x%x%x%x$") then s.color=colors[level] end
+    return s
+end
+
+function T.ResetStyle(level)
+    AllSetDB.threat.stages[level]=normalizeStyle({},level,{})
+end
 
 function T.Options()
     if type(AllSetDB.threat)~="table" then AllSetDB.threat={} end
     local db=AllSetDB.threat
     if db.scope==nil then db.scope=db.multi==true and ALL or ALSO_AGGRO end
     db.multi=nil
-    for key,default in pairs(defaults) do
-        local value=db[key]
-        if type(value)~=type(default) or value~=value then value=default end
-        local limits=T.limits[key]
-        if limits then value=math.max(limits[1],math.min(limits[2],math.floor(value))) end
-        db[key]=value
+    for key,default in pairs(defaults) do db[key]=option(key,db[key],default) end
+    -- Old characters used a single font, opacity and motion intensity.
+    if type(db.stages)~="table" then db.stages={} end
+    for i=1,4 do
+        local s=db.stages[i]
+        db.stages[i]=normalizeStyle(type(s)=="table" and s or {},i,db)
     end
+    db.size,db.opacity,db.effect=nil,nil,nil
     return db
 end
 
@@ -240,11 +262,34 @@ local function start()
     refreshRole()
 end
 
+-- Instance type describes the map even when solo or in an outdoor raid group.
+local function supportedInstance()
+    local inside,kind=IsInInstance()
+    if not inside then return false end
+    if kind=="raid" then return true end
+    if kind~="party" then return false end
+    local capacity=GetInstanceInfo and read(select(5,GetInstanceInfo()))
+    return not valid(capacity) or capacity<=5
+end
+
+local activeZone
 local function onEvent(_,event,unit)
-    if event=="PLAYER_REGEN_DISABLED" then start()
-    elseif event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_ALIVE" then
+    if event=="PLAYER_ENTERING_WORLD" or event=="ZONE_CHANGED_NEW_AREA" then
+        stop()
+        T.Reconfigure()
+    elseif event=="PLAYER_LEAVING_WORLD" then
+        -- Ignore late combat and resurrection events from the previous map.
+        stop()
+        activeZone=false
+        events:UnregisterAllEvents()
+        events:RegisterEvent("PLAYER_ENTERING_WORLD")
+        events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+    elseif event=="PLAYER_REGEN_DISABLED" then
+        if supportedInstance()~=activeZone then T.Reconfigure()
+        elseif activeZone then start() end
+    elseif event=="PLAYER_ALIVE" then
         if InCombatLockdown() then start() else stop() end
-    elseif event=="PLAYER_LEAVING_WORLD" or event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_DEAD" then
+    elseif event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_DEAD" then
         stop()
     elseif not fighting then return
     elseif event=="PLAYER_ROLES_ASSIGNED" or event=="GROUP_ROSTER_UPDATE"
@@ -273,12 +318,21 @@ events:SetScript("OnEvent",onEvent)
 function T.Reconfigure()
     cfg=T.Options()
     events:UnregisterAllEvents()
+    activeZone=false
     if not G.IsModuleEnabled("threat") then
         T.EndPreview()
         stop()
         return
     end
-    for _,event in ipairs({"PLAYER_REGEN_DISABLED","PLAYER_REGEN_ENABLED","PLAYER_ENTERING_WORLD","PLAYER_LEAVING_WORLD",
+    events:RegisterEvent("PLAYER_ENTERING_WORLD")
+    events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+    events:RegisterEvent("PLAYER_REGEN_DISABLED")
+    activeZone=supportedInstance()
+    if not activeZone then
+        stop()
+        return
+    end
+    for _,event in ipairs({"PLAYER_REGEN_ENABLED","PLAYER_LEAVING_WORLD",
         "PLAYER_DEAD","PLAYER_ALIVE","PLAYER_TARGET_CHANGED","UNIT_TARGET","UNIT_THREAT_LIST_UPDATE","UNIT_THREAT_SITUATION_UPDATE",
         "PLAYER_ROLES_ASSIGNED","GROUP_ROSTER_UPDATE","ACTIVE_TALENT_GROUP_CHANGED","UPDATE_SHAPESHIFT_FORM"}) do
         pcall(events.RegisterEvent,events,event)
