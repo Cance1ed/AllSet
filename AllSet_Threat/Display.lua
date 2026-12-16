@@ -1,7 +1,9 @@
 local _, T = ...
 local G,UI=AllSetCore,AllSetCore.UI
 local hud, moving
-local colors={{1,.83,.37},{1,.55,.20},{1,.29,.22},{1,.25,.18}}
+function T.RGB(hex)
+    return tonumber(hex:sub(1,2),16)/255,tonumber(hex:sub(3,4),16)/255,tonumber(hex:sub(5,6),16)/255
+end
 local function style(label,size)
     local path=UI.Font(size):GetFont()
     if path then label:SetFont(path,size,"OUTLINE") else label:SetFontObject(UI.Font(size)) end
@@ -39,29 +41,31 @@ local function tick(f,elapsed)
     if f.fading then
         f.opacity=math.max(0,f.opacity-dt/.24)
         if f.opacity==0 then f:SetScript("OnUpdate",nil); f:Hide(); return end
-    else f.opacity=math.min(1,f.opacity+dt/.16) end
-    local motion=f.current~=f.goal
+    else f.opacity=math.min(1,f.opacity+dt/(f.strength==2 and .10 or .16)) end
+    local motion=f.layout~=2 and f.current~=f.goal
     if motion then
         f.current=f.current+(f.goal-f.current)*math.min(1,dt*14)
         if math.abs(f.goal-f.current)<.12 then f.current=f.goal end
         f.fill:SetWidth(math.max(1,f.barWidth*f.current/100))
     end
     local bump,glow,animate=0,0,false
-    if f.level==2 then
+    if f.motion==2 then
         glow=.5-.5*math.cos(f.age*math.pi)
         animate=true
-    elseif f.level>=3 then
-        local duration=f.level==4 and .88 or .42
+    elseif f.motion>=3 then
+        local duration=f.motion==4 and .88 or .42
         if f.age<duration then
-            glow=math.sin(f.age/duration*math.pi*(f.level==4 and 2 or 1))^2
+            glow=math.sin(f.age/duration*math.pi*(f.motion==4 and 2 or 1))^2
             bump=glow*.045
             animate=true
         end
     end
     f.art:SetScale(1+bump*f.strength)
     f.halo:SetAlpha(.10+.20*glow*f.strength)
-    f.title:SetShadowColor(.52*glow,.19*glow,0,.94)
-    f.art:SetAlpha(f.opacity*f.alpha)
+    local shadow=.42*glow
+    f.title:SetShadowColor(f.red*shadow,f.green*shadow,f.blue*shadow,.94)
+    local breath=f.motion==2 and (1-glow)*.065*f.strength or 0
+    f.art:SetAlpha(f.opacity*f.alpha*(1-breath))
     if not animate and not motion and not f.fading and f.opacity==1 then f:SetScript("OnUpdate",nil) end
 end
 
@@ -69,12 +73,12 @@ end
 -- accepts mouse input, never the combat text or its progress bar.
 function T.MakeDisplay(parent,name)
     local f=CreateFrame("Frame",name,parent)
-    f:SetSize(390,114)
+    f:SetSize(424,114)
     f:EnableMouse(false)
     local art=CreateFrame("Frame",nil,f)
     f.art=art
     art:SetPoint("CENTER")
-    art:SetSize(390,110)
+    art:SetSize(424,110)
     f.title=UI.MakeLabel(art,24)
     f.value=UI.MakeLabel(art,16,.99,.94,.85)
     f.value:SetPoint("LEFT",f.title,"RIGHT",10,0)
@@ -104,32 +108,40 @@ function T.Render(f,pct,value,name,aggro,guid,gap,seconds,signal)
     local hasPct=pct~=nil
     pct=pct or 0
     local level=aggro and 4 or pct>=100 and 3 or (signal=="near" or pct>=90) and 2 or 1
-    local strength=UI.IsReducedMotion() and 0 or cfg.effect
+    local look=cfg.stages[level]
+    local strength=UI.IsReducedMotion() and 0 or look.effect
     local fresh=not f:IsShown() or f.guid~=guid
-    local stateChange=fresh or f.level~=level or f.signal~=signal or f.hasPct~=hasPct
-    if f.size~=cfg.size then
-        f.size=cfg.size
+    local fade=look.motion==1 and (f.motion~=1 or f.level~=level or f.strength~=strength)
+    local wide=cfg.layout==3
+    local resized=f.size~=look.size or f.layout~=cfg.layout
+    local stateChange=fresh or resized or f.level~=level or f.signal~=signal or f.hasPct~=hasPct
+        or f.color~=look.color or f.motion~=look.motion or f.strength~=strength
+    if resized then
+        f.size,f.layout=look.size,cfg.layout
         style(f.title,f.size)
         style(f.value,math.floor(f.size*.68))
         style(f.enemy,math.max(13,math.floor(f.size*.54)))
         style(f.detail,math.max(13,math.floor(f.size*.52)))
-        f.barWidth=math.max(160,f.size*8)
+        f.barWidth=wide and math.max(288,math.floor(f.size*11.5)) or math.max(160,f.size*8)
         f.track:ClearAllPoints()
-        f.track:SetPoint("CENTER",f.art,"CENTER",0,-math.floor(f.size*.64)-6)
-        f.track:SetSize(f.barWidth+2,5)
+        f.track:SetPoint("CENTER",f.art,"CENTER",0,wide and 0 or -math.floor(f.size*.64)-(f.layout==1 and 6 or 0))
+        f.track:SetSize(f.barWidth+2,wide and f.size+12 or 5)
+        f.fill:SetHeight(wide and f.size+10 or 3)
         f.enemy:ClearAllPoints()
-        f.enemy:SetPoint("CENTER",f.art,"CENTER",0,math.floor(f.size*.72)+7)
+        f.enemy:SetPoint("CENTER",f.art,"CENTER",0,math.floor(f.size*.72)+(wide and 12 or 7))
         f.number=nil
     end
     if stateChange then
         f.signal,f.hasPct=signal,hasPct
-        f.track:SetShown(hasPct)
-        f.fill:SetShown(hasPct)
-        f.halo:SetShown(hasPct)
-        local c=colors[level]
-        f.title:SetTextColor(c[1],c[2],c[3],1)
-        f.halo:SetColorTexture(c[1],c[2],c[3])
-        UI.ApplyGradient(f.fill,"HORIZONTAL",1,.76,.23,.94,c[1],c[2],c[3],1)
+        f.track:SetShown(hasPct and f.layout~=2)
+        f.fill:SetShown(hasPct and f.layout~=2)
+        f.halo:SetShown(hasPct and f.layout==1)
+        f.color,f.motion=look.color,look.motion
+        local r,g,b=T.RGB(f.color)
+        f.red,f.green,f.blue=r,g,b
+        f.title:SetTextColor(r,g,b,1)
+        f.halo:SetColorTexture(r,g,b)
+        UI.ApplyGradient(f.fill,"HORIZONTAL",r,g,b,wide and .14 or .65,r,g,b,wide and .32 or 1)
         f.age,f.number=0,nil
     end
     if f.points~=value or fresh then
@@ -146,13 +158,13 @@ function T.Render(f,pct,value,name,aggro,guid,gap,seconds,signal)
         f.detail:SetText(text)
     end
     f.level,f.guid,f.goal=level,guid,pct
-    f.alpha,f.strength,f.fading=cfg.opacity/100,strength,false
-    if fresh or strength==0 or stateChange then f.current=pct end
-    if fresh or strength==0 then
+    f.alpha,f.strength,f.fading=look.opacity/100,strength,false
+    if stateChange or strength==0 or f.layout==2 then f.current=pct end
+    if fresh or fade or strength==0 then
         f.opacity=strength==0 and 1 or 0
         f.dt=0
     end
-    f.art:SetAlpha(f.alpha*f.opacity)
+    if fresh or fade or strength==0 or f.motion~=2 then f.art:SetAlpha(f.alpha*f.opacity) end
     paint(f)
     f:Show()
     if strength==0 then
@@ -189,7 +201,10 @@ local function ensure()
             place()
         end
     end)
-    hud:SetScript("OnEvent",function() if not moving then place() end end)
+    hud:SetScript("OnEvent",function(_,event)
+        if event=="PLAYER_REGEN_DISABLED" then T.EndPreview()
+        elseif not moving then place() end
+    end)
     hud:RegisterEvent("DISPLAY_SIZE_CHANGED")
     hud:RegisterEvent("UI_SCALE_CHANGED")
     place()
@@ -211,6 +226,7 @@ end
 function T.EndPreview()
     if not moving then return end
     moving=nil
+    hud:UnregisterEvent("PLAYER_REGEN_DISABLED")
     hud:StopMovingOrSizing()
     hud:SetUserPlaced(false)
     hud:EnableMouse(false)
@@ -238,6 +254,7 @@ function T.MovePreview()
     end
     AllSetWindow:Hide()
     moving=true
+    hud:RegisterEvent("PLAYER_REGEN_DISABLED")
     hud:EnableMouse(true)
     hud.finish:Show()
     T.ShowSample(hud)
