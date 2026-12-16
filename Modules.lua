@@ -3,7 +3,7 @@ local _, G = ...
 -- Each folder has its own private table. Export one bridge, and register a
 -- component only after the last file in its TOC has finished loading.
 AllSetCore = G
-G.VERSION = "2.5.8"
+G.VERSION = "2.5.9"
 G.Modules = {
     enchant = { addon = "AllSet_Enchants", title = "附魔体检", setting = "enchantTabEnabled", defaultOn = true },
     supply = { addon = "AllSet_Supplies", title = "打本补给", setting = "supplyTabEnabled", defaultOn = true },
@@ -12,7 +12,7 @@ G.Modules = {
     professions = { addon = "AllSet_Professions", title = "专业助手", setting = "professionsEnabled", onDemand = true },
     classes = { addon = "AllSet_Classes", title = "职业助手", setting = "classesEnabled", onDemand = true },
     scenarios = { addon = "AllSet_Scenarios", title = "场景配装", setting = "scenariosEnabled", onDemand = true },
-    threat = { addon = "AllSet_Threat", title = "仇恨预警", setting = "threatEnabled", onDemand = true, defaultOn = true },
+    threat = { addon = "AllSet_Threat", title = "仇恨预警", setting = "threatEnabled", onDemand = true },
 }
 local modules = G.Modules
 

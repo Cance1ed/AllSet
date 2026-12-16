@@ -10,7 +10,7 @@ local sceneOption = {
 }
 local threatOption = {
     module = "threat", name = "屏幕中央仇恨提示",
-    description = "仇恨超过设定比例时显示，可预览效果和移动位置。",
+    description = "仅在 5 人本和团本中提醒。关闭时也可预览样式。",
 }
 local sections = {
     { title = G.Modules.scenarios.title, y = 48, height = 104, launcher = "scenarios", options = {sceneOption} },
@@ -148,9 +148,12 @@ end
 function M.OpenThreat()
     if not pageHost or not pageHost:IsVisible() then G.ToggleWindow("settings") end
     if not pageHost then return false end
-    if not G.IsModuleEnabled("threat") and not SetOption(threatOption, true) then return false end
+    local ok,problem = G.LoadModule("threat")
+    if not ok then G.Toast(problem, "warn"); return false end
     if workshop then workshop:Hide() end
-    if not threat then threat = G.Threat.BuildSettings(pageHost, M.ShowOverview) end
+    if not threat then
+        threat = G.Threat.BuildSettings(pageHost, M.ShowOverview, function(on) SetOption(threatOption, on) end)
+    end
     overview:Hide()
     threat:Show()
     G.Threat.RefreshConfig()
@@ -171,7 +174,7 @@ end
 
 function M.Refresh()
     if threat and threat:IsShown() then
-        if G.IsModuleEnabled("threat") then G.Threat.RefreshConfig() else M.ShowOverview() end
+        G.Threat.RefreshConfig()
         return
     end
     if workshop and workshop:IsShown() then
@@ -193,7 +196,7 @@ function M.Refresh()
                 M.sceneButton.label:SetText(blocked and "暂不可用" or enabled and "打开配装" or "启用并打开")
             elseif option == threatOption then
                 M.threatButton:SetEnabled(not blocked)
-                M.threatButton.label:SetText(blocked and "暂不可用" or enabled and "预警设置" or "启用并设置")
+                M.threatButton.label:SetText(blocked and "暂不可用" or "预警设置")
             end
             row.desc:SetText(blocked or option.description)
             row:SetEnabled(not blocked)

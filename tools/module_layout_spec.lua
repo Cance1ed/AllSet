@@ -54,6 +54,9 @@ local function run(mask, coldStart)
     AllSetWindow, AllSetPackedWardrobeData, AllSetGlobalDB = nil, nil, {}
     AllSetDB = {workshopEnabled=true, workshop=prefs, workshopBook=book,
         wardrobeBeta=not coldStart, scenariosEnabled=not coldStart, cart=cart, cartSchemaVersion=2}
+    -- One existing character explicitly enabled alerts, another left them off.
+    if mask == 129 then AllSetDB.threatEnabled=true end
+    if mask == 130 then AllSetDB.threatEnabled=false end
     C_AddOns = {
         DoesAddOnExist = function(name) return available[name] ~= nil end,
         GetAddOnEnableState = function(name) return available[name] and 2 or 0 end,
@@ -87,6 +90,7 @@ local function run(mask, coldStart)
     for _, key in ipairs(keys) do
         local def = G.Modules[key]
         local on = available[def.addon] == true and not (coldStart and key=="scenarios")
+        if key=="threat" then on=on and mask==129 end
         assert(G.IsModuleLoaded(key) == on and G.IsModuleEnabled(key) == on, key)
         if def.onDemand then assert((calls[def.addon] == true) == on, def.addon) end
         if key ~= "classes" and key ~= "professions" and key ~= "threat" then
@@ -151,6 +155,10 @@ local function run(mask, coldStart)
         local function click(b) b.scripts.OnClick(b) end
         local sample=upvalue(T.RefreshConfig,"sample")
         local stages=upvalue(T.RefreshConfig,"selectors")
+        assert(not G.IsModuleEnabled("threat") and not AllSetDB.threatEnabled,"opening settings must not opt in")
+        assert(not controls.enabled.toggle._checked)
+        click(controls.enabled.toggle)
+        assert(G.IsModuleEnabled("threat") and AllSetDB.threatEnabled and controls.enabled.toggle._checked)
         assert(sample.title.text:find("82%%") and sample.value.text=="12,680")
         assert(controls.threshold.label.text=="75%" and not controls.sound.toggle._checked)
         assert(controls.minThreat.label.text=="2000" and sample.detail.text:find("2,783") and sample.detail.text:find("秒"))
@@ -166,10 +174,13 @@ local function run(mask, coldStart)
         click(controls.size.plus)
         click(controls.amount.toggle)
         click(controls.effect.choices[1])
+        assert(sample.size==25 and not sample.scripts.OnUpdate)
         click(stages[4])
         assert(sample.title.text:find("已获得仇恨") and sample.enemy.text=="熔岩巨人" and sample.value.text=="")
         assert(sample.detail.text=="")
-        assert(sample.size==25 and sample.scripts.OnUpdate==nil and AllSetDB.threat.threshold==76)
+        assert(sample.size==24 and sample.scripts.OnUpdate and AllSetDB.threat.threshold==76)
+        click(stages[1])
+        assert(sample.size==25 and not sample.scripts.OnUpdate)
         click(controls.effect.choices[2])
         click(controls.amount.toggle)
         T.Display(80,12400,nil,false,"a")
@@ -178,7 +189,7 @@ local function run(mask, coldStart)
             for _=1,n do if hud.scripts.OnUpdate then hud.scripts.OnUpdate(hud,.05) end end
         end
         tick(6)
-        assert(hud.opacity==1 and not hud.scripts.OnUpdate and hud.level==1)
+        assert(hud.opacity==1 and not hud.scripts.OnUpdate and hud.level==1 and hud.size==25)
         T.Display(88,15200,nil,false,"a")
         tick(1)
         assert(hud.current>80 and hud.current<88,"percentage should ease")
@@ -190,7 +201,7 @@ local function run(mask, coldStart)
         assert(hud.title.text:find("90%%") and hud.level==1 and not hud.detail.text:find("秒"))
         T.Display(95,17000,nil,false,"a")
         tick(13)
-        assert(hud.level==2 and hud.scripts.OnUpdate and hud.fill.width==hud.barWidth*.95)
+        assert(hud.size==24 and hud.level==2 and hud.scripts.OnUpdate and math.abs(hud.fill.width-hud.barWidth*.95)<.001)
         T.Display(99.7,18700,nil,false,"a",56,1)
         assert(hud.title.text:find("100%%") and hud.level==2 and not hud.title.text:find("已获得仇恨"))
         T.Display(100,18800,nil,false,"a")
@@ -204,6 +215,71 @@ local function run(mask, coldStart)
         assert(hud.title.text=="仇恨危险" and not hud.fill:IsShown())
         T.Display(100,73,nil,true,"a")
         assert(hud.title.text:find("已获得仇恨") and hud.track:IsShown() and hud.fill:IsShown())
+        click(stages[4])
+        click(controls.layout.choices[2])
+        T.Display(100,73,nil,true,"a")
+        for _,view in ipairs({sample,hud}) do
+            assert(not view.track:IsShown() and not view.fill:IsShown() and not view.halo:IsShown())
+            assert(view.title.text:find("已获得仇恨") and view.value.text~="")
+        end
+        click(controls.layout.choices[3])
+        T.Display(100,73,nil,true,"a")
+        assert(hud.track:IsShown() and hud.track.height>hud.size and sample.track.height>sample.size)
+        T.Display(nil,nil,nil,false,"a",nil,nil,"targeted")
+        assert(hud.title.text=="目标是你" and not hud.track:IsShown())
+        click(controls.layout.choices[1])
+        T.Display(100,73,nil,true,"a")
+        assert(hud.track.height==5 and sample.track.height==5)
+        local picker
+        ColorPickerFrame={SetupColorPickerAndShow=function(_,opts) picker=opts end,
+            GetColorRGB=function() return .25,.5,1 end}
+        local color=controls.color
+        local function enterColor(text)
+            color.edit:SetFocus()
+            color.edit:SetText(text)
+            color.edit.scripts.OnEnterPressed(color.edit)
+        end
+        local actual
+        hud.title.SetTextColor=function(_,r,g,b) actual={r,g,b} end
+        enterColor("#33ff66")
+        click(controls.motion.choices[1])
+        T.Display(100,73,nil,true,"a")
+        assert(sample.opacity<1 and hud.opacity<1,"replay the chosen fade when changing motion")
+        tick(8)
+        assert(hud.opacity==1 and not hud.scripts.OnUpdate)
+        click(controls.motion.choices[2])
+        click(controls.opacity.minus)
+        T.Display(100,73,nil,true,"a")
+        tick(24)
+        assert(actual[1]==.2 and actual[2]==1 and actual[3]==.4 and hud.alpha==.9)
+        assert(hud.scripts.OnUpdate and sample.scripts.OnUpdate and sample.color=="33FF66")
+        AllSetDB.reduceMotion=true
+        T.RefreshConfig()
+        T.Display(100,73,nil,true,"a")
+        assert(not hud.scripts.OnUpdate and not sample.scripts.OnUpdate and hud.color=="33FF66")
+        AllSetDB.reduceMotion=false
+        enterColor("bad")
+        assert(sample.color=="33FF66")
+        click(color.pick)
+        picker.swatchFunc()
+        assert(sample.color=="4080FF")
+        click(stages[1])
+        picker.cancelFunc()
+        assert(sample.color=="FFD45E" and sample.size==25,"picker must stay tied to its original stage")
+        click(stages[4])
+        assert(sample.color=="33FF66")
+        click(color.chips[1])
+        assert(sample.color~="33FF66")
+        click(panel.resetStage)
+        assert(sample.color=="FF402E" and sample.alpha==.95 and sample.motion==4)
+        assert(AllSetDB.threat.stages[1].size==25 and AllSetDB.threat.threshold==76)
+        ColorPickerFrame=nil
+        click(color.pick)
+        assert(color.edit:HasFocus())
+        color.edit:SetText("#ABCDEF")
+        color.edit.scripts.OnEscapePressed(color.edit)
+        assert(sample.color=="FF402E")
+        T.Display(100,73,nil,true,"a")
         tick(22)
         T.Clear(false)
         tick(1)
@@ -225,9 +301,13 @@ local function run(mask, coldStart)
         assert(M.ShowOverview() and M.threatButton:IsEnabled())
         local toggle=upvalue(M.Refresh,"switches").threatEnabled
         click(toggle)
-        assert(not G.IsModuleEnabled("threat") and M.threatButton.label.text=="启用并设置")
+        assert(not G.IsModuleEnabled("threat") and M.threatButton.label.text=="预警设置")
         click(M.threatButton)
-        assert(G.IsModuleEnabled("threat") and panel:IsShown() and controls.threshold.label.text=="76%")
+        assert(not G.IsModuleEnabled("threat") and panel:IsShown() and controls.threshold.label.text=="76%")
+        T.MovePreview()
+        assert(hud:IsShown())
+        hud.scripts.OnEvent(hud,"PLAYER_REGEN_DISABLED")
+        assert(not hud:IsShown() and not G.IsModuleEnabled("threat"),"combat interrupts positioning even while disabled")
         assert(controls.minThreat.label.text=="1500" and AllSetDB.threat.forecast==2)
         AllSetWindow:Hide()
     end

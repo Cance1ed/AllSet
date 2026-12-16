@@ -5,7 +5,7 @@
 ## Group: AllSet
 ## IconTexture: Interface\Icons\INV_Chest_Chain_04
 ## Notes: 交易附魔、配方同步、缺料清单和装备分解。
-## Version: 2.5.8
+## Version: 2.5.9
 ## Dependencies: AllSet
 ## LoadOnDemand: 1
 
