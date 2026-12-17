@@ -133,7 +133,8 @@ local function FreeSlot(skip)
     end
 end
 
-local function BagItem(want, bag, index)
+local function BagItem(step, bag, index)
+    local want = step.to
     local info = C_Container.GetContainerItemInfo(bag, index)
     if not info or Secret(info.itemID) or info.itemID ~= want.id then return end
     local loc = ItemLocation:CreateFromBagAndSlot(bag, index)
@@ -141,6 +142,7 @@ local function BagItem(want, bag, index)
     if Secret(guid) or not guid or guid ~= want.guid then return end
     local locked = C_Item.IsLocked(loc)
     if Secret(info.isLocked) or info.isLocked or Secret(locked) or locked then
+        step.waitSlot, step.waitIndex = bag, index
         return nil, "背包中的装备被锁定，请稍后再试。"
     end
     if Secret(info.hyperlink) or not Same(want, {id=info.itemID, guid=guid, link=info.hyperlink}) then
@@ -160,12 +162,12 @@ end
 local function Locate(step)
     if step.bag and step.bag >= 0 and step.bag <= NUM_BAG_SLOTS and step.index
         and step.index >= 1 and step.index <= C_Container.GetContainerNumSlots(step.bag) then
-        local found, result = BagItem(step.to, step.bag, step.index)
+        local found, result = BagItem(step, step.bag, step.index)
         if found or result then return found, result end
     end
     for bag=0, NUM_BAG_SLOTS do
         for index=1, C_Container.GetContainerNumSlots(bag) do
-            local found, result = BagItem(step.to, bag, index)
+            local found, result = BagItem(step, bag, index)
             if found or result then return found, result end
         end
     end
@@ -175,7 +177,10 @@ end
 local function Check(step, skip)
     local now = Worn(step.slot)
     if not now or not Same(now, step.from) then return "当前装备已变化或不可读，请重新预览。" end
-    if now.locked then return "身上的装备被锁定，请稍后再试。" end
+    if now.locked then
+        step.waitSlot = step.slot
+        return "身上的装备被锁定，请稍后再试。"
+    end
     if step.to.empty then
         local bag, index = FreeSlot(skip)
         if not bag then return "背包空间不足，无法还原空装备栏。" end
@@ -222,7 +227,7 @@ local function Prepare(plan, db)
                 seen[item.guid] = true
             end
             local reason = HandConflict(step, plan.changes) or Check(step, empty)
-            if reason then return nil, reason end
+            if reason then return nil, reason, step.waitSlot, step.waitIndex end
             if item.empty then empty = empty + 1 end
             steps[#steps+1] = step
         end
@@ -352,7 +357,12 @@ function S.Execute(plan, confirmed)
     local db = Records()
     local clean, why = Reconcile(db)
     if not clean then return Report(why) end
-    local steps, problem = Prepare(plan, db)
+    local steps, problem, slot, index = Prepare(plan, db)
+    -- No move has been issued yet. A matching unlock can start a fresh plan.
+    if slot and plan.mount and plan.automatic then
+        plan.waitSlot, plan.waitIndex = slot, index
+        return false, problem
+    end
     -- Only defer preflight errors while the zone loads. Never resend a
     -- request that was issued and rejected by the client.
     if not steps and plan.settling then return false, problem end

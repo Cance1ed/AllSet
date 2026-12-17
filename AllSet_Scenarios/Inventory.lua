@@ -93,6 +93,11 @@ local function describe(link, ctx, bag, index, slot)
     local location = slot and ItemLocation:CreateFromEquipmentSlot(slot) or ItemLocation:CreateFromBagAndSlot(bag,index)
     local guid = location and C_Item.GetItemGUID(location)
     local raw = C_Item.GetItemStats(link)
+    -- The carrot's fixed mount effect needs no combat-stat table. Still
+    -- require a loaded, identified trinket and all normal equip/bind checks.
+    if not raw and id==11122 and loc=="TRINKET" and name and guid and req and bind and ctx.tags.mount then
+        raw={}
+    end
     local stats = G.NormalizeStats(raw) or {}
     local hit = (stats.HIT_RATING or 0)
     if ctx.mode == "spell" then hit = hit + (stats.HIT_SPELL_RATING or stats.SPELL_HIT_RATING or 0)

@@ -274,12 +274,12 @@ function S.SaveOutfit(inv,plan,name,icon,enabled,tag)
     return key
 end
 
-function S.SavedPlan(inv,key,manualPreview)
+function S.SavedPlan(inv,key,manualPreview,automatic)
     local v=S.Saved(key)
     if not v or (not manualPreview and v.enabled~=true) then return end
     local group=groupOf(key)
     local mount=v.kind=="mount"
-    local binding=mount and S.RidingBinding(inv,v) or v
+    local binding=mount and S.RidingBinding(inv,v,automatic and key==ridingKey) or v
     local p=S.BindingPlan(inv,binding,{permanent=group~=nil,manual=true,mount=mount})
     p.outfitKey,p.savedKind=key,group and "talent" or v.kind
     if v.kind=="resistance" then
@@ -291,6 +291,7 @@ function S.SavedPlan(inv,key,manualPreview)
     elseif mount then
         local tags=S.MatchTags(inv.ctx,"mount")
         p.boundItems,p.regional=v.items,binding.extra or 0
+        p.repin=binding.repin
         p.rideSuppressed=binding.suppressed
         p.gain=S.CheckRidingBenefit(p,tags)
         for _,piece in pairs(binding.items) do
@@ -372,7 +373,7 @@ function S.AutomaticPlan(inv)
         local key,reason=S.RidingSelection(inv)
         if reason then return nil,reason end
         if key and S.CanAutoUse(ctx,key) then
-            local exact=S.SavedPlan(inv,key)
+            local exact=S.SavedPlan(inv,key,false,true)
             local why=exact.blocked[1] or exact.warnings[1]
             if why then return nil,"指定骑速装备 · "..why end
             return exact
@@ -382,7 +383,7 @@ function S.AutomaticPlan(inv)
     for _,entry in ipairs(S.OutfitList()) do
         local key=entry.key
         if not entry.group and S.CanAutoUse(ctx,key) then
-            local p=S.SavedPlan(inv,key)
+            local p=S.SavedPlan(inv,key,false,true)
             local why=p.blocked[1] or p.warnings[1]
             if why then
                 issue=issue or (entry.name.." · "..why)
