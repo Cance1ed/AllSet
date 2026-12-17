@@ -466,9 +466,25 @@ end)
 assert(swaps==2 and gear[13].guid=="base" and gear[14].guid=="second" and not next(S.Originals()))
 assert(unrelated==0,"dismount should skip stats and tooltips for unrelated bag items")
 local held=bag[1]
+-- A stale carrot pin may only use one unambiguous, soulbound bag instance.
 bag[1]=item(11122,"another-carrot")
+bag[4]=item(11122,"duplicate")
 ride(true)
-assert(swaps==2 and gear[13].guid=="base","never substitute a different copy for a missing pin")
+assert(swaps==2 and gear[13].guid=="base","ambiguous carrot must not replace the pin")
+ride(false)
+bag[4]=nil
+bag[1].bound=false
+ride(true)
+assert(swaps==2 and gear[13].guid=="base","do not substitute an unbound carrot")
+ride(false)
+bag[1].bound,bag[1].account=true,true
+ride(true)
+assert(swaps==2 and gear[13].guid=="base","account-bound items are not soulbound")
+ride(false)
+bag[1].account,bag[1].locked=nil,true
+ride(true)
+assert(swaps==2 and gear[13].guid=="base","do not adopt locked items")
+assert(S.Saved(pinKey).items[13].guid=="carrot" and S.RidingProfile().pins.mount[13]=="carrot")
 assert(unrelated==0,"a saved mount outfit should skip unrelated bag items")
 C_Item.GetItemStats=stats
 ride(false)
@@ -574,6 +590,83 @@ do
     assert(swaps==start+2 and gear[13].guid=="base" and gear[14].guid=="second" and not next(S.Originals()))
     GetRealZoneText,IsResting,IsOutdoors=zone,rest,outside
     swaps=start
+end
+-- Replay the saved global riding pin on a rogue in a rested city.
+do
+    local zone,rest,outside,start=GetRealZoneText,IsResting,IsOutdoors,swaps
+    local saved,second,defense=bag[1],gear[14],S.DB().activeDefense
+    function GetRealZoneText() return "铁炉堡" end
+    function IsResting() return true end
+    function IsOutdoors() return false end
+    S.DB().activeDefense=true
+    local function pinned()
+        local guid=S.Saved(pinKey).items[13].guid
+        assert(guid==S.RidingProfile().pins.mount[13],"pin and outfit must agree")
+        return guid
+    end
+    bag[1]=item(11122,"replacement")
+    local before=pinned()
+    local oldCount=C_Item.GetItemCount
+    function C_Item.GetItemCount(id) assert(id==11122);return 2 end
+    ride(true)
+    assert(swaps==start and pinned()==before,"an uncached second copy must prevent rematching")
+    ride(false)
+    function C_Item.GetItemCount(id) assert(id==11122);return 1 end
+    S.SavedPlan(S.Scan(S.Context()),pinKey,true)
+    assert(pinned()==before,"preview cannot change saved gear")
+    timed(function(advance)
+        mounted=true
+        handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+        advance(.025)
+        assert(gear[13].guid=="replacement" and gear[14]==second,"use the sole bound carrot in trinket 1")
+        assert(pinned()==before,"wait for equipment confirmation before saving a new GUID")
+        advance(.2)
+        assert(pinned()=="replacement" and swaps==start+1,"persist the confirmed carrot in both records")
+    end)
+    C_Item.GetItemCount=oldCount
+    ride(false)
+    assert(gear[13].guid=="base" and gear[14]==second and not next(S.Originals()))
+    bag[1]=saved
+    refused=true
+    ride(true)
+    assert(pinned()=="replacement" and swaps==start+3,"never commit a failed substitution")
+    refused=false
+    ride(false)
+    ride(true)
+    assert(pinned()=="carrot" and gear[13]==saved)
+    ride(false)
+    assert(gear[13].guid=="base" and gear[14]==second)
+    for _,source in ipairs({"gear","bag"}) do
+        local locked=source=="gear" and gear[13] or bag[1]
+        local prior=swaps
+        locked.locked=true
+        timed(function(advance)
+            mounted=true
+            handler(nil,"PLAYER_MOUNT_DISPLAY_CHANGED")
+            advance(3.5)
+            assert(swaps==prior and not S.Busy(),"no request while locked")
+            locked.locked=false
+            handler(nil,"ITEM_UNLOCKED",14)
+            advance(.15)
+            assert(swaps==prior,"unrelated unlock must not start a move")
+            if source=="gear" then handler(nil,"ITEM_UNLOCKED",13)
+            else handler(nil,"ITEM_UNLOCKED",0,1) end
+            advance(.15)
+            assert(gear[13]==saved and swaps==prior+1,"resume an unsent ride when "..source.." unlocks")
+        end)
+        ride(false)
+        assert(gear[13].guid=="base" and gear[14]==second)
+    end
+    local getStats=C_Item.GetItemStats
+    function C_Item.GetItemStats(link)
+        if link~=saved.link then return getStats(link) end
+    end
+    ride(true)
+    assert(gear[13]==saved,"an identified carrot does not need combat stats to apply its fixed effect")
+    ride(false)
+    C_Item.GetItemStats=getStats
+    GetRealZoneText,IsResting,IsOutdoors,swaps=zone,rest,outside,start
+    S.DB().activeDefense=defense
 end
 -- One explicitly saved base and a free second trinket. The regional layer
 -- may change without ever unequipping or overwriting the pinned carrot.

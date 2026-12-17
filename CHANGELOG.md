@@ -1,3 +1,19 @@
+# All Set 2.5.10
+
+## 中文
+
+- 修复上马后偶尔没换上「棍子上的胡萝卜」的问题。原先指定的那一枚无法匹配时，自动挡仅在背包中能确认唯一一枚已绑定、未锁定的胡萝卜时，才尝试穿到原指定的饰品栏。确认穿上后才更新方案。
+- 上马时若装备暂时锁定，解锁后会重新检查骑乘状态和装备。胡萝卜的基础资料已齐全时，缺少战斗属性数据也能正常换装。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Fixed an issue that could leave Carrot on a Stick unequipped after mounting. If the original item can no longer be matched, automatic mode looks for a single soulbound, unlocked copy in your bags. It uses the trinket slot you selected and updates the preset only after confirming the swap.
+- If an item is locked when you mount, All Set rechecks your mount and gear when it unlocks. Carrot on a Stick can now be equipped even when its combat stats are unavailable, provided its basic item data is loaded.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.9
 
 ## 中文
