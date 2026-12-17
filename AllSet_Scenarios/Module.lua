@@ -2,6 +2,7 @@ local G, S = AllSetCore, AllSetCore.Scenarios
 local frame = CreateFrame("Frame")
 local generation, group, pendingGroup, failed, notice, paused = 0
 local queuedAt, lastMounted, lastRiding
+local waitSlot, waitIndex
 local afterTalent,question,accepted
 local function dismiss(keepTalent)
     if question and S.HideFollowup then S.HideFollowup() end
@@ -12,7 +13,8 @@ local events = {"PLAYER_LEAVING_WORLD","PLAYER_ENTERING_WORLD","PLAYER_MOUNT_DIS
     "ZONE_CHANGED_NEW_AREA","PLAYER_TARGET_CHANGED","INSTANCE_ENCOUNTER_ENGAGE_UNIT","PLAYER_REGEN_ENABLED",
     "PLAYER_UPDATE_RESTING","PLAYER_EQUIPMENT_CHANGED","BAG_UPDATE_DELAYED","ACTIVE_TALENT_GROUP_CHANGED",
     "PLAYER_TALENT_UPDATE","TRAIT_CONFIG_UPDATED","PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_CONTROL_GAINED",
-    "UPDATE_SHAPESHIFT_FORM","EQUIPMENT_SWAP_FINISHED","EQUIPMENT_SETS_CHANGED","PLAYER_FLAGS_CHANGED","PLAYER_REGEN_DISABLED"}
+    "UPDATE_SHAPESHIFT_FORM","EQUIPMENT_SWAP_FINISHED","EQUIPMENT_SETS_CHANGED","PLAYER_FLAGS_CHANGED","PLAYER_REGEN_DISABLED",
+    "ITEM_UNLOCKED"}
 
 local function showing()
     return G.GetActiveTab and G.GetActiveTab()=="scenarios" and AllSetWindow and AllSetWindow:IsShown()
@@ -146,6 +148,19 @@ end
 
 function S.OnSwapComplete(plan,count)
     local db=S.DB()
+    -- Swap has now verified the actual item and slot. A preview or a failed
+    -- request must never change a pin or replace a newly edited outfit.
+    if plan.repin and plan.automatic and plan.mount then
+        local slot=plan.repin
+        local saved=S.Saved(plan.outfitKey)
+        local pins=S.RidingProfile().pins.mount
+        local change=plan.changes[slot]
+        if saved and saved.items==plan.boundItems and pins and change and change.id==11122
+            and saved.items[slot] and pins[slot]==saved.items[slot].guid then
+            saved.items[slot].guid,pins[slot]=change.guid,change.guid
+            S.Notify(("已重新匹配「棍子上的胡萝卜」，已装备到饰品 %d。"):format(slot-12))
+        end
+    end
     db.selected=plan.outfitKey
     if plan.permanent or plan.restore then
         db.managed=nil
@@ -260,6 +275,13 @@ local function automaticBagIDs(db,ctx,originals)
     return ids
 end
 
+-- After the bounded mount checks, wait for this slot instead of polling.
+local function waitForUnlock(slot,index,check)
+    waitSlot,waitIndex=slot,index
+    if check then check.retry=true; return end
+    alert("骑速换装 · 等待装备解锁，解锁后会自动复查。")
+end
+
 local function automatic(ctx,inv)
     local db,scene = S.DB(),S.SceneKey(ctx)
     if afterTalent and afterTalent~=ctx.profileID then dismiss() end
@@ -317,6 +339,11 @@ local function automatic(ctx,inv)
     local check=ctx.tags.mount and S.rideCheck
     if not plan then
         dismiss(issue~=nil)
+        if issue and ctx.tags.mount then
+            for _,it in ipairs(inv.bags or {}) do
+                if it.locked and S.RideCandidate(it,ctx.tags) then return waitForUnlock(it.bag,it.index,check) end
+            end
+        end
         -- Bags and item data can arrive later than the mount flag. Only
         -- defer the warning inside the short transition window.
         if issue and check then check.retry=true; return end
@@ -327,6 +354,7 @@ local function automatic(ctx,inv)
         if allowFollowup(ctx,scene,plan) then
             if check and plan.mount then plan.settling=true end
             local ok,why=S.Run(plan,false,true)
+            if plan.waitSlot then return waitForUnlock(plan.waitSlot,plan.waitIndex,check) end
             if check and not ok and why and not failed then check.retry=true end
             return ok,why
         end
@@ -348,6 +376,7 @@ local function hasAutomaticOutfit(db,ctx)
 end
 
 local function update(urgent)
+    waitSlot,waitIndex=nil,nil
     if not G.IsModuleEnabled("scenarios") then return end
     lastMounted=IsMounted and IsMounted()
     lastRiding=lastMounted and not UnitOnTaxi("player") or false
@@ -475,7 +504,14 @@ local function recheckRide()
     C_Timer.After(rideDelays[index],check)
 end
 
-frame:SetScript("OnEvent",function(_,event,unit)
+frame:SetScript("OnEvent",function(_,event,unit,index)
+    if event=="ITEM_UNLOCKED" then
+        if waitSlot and unit==waitSlot and index==waitIndex then
+            waitSlot,waitIndex=nil,nil
+            if not S.Busy() and not InCombatLockdown() and S.IsRiding() then S.Queue(0) end
+        end
+        return
+    end
     if event=="PLAYER_LEAVING_WORLD" then
         S.loadingWorld=true
         queuedAt,S.rideCheck=nil,nil
@@ -564,6 +600,7 @@ frame:SetScript("OnEvent",function(_,event,unit)
 end)
 
 function S.ApplyEnabled()
+    waitSlot,waitIndex=nil,nil
     dismiss()
     stopDefense()
     S.rideCheck,S.loadingWorld=nil,nil

@@ -158,9 +158,26 @@ function S.RidingBagIDs(ids,tags)
     end
 end
 
+-- Only the pinned quest trinket can recover from a stale instance ID.
+-- The count also catches a second copy whose link isn't available to Scan yet.
+local function replacementCarrot(inv)
+    local copies=inv.owned[11122]
+    if not copies or #copies~=1 then return end
+    local it=copies[1]
+    if it.slot or not it.bag or not it.index or not it.guid or it.incomplete or it.locked
+        or it.bindRisk or not C_Item.IsBound then return end
+    local count=C_Item.GetItemCount or GetItemCount
+    if count and readable(count(11122))~=1 then return end
+    local loc=ItemLocation:CreateFromBagAndSlot(it.bag,it.index)
+    if not loc or readable(C_Item.IsBound(loc))~=true then return end
+    local account=C_Item.IsBoundToAccountUntilEquip and C_Item.IsBoundToAccountUntilEquip(loc)
+    if (issecretvalue and issecretvalue(account)) or account then return end
+    return it
+end
+
 -- Compare against the pre-ride slots, even when an overlay is already worn.
 -- Return a transient equipment selection. The saved outfit stays untouched.
-function S.RidingBinding(inv,outfit)
+function S.RidingBinding(inv,outfit,allowRematch)
     local tags=S.MatchTags(inv.ctx,"mount")
     local original,current,choices,slots={},{},{},{}
     for slot,item in pairs(inv.worn) do original[slot]=item end
@@ -173,8 +190,16 @@ function S.RidingBinding(inv,outfit)
         local old=choices[slot][key]
         if not old or pin or not old.pin and item.slot then choices[slot][key]={item=item,pin=pin} end
     end
+    local repin
     for slot,ref in pairs(outfit.items) do
         local item=inv.byGuid[ref.guid]
+        if not item and allowRematch and ref.id==11122 and (slot==13 or slot==14) then
+            local pins=S.RidingProfile().pins.mount
+            if pins and ref.guid and pins[slot]==ref.guid then
+                item=replacementCarrot(inv)
+                if item then repin=slot end
+            end
+        end
         local tag=region(S.Catalog and S.Catalog[ref.id])
         if not tag or tags[tag] or item and S.RideCandidate(item,tags) then
             -- Keep a broken explicit choice visible to the normal safety checks.
@@ -231,6 +256,7 @@ function S.RidingBinding(inv,outfit)
         end
     end
     search(1,0,0)
+    if repin and best.items[repin] then best.repin=repin end
     best.suppressed=best.count==0 and next(choices)~=nil
     return best
 end
