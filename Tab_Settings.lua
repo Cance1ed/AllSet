@@ -10,7 +10,7 @@ local sceneOption = {
 }
 local threatOption = {
     module = "threat", name = "屏幕中央仇恨提示",
-    description = "仅在 5 人本和团本中提醒。关闭时也可预览样式。",
+    description = "仅在小队副本和团本中提醒，不限人数。关闭时也可预览样式。",
 }
 local sections = {
     { title = G.Modules.scenarios.title, y = 48, height = 104, launcher = "scenarios", options = {sceneOption} },

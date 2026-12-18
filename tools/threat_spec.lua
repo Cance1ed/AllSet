@@ -3,9 +3,9 @@
 local enabled,combat,role,main,clock,reads,sounds=true,false,"DAMAGER",false,0,0,0
 local frame,shown,hidden,timers,units,plates=nil,nil,nil,{},{},{}
 local unknown={}
-local instance,capacity="party",5
+local instance,capacity,instanceID="party",5,nil
 function IsInInstance() return instance~="none",instance end
-function GetInstanceInfo() return "zone",instance,1,"normal",capacity end
+function GetInstanceInfo() return "zone",instance,1,"normal",capacity,nil,nil,instanceID end
 function wipe(t) for k in pairs(t) do t[k]=nil end end
 function issecretvalue(v) return v==unknown end
 function UnitExists(u) return units[u]~=nil end
@@ -323,12 +323,12 @@ cfg.forecast=0
 update(12000,11200,1.3)
 assert(not shown.gap and not shown.seconds)
 -- Transition while a threat sample is pending. Even a confirmed pull must
--- be silent outdoors, in PvP, scenarios and oversized non-raid instances.
+-- be silent outdoors, in PvP and scenarios.
 cfg.sound=true
 m.tanking=true
 fire("UNIT_THREAT_LIST_UPDATE","target")
 local oldReads,oldSounds=reads,sounds
-for _,kind in ipairs({"none","pvp","arena","scenario","party"}) do
+for _,kind in ipairs({"none","pvp","arena","scenario"}) do
     instance,capacity=kind,10
     fire("ZONE_CHANGED_NEW_AREA")
     assert(not shown and not frame.events.UNIT_THREAT_SITUATION_UPDATE,"leaving clears the old alert immediately")
@@ -352,6 +352,29 @@ instance,capacity="party",5
 fire("ZONE_CHANGED_NEW_AREA")
 advance(.2)
 assert(shown and shown.aggro,"five-player dungeons do not require a full group")
+-- Blackrock Spire is a dungeon even with ten players. Enter during combat,
+-- verify both alert channels, then leave while a further sample is queued.
+fire("PLAYER_LEAVING_WORLD")
+advance(7)
+instance,capacity,instanceID="party",10,229
+cfg.threshold,cfg.minThreat,cfg.scope,cfg.sound,cfg.amount=70,2000,1,true,true
+units.target={id="mob-10317",name="黑手精英",aim="player",tanking=true,status=3,pct=100,raw=100,value=7100}
+local before=sounds
+fire("PLAYER_ENTERING_WORLD")
+threat()
+assert(shown and shown.aggro and shown.pct==100 and shown.value==7100 and sounds==before+1,
+    "Blackrock Spire must warn even when the client reports a ten-player party instance")
+fire("UNIT_THREAT_LIST_UPDATE","target")
+instance="none"
+fire("ZONE_CHANGED_NEW_AREA")
+advance(1)
+assert(not shown and sounds==before+1 and not frame.events.UNIT_THREAT_LIST_UPDATE,
+    "a stale instance ID cannot enable outdoor alerts")
+-- The instance type decides eligibility, including dungeons with other caps.
+instance,capacity,instanceID="party",10,9876
+fire("PLAYER_ENTERING_WORLD")
+advance(.2)
+assert(shown and shown.aggro and shown.value==7100,"dungeons must not require a map whitelist or a five-player cap")
 enabled=false
 T.ApplyEnabled()
 assert(not shown and not next(frame.events))

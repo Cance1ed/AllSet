@@ -197,7 +197,7 @@ local function PrepareClick(self, mouse, down)
     if IsModifiedClick and IsModifiedClick() then return end
     if (SpellIsTargeting and SpellIsTargeting()) or (UnitCastingInfo and UnitCastingInfo("player"))
         or (UnitChannelInfo and UnitChannelInfo("player")) then return Workshop:Print(L.busy) end
-    if not Workshop:PrepareTradeEnchant(id) then return RefreshWith(L.retry) end
+    if not Workshop:PrepareEnchant(id) then return RefreshWith(L.retry) end
     -- Opening a profession can update the trade, recipe costs and the list.
     row, pending = CurrentRecipe(key, id)
     if not row or not row.ready or (pending and pending ~= "") or InCombatLockdown() then

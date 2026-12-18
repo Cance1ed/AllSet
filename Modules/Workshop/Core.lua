@@ -304,6 +304,24 @@ function Workshop:IsSpellKnown(spellID)
     return false
 end
 
+-- The audit tab can check the character before loading profession recipes.
+function Workshop:CanDisenchant()
+    local id = self.SPELL_DISENCHANT
+    if self:IsSpellKnown(id) or (IsPlayerSpell and IsPlayerSpell(id)) then return true end
+    return C_SpellBook and C_SpellBook.IsSpellKnownOrInSpellBook
+        and C_SpellBook.IsSpellKnownOrInSpellBook(id) or false
+end
+
+function Workshop:HasEnchanting()
+    if GetProfessions and GetProfessionInfo then
+        for _, index in pairs({ GetProfessions() }) do
+            if select(7, GetProfessionInfo(index)) == 333 then return true end
+        end
+        return false
+    end
+    return self:IsSpellKnown(7411) or self:CanDisenchant()
+end
+
 function Workshop:GetSpellName(spellID)
     if C_Spell and C_Spell.GetSpellName then
         local name = C_Spell.GetSpellName(spellID)

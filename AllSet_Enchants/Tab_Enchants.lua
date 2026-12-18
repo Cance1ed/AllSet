@@ -28,6 +28,84 @@ local selectedSlot = 0 -- 0 = global optimal overview, 1..12 = enchant slot inde
 local scrollOffset = 0
 local ui = {}
 
+local function ShowCandidates(slot)
+    selectedSlot = slot.index
+    scrollOffset = 0
+    G.RefreshUI()
+end
+
+local function MakeEnchantButton(r)
+    local button = UI.MakeButton(r, 50, 24, "附魔", "subtle")
+    button._keepStyleWhenDisabled = true
+    button.label:SetFontObject(UI.Font(11))
+    button:SetPoint("RIGHT", -8, 0)
+    if button.SetMotionScriptsWhileDisabled then button:SetMotionScriptsWhileDisabled(true) end
+    button._tooltipFn = function(tip)
+        if r._ench then G.ShowSelfEnchantTip(tip, r._slotRow, r._ench, r._recipe, r._mode) end
+    end
+    button:HookScript("OnMouseDown", function(self, mouse)
+        self.pressed = nil
+        if mouse == "LeftButton" and self:IsEnabled() then
+            self.pressed = { slot = r._slotRow.invSlot, spell = r._cand.spell, guid = r._targetGUID,
+                link = r._slotRow.equipped.link, mode = r._mode }
+        end
+    end)
+    button:SetScript("OnClick", function(self, mouse)
+        local press = self.pressed
+        self.pressed = nil
+        if mouse ~= "LeftButton" or not press or not self:IsEnabled() or not self:IsVisible()
+            or not r._cand or press.spell ~= r._cand.spell or press.slot ~= r._slotRow.invSlot
+            or press.guid ~= r._targetGUID or press.mode ~= r._mode
+            or press.link ~= r._slotRow.equipped.link then return end
+        GameTooltip:Hide()
+        if r._sameEffect then
+            if r._mode == "overview" then ShowCandidates(r._slotRow) end
+            return
+        end
+        G.ApplySelfEnchant(r._slotRow, press.spell, press.guid)
+    end)
+    button:HookScript("OnHide", function(self)
+        self.pressed = nil
+        if GameTooltip.IsOwned and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
+    return button
+end
+
+local function BindEnchantButton(r, enchanter, readRecipe)
+    local slot, ench = r._slotRow, r._ench
+    local button = r.enchantBtn
+    if not enchanter or not ench or ench.kind ~= "enchant" or not slot.enchantable or not slot.equipped then
+        if button and button:IsShown() then
+            button:Hide()
+            r.actBtn:ClearAllPoints()
+            r.actBtn:SetPoint("RIGHT", -8, 0)
+        end
+        return
+    end
+    if not button then
+        button = MakeEnchantButton(r)
+        r.enchantBtn = button
+    end
+    local recipe = readRecipe and readRecipe(ench.spell)
+    r._recipe = recipe
+    r._targetGUID = recipe and G.SelfEnchantTarget(slot) or nil
+    r._sameEffect = ench.effect == slot.equipped.enchantID
+    local inCombat = InCombatLockdown()
+    local canApply = recipe and recipe.supplied and recipe.learned ~= false
+        and not r._sameEffect and not inCombat
+    button:SetEnabled((r._sameEffect and r._mode == "overview") or canApply or false)
+    -- Opening the picker or checking an uncached recipe isn't proof of readiness.
+    local ready = recipe and recipe.ready and not inCombat and button:IsEnabled()
+    button:SetKind(ready and "primary" or "subtle")
+    button:Show()
+    r.actBtn:ClearAllPoints()
+    r.actBtn:SetPoint("RIGHT", button, "LEFT", -6, 0)
+    if GameTooltip.IsOwned and GameTooltip:IsOwned(button) then
+        button._tooltipFn(GameTooltip)
+        GameTooltip:Show()
+    end
+end
+
 local function FormatReagentsFull(ench, qty)
     if not ench then return "" end
     if ench.kind == "item" and ench.itemID then
@@ -127,6 +205,27 @@ local function CreatePaperDollSlot(parent, spec, size)
 end
 
 function M.Build(page)
+    -- Normal bag and equipment changes already refresh the audit via Scan.lua.
+    local events = { "SKILL_LINES_CHANGED", "NEW_RECIPE_LEARNED", "TRADE_SKILL_LIST_UPDATE",
+        "TRADE_SKILL_DATA_SOURCE_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }
+    local pending
+    local function watch()
+        for _, event in ipairs(events) do page:RegisterEvent(event) end
+    end
+    page:HookScript("OnShow", watch)
+    page:HookScript("OnHide", function()
+        for _, event in ipairs(events) do page:UnregisterEvent(event) end
+    end)
+    if page:IsVisible() then watch() end
+    page:SetScript("OnEvent", function(_, event)
+        if pending or (not ui.enchanter and event ~= "SKILL_LINES_CHANGED") then return end
+        pending = true
+        C_Timer.After(0.1, function()
+            pending = nil
+            if page:IsVisible() then M.Refresh() end
+        end)
+    end)
+
     ---------------------------------------------------------------------------
     -- Top 36px Glass Spec, Filter & Reset Bar
     ---------------------------------------------------------------------------
@@ -465,9 +564,7 @@ function M.Build(page)
         end)
         r.actBtn:SetScript("OnClick", function()
             if r._mode == "overview" and r._slotRow then
-                selectedSlot = r._slotRow.index
-                scrollOffset = 0
-                G.RefreshUI()
+                ShowCandidates(r._slotRow)
             elseif r._mode == "detail" and r._cand then
                 G.SearchSingleEnchant(r._cand.ench, nil, r._slotRow)
             end
@@ -649,8 +746,14 @@ function M.Refresh()
         end
     end
 
+    local enchanter = G.Workshop and G.Workshop:HasEnchanting()
+    ui.enchanter = enchanter
+    local haveRecipes = enchanter and G.LoadModule("professions")
+    local actionWidth = enchanter and 116 or 60
+    ui.columns.action:SetWidth(actionWidth)
     local maxOff = math.max(0, #items - visRows)
     ui.drawRows(scrollOffset, maxOff, function(offset)
+        local readRecipe = haveRecipes and G.Workshop:AuditEnchantReader()
         scrollOffset = offset
         ui.emptyLabel:SetShown(#items == 0)
 
@@ -664,6 +767,7 @@ function M.Refresh()
                 r._mode = entry.mode
                 r._slotRow = entry.slotRow
                 local candidate = entry.cand or r._slotRow.selected
+                r.columns.action:SetWidth(actionWidth)
                 local qty = candidate and G.GetPlanSlotQty(r._slotRow.key, candidate.spell) or 1
                 local need = candidate and G.GetEnchantNeedQty(r._slotRow, candidate.ench, qty) or 0
                 r.actBtn:SetEnabled(entry.mode == "overview" or need > 0)
@@ -743,6 +847,7 @@ function M.Refresh()
                         r.kind:SetText(KindBadge(candidate.ench) .. (candidate.hasBop and (" |c%s拾绑|r"):format(UI.HEX.warn) or ""))
                     end
                 end
+                BindEnchantButton(r, enchanter, readRecipe)
                 r.quantity:Bind(r._cand and r._slotRow.enchantable and (r._slotRow.key .. "/" .. r._cand.spell) or nil, qty)
                 r:Show()
             else
@@ -757,7 +862,7 @@ function M.Refresh()
         else
             ui.footLeft:SetText("0 项")
         end
-        ui.columns.actionLabel:SetText(slotRow and "操作" or "换选")
+        ui.columns.actionLabel:SetText((slotRow or enchanter) and "操作" or "换选")
         ui.footRight:SetText(slotRow and "点击行选用或取消 · 右键单买" or "点击行勾选 · 换选查看候选")
     end)
 end

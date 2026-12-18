@@ -967,7 +967,7 @@ function UI.MakeButton(parent, w, h, text, kind, existing)
         self._over = over and true or false
         local P = UI.P
         self.bg:SetVertexColor(1, 1, 1, 1)
-        if not self:IsEnabled() then
+        if not self:IsEnabled() and not self._keepStyleWhenDisabled then
             if P == PALETTES.blizz_modern then
                 self.bg:SetColorTexture(0.085, 0.077, 0.066, 0.90)
                 UI.SetBorderColor(self, 0.30, 0.27, 0.22, 0.55)

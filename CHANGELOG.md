@@ -1,3 +1,21 @@
+# All Set 2.5.11
+
+## 中文
+
+- 修复黑石塔等副本漏报仇恨的问题。小队副本和团队副本均可预警，不限人数。野外、战场和竞技场继续静默。
+- 附魔师可在「附魔体检」中直接给身上的装备附魔。若装备已有相同效果，点击「附魔」可选择其他配方。
+- 已学配方且材料和附魔棒齐全时，「附魔」按钮才会高亮。悬停可查看配方、工具和缺料数量。施法前会再次核对装备和材料。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Fixed missing threat alerts in Blackrock Spire and other dungeons. Alerts now work in dungeons and raids of any size and stay silent outdoors, in battlegrounds and in arenas.
+- Enchanters can now enchant equipped items from the enchant audit. If the same effect is already applied, clicking Enchant opens the list of alternatives.
+- Enchant highlights only when you know the recipe and have the required reagents and rod. Hover to see recipe details, tools and missing quantities. All Set rechecks the item and materials before casting.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.10
 
 ## 中文

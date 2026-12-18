@@ -2,13 +2,6 @@ local addonName, M = ...
 local G = AllSetCore
 local Workshop = G.Workshop
 
-function Workshop:CanDisenchant()
-    local id = self.SPELL_DISENCHANT
-    if self:IsSpellKnown(id) or (IsPlayerSpell and IsPlayerSpell(id)) then return true end
-    return C_SpellBook and C_SpellBook.IsSpellKnownOrInSpellBook
-        and C_SpellBook.IsSpellKnownOrInSpellBook(id) or false
-end
-
 function Workshop:InspectDisenchant(bag, slot, info, result, notDisenchantable)
     if self.db and self.db.bagDisenchant and self:CanDisenchant()
         and C_Item and C_Item.GetItemInfoInstant then
