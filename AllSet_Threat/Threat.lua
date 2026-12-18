@@ -262,14 +262,11 @@ local function start()
     refreshRole()
 end
 
--- Instance type describes the map even when solo or in an outdoor raid group.
+-- Dungeons such as Blackrock Spire can admit more than five players.
+-- Check the instance type independently of the map's cap or group size.
 local function supportedInstance()
     local inside,kind=IsInInstance()
-    if not inside then return false end
-    if kind=="raid" then return true end
-    if kind~="party" then return false end
-    local capacity=GetInstanceInfo and read(select(5,GetInstanceInfo()))
-    return not valid(capacity) or capacity<=5
+    return inside and (kind=="party" or kind=="raid") or false
 end
 
 local activeZone

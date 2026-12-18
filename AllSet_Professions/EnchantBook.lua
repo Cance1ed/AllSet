@@ -13,17 +13,6 @@ local function Read(fn, ...)
     if ok and not Workshop.IsSecret(value) then return value end
 end
 
--- A rogue may be an enchanter too. Never infer the profession from their class.
-function Workshop:HasEnchanting()
-    if GetProfessions and GetProfessionInfo then
-        for _, index in pairs({ GetProfessions() }) do
-            if select(7, GetProfessionInfo(index)) == ENCHANTING then return true end
-        end
-        return false
-    end
-    return self:IsSpellKnown(7411) or self:CanDisenchant()
-end
-
 local function ForeignBook()
     return TS and (Read(TS.IsTradeSkillLinked) or Read(TS.IsTradeSkillGuild)
         or Read(TS.IsTradeSkillGuildMember) or Read(TS.IsNPCCrafting))
@@ -42,9 +31,9 @@ function Workshop:OpenEnchantBook()
 end
 
 -- Saved recipes inform the list. Only a live, personal recipe can start a cast.
-function Workshop:PrepareTradeEnchant(id)
+function Workshop:PrepareEnchant(id)
     if not OwnBook() or (ProfessionsFrame and not ProfessionsFrame:IsShown()) then
-        if not self:OpenEnchantBook() or not OwnBook() then return false end
+        if not self:OpenEnchantBook() or not OwnBook() then return end
     end
     local info = Read(TS.GetRecipeInfo, id)
     return info and info.learned
@@ -238,11 +227,19 @@ local function Requirements(id, rod, current, highest)
     end
 end
 
-local function CheckRecipe(id, rule, current, foreign, highest)
-    local saved = book.learned[id]
+local function CheckRecipe(id, rule, current, foreign, highest, audit)
+    local cache = book or AllSetDB.workshopBook
+    local saved = cache and cache.learned and cache.learned[id]
     local info = not foreign and TS and Read(TS.GetRecipeInfo, id)
-    if current and info and not info.learned then return end
-    if not (saved or (info and info.learned) or Workshop:IsSpellKnown(id)) then return end
+    local learned
+    if current and info then
+        learned = info.learned == true
+    elseif saved or (info and info.learned) or Workshop:IsSpellKnown(id) then
+        learned = true
+    elseif (info and info.learned == false) or (cache and cache.synced) then
+        learned = false
+    end
+    if not audit and not learned then return end
     local name = info and info.name or Workshop:GetSpellName(id) or saved and saved.name
     if not name and not requested[id] and C_Spell and C_Spell.RequestLoadSpellData then
         requested[id] = true
@@ -265,8 +262,21 @@ local function CheckRecipe(id, rule, current, foreign, highest)
         if a.need ~= b.need then return a.need > b.need end
         return a.id < b.id
     end)
-    row.ready = row.missing == 0 and not row.tool
+    row.learned = learned
+    row.rodName = rodNames[rule[4]] and rodNames[rule[4]][1]
+    row.supplied = row.missing == 0 and not row.tool
+    row.ready = learned == true and row.supplied
     return row
+end
+
+-- Share the trade checks without enabling the trade panel or its event watchers.
+-- One snapshot per visible page, and a fresh one when the user clicks.
+function Workshop:AuditEnchantReader()
+    local current, foreign, highest = OwnBook(), ForeignBook(), HighestRod()
+    return function(id)
+        local rule = recipes[id]
+        if rule then return CheckRecipe(id, rule, current, foreign, highest, true) end
+    end
 end
 
 function Workshop:EnchantOptions(item, onlyID)
