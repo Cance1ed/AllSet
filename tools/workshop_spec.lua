@@ -222,6 +222,124 @@ local first = enchants.buttons[1]
 assert(first.template == "SecureActionButtonTemplate" and first:GetAttribute("useOnKeyDown") == false)
 assert(first.row.id == spell and first.action:IsShown() and first.action.label:GetText() == "附魔")
 assert(first.action.mouse == false and first.action._kind == "primary")
+-- Both anonymous TradeFrame children and separately parented popups can occupy the same edge.
+do
+    local root, mouse = UIParent, IsMouseButtonDown
+    local held, moves, left, top, height = false, 0, nil, nil, 240
+    IsMouseButtonDown = function() return held end
+    local function window(x, y, w, h, scale)
+        local f = CreateFrame("Frame")
+        f.x = x
+        function f:GetRect() return self.x, y, w, h end
+        function f:GetEffectiveScale() return scale or 1 end
+        function f:GetNumPoints() return 1 end
+        function f:GetPoint() return "TOPLEFT", TradeFrame, "TOPRIGHT" end
+        return f
+    end
+    UIParent = window(0, 0, 1600, 900)
+    local tradeX, screenWidth, offset = 500, 1600
+    function UIParent:GetRect() return 0, 0, screenWidth, 900 end
+    function TradeFrame:GetRect() return tradeX, 250, 340, 500 end
+    local addon = window(841, 250, 290, 500)
+    local popup = window(1682, 1200, 500, 300, 0.5)
+    local unsafe = window(0, 0, 900, 900)
+    function unsafe:IsForbidden() return true end
+    function unsafe:GetRect() error("forbidden geometry") end
+    local tooltip = window(841, 250, 420, 500)
+    function tooltip:GetFrameStrata() return "TOOLTIP" end
+    function TradeFrame:GetChildren() return panel, addon end
+    local scans, extra = 0, nil
+    function UIParent:GetNumChildren() return extra and 5 or 4 end
+    function UIParent:GetChildren()
+        scans = scans + 1
+        -- The outermost window may have been created before the one beside TradeFrame.
+        if extra then return TradeFrame, unsafe, tooltip, extra, popup end
+        return TradeFrame, unsafe, tooltip, popup
+    end
+    function panel:GetHeight() return height end
+    function panel:SetPoint(point, relative, anchor, x, y)
+        assert(point == "TOPLEFT" and relative == TradeFrame and anchor == "TOPRIGHT")
+        offset, left, top, moves = x, tradeX + 340 + x, 750 + y, moves + 1
+    end
+    local function tick()
+        panel.scripts.OnUpdate(panel, 0.6)
+        left = tradeX + 340 + offset
+    end
+    popup:Hide()
+    panel:Hide()
+    W:RefreshTradeUI()
+    assert(left == 1139 and top == 732, "prefer the neighbour's right edge over a free left side")
+    local stable = moves
+    tick()
+    assert(moves == stable, "a stationary panel must not be reanchored")
+    assert(scans == 1, "reuse the top-level list while its membership is stable")
+    addon:Hide()
+    held = true
+    tick()
+    held, combat = false, true
+    tick()
+    assert(moves == stable, "do not move a secure button during a click or combat")
+    combat = false
+    tick()
+    assert(left == 848 and top == 732, "return to the original dock when clear")
+    tradeX = 30
+    popup.x = 742
+    popup:Show()
+    tick()
+    assert(left == 629 and top == 732, "dock right of the late scaled popup before trying below")
+    extra = window(630, 250, 210, 500)
+    function extra:GetPoint() return "TOPLEFT", popup, "TOPRIGHT" end
+    addon:Show()
+    tick()
+    assert(left == 1139 and top == 732, "walk all three adjacent windows regardless of creation order")
+    extra:Hide()
+    addon:Hide()
+    tick()
+    assert(left == 629, "close the gap when outer windows hide")
+    extra:Show()
+    function extra:GetPoint() return "TOPLEFT", UIParent, "BOTTOMLEFT" end
+    tick()
+    assert(left == 848, "detect a fixed anonymous window beside another popup by its position")
+    extra.x = 550
+    tick()
+    assert(left == 768, "partially overlapping panels must use the farthest occupied edge")
+    extra.x = 1100
+    tick()
+    assert(left == 629, "stop at the first free space, ignoring distant windows")
+    extra:Hide()
+    screenWidth = 900
+    tick()
+    assert(left == 378 and top <= 600 and top >= height, "stack below when neither side has room")
+    screenWidth = 1600
+    height = 680
+    tick()
+    assert(left == 629 and top >= height and top <= 900, "tall panel stays in the next column")
+    extra.x = 630
+    extra:Show()
+    addon:Show()
+    tradeX = 500
+    popup.x = 2264
+    tick()
+    assert(left + panel:GetWidth() <= tradeX, "use the free left side when the right column cannot fit")
+    addon:Hide()
+    popup:Hide()
+    tradeX = 1200
+    tick()
+    assert(left >= 0 and left + panel:GetWidth() <= tradeX, "avoid clamping over trade near screen edge")
+    tradeX, height = 30, 240
+    extra.x = 371
+    tick()
+    assert(scans == 2 and left == 589, "a moved popup needs a new column")
+    extra = window(371, 0, 1229, 900)
+    panel:Hide()
+    W:RefreshTradeUI()
+    assert(scans == 3 and left >= 370, "even a crowded screen must keep trade slots accessible")
+    UIParent, IsMouseButtonDown = root, mouse
+    TradeFrame.GetRect, TradeFrame.GetChildren = nil, nil
+    panel.GetHeight, panel.SetPoint = nil, nil
+    panel:Hide()
+    W:RefreshTradeUI()
+end
 local surfaces = upvalue(G.UI.RefreshTheme, "themedSurfaces")
 local buttons = upvalue(G.UI.RefreshTheme, "themedButtons")
 assert(surfaces[panel].role == "compact" and surfaces[enchants].role == "card")
