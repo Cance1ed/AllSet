@@ -27,7 +27,7 @@ local sections = {
     } },
     { title = "通用设置", right = true, y = 284, height = 226, options = {
         { key = "showPlayerModels", name = "3D 人物预览", description = "在附魔、配装和幻化试衣镜中显示角色模型。" },
-        { key = "auctionSearchEnabled", name = "拍卖行扫描与搜索", description = "需要 Auctionator，关闭后仍可使用本地清单。" },
+        { key = "auctionSearchEnabled", name = "拍卖行扫描与搜索", description = "支持游戏原生全量扫描，快扫和采购搜索需要 Auctionator。" },
         { key = "compactItemStats", name = "装备绿字简写", description = "仅简写已识别的简体中文常驻属性。" },
         { key = "versionNotices", name = "新版本提醒", description = "与公会和队友交换版本号，发现新版时仅提醒自己。" },
     } },
