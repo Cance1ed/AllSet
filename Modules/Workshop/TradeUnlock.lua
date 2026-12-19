@@ -117,15 +117,139 @@ local function CardButton(card, kind, existing)
     return b
 end
 
+-- Trade addons use both TradeFrame children and independent UIParent windows.
+-- Read their bounds in our panel's units, but never anchor to another addon.
+local GAP, TOP_OFFSET, EDGE_TOLERANCE = 8, -18, 24
+local function DockRect(frame, scale)
+    local x, y, w, h = frame:GetRect()
+    if Workshop.IsSecret(x) or Workshop.IsSecret(y) or Workshop.IsSecret(w) or Workshop.IsSecret(h)
+        or not (x and y and w and h) or w <= 0 or h <= 0 then return end
+    local ratio = frame:GetEffectiveScale() / scale
+    return {l = x * ratio, r = (x + w) * ratio, b = y * ratio, t = (y + h) * ratio}
+end
+
+local function NeighbourRect(f, child, scale, trade, screen)
+    if f == panel or f == TradeFrame or f == GameTooltip or (f.IsForbidden and f:IsForbidden())
+        or not f:IsVisible() or f:GetFrameStrata() == "TOOLTIP" or f:GetEffectiveAlpha() == 0 then return end
+    local attached = child
+    if not attached then
+        for i = 1, f:GetNumPoints() do
+            local _, relative = f:GetPoint(i)
+            if relative == panel then return end
+            if relative == TradeFrame then attached = true end
+        end
+    end
+    local box = DockRect(f, scale)
+    if not box or box.r - box.l < 24 or box.t - box.b < 24 then return end
+    if box.l >= trade.l - GAP and box.r <= trade.r + GAP and box.b >= trade.b - GAP and box.t <= trade.t + GAP then return end
+    if box.r - box.l >= screen.r - screen.l - GAP and box.t - box.b >= screen.t - screen.b - GAP then return end
+    -- Fixed popups can use absolute coordinates or anchor to a different addon.
+    -- Only consider these if they actually sit on the growing trade column.
+    if not attached and not (f.IsMouseEnabled and f:IsMouseEnabled() and (f:IsMovable() or f:IsToplevel())) then
+        if box.l < trade.r - EDGE_TOLERANCE then return end
+        box.edgeOnly = true
+    end
+    return box
+end
+
+local function LeftToRight(a, b) return a.l < b.l end
+
+local rootChildren
+local function TradeDockOffset(w, h)
+    local scale = panel:GetEffectiveScale()
+    local trade, screen = DockRect(TradeFrame, scale), DockRect(UIParent, scale)
+    if not trade or not screen then return GAP, TOP_OFFSET end
+    local candidates = {}
+    local function collect(children, child)
+        for _, f in ipairs(children) do
+            -- A restricted or custom frame must never break the trade actions.
+            local ok, box = pcall(NeighbourRect, f, child, scale, trade, screen)
+            if ok and box then candidates[#candidates + 1] = box end
+        end
+    end
+    -- Cache membership only. A hidden popup can become visible or move at any time.
+    if not panel:IsShown() or not rootChildren or #rootChildren ~= UIParent:GetNumChildren() then
+        rootChildren = {UIParent:GetChildren()}
+    end
+    collect({TradeFrame:GetChildren()}, true)
+    collect(rootChildren, false)
+
+    local min, max = math.min, math.max
+    local function overlap(box, x, y)
+        return max(0, min(x + w, box.r + GAP) - max(x, box.l - GAP))
+             * max(0, min(y, box.t + GAP) - max(y - h, box.b - GAP))
+    end
+    local function clampTop(y)
+        return min(screen.t - GAP, max(y, screen.b + GAP + h))
+    end
+    -- Sweep from the trade edge to the first gap wide enough for the panel.
+    -- Sorting by position handles overlapping columns and arbitrary creation order.
+    local right, left, top = max(screen.l, trade.r) + GAP, trade.l - GAP - w, clampTop(trade.t + TOP_OFFSET)
+    local column, neighbours = right, {}
+    table.sort(candidates, LeftToRight)
+    for _, box in ipairs(candidates) do
+        if not box.edgeOnly or box.l <= column - GAP + EDGE_TOLERANCE then
+            neighbours[#neighbours + 1] = box
+            if overlap(box, column, top) > 0 then column = box.r + GAP end
+        end
+    end
+    if column + w <= screen.r - GAP then return column - trade.r, top - trade.t end
+
+    -- Keep the native trade slots clear first. In a crowded UI choose the
+    -- smallest remaining overlap, using the preferred dock order to break ties.
+    local bestX, bestY, tradeArea, otherArea
+    local function try(x, y)
+        x = max(screen.l + GAP, min(x, screen.r - GAP - w))
+        y = clampTop(y)
+        local native, other = overlap(trade, x, y), 0
+        for _, box in ipairs(neighbours) do other = other + overlap(box, x, y) end
+        if not tradeArea or native < tradeArea or (native == tradeArea and other < otherArea) then
+            bestX, bestY, tradeArea, otherArea = x - trade.r, y - trade.t, native, other
+        end
+        return native == 0 and other == 0
+    end
+    if try(right, top) or try(left, top) then return bestX, bestY end
+    for _, box in ipairs(neighbours) do
+        if box.r > right - GAP and box.l < right + w + GAP
+            and (try(right, box.b - GAP) or try(right, box.t + GAP + h)) then return bestX, bestY end
+        if box.r > left - GAP and box.l < left + w + GAP
+            and (try(left, box.b - GAP) or try(left, box.t + GAP + h)) then return bestX, bestY end
+    end
+    if try(trade.l, trade.b - GAP) or try(trade.l, trade.t + GAP + h) then return bestX, bestY end
+    for _, box in ipairs(neighbours) do
+        if box.t > top - h - GAP and box.b < top + GAP
+            and (try(box.r + GAP, top) or try(box.l - GAP - w, top)) then break end
+    end
+    return bestX, bestY
+end
+
+local dockX, dockY, dockElapsed = GAP, TOP_OFFSET, 0
+local function DockTradePanel()
+    if InCombatLockdown() or (panel:IsShown() and (IsMouseButtonDown("LeftButton") or IsMouseButtonDown("RightButton"))) then return end
+    local x, y = TradeDockOffset(panel:GetWidth(), panel:GetHeight())
+    if math.abs(x - dockX) < 0.5 and math.abs(y - dockY) < 0.5 then return end
+    panel:ClearAllPoints()
+    panel:SetPoint("TOPLEFT", TradeFrame, "TOPRIGHT", x, y)
+    dockX, dockY = x, y
+end
+
 local function BuildTradePanel()
     if panel then return end
     panel = CreateFrame("Frame", "AllSetWorkshopTradePanel", TradeFrame, "SecureHandlerStateTemplate")
     panel:SetWidth(NARROW_WIDTH)
     panel:SetClampedToScreen(true)
     panel:EnableMouse(true)
-    panel:SetPoint("TOPLEFT", TradeFrame, "TOPRIGHT", 8, -18)
+    panel:SetPoint("TOPLEFT", TradeFrame, "TOPRIGHT", dockX, dockY)
     panel:SetFrameStrata("HIGH")
     panel:Hide()
+    panel:HookScript("OnHide", function() rootChildren, dockElapsed = nil, 0 end)
+    -- Only ticks while visible. A neighbour can open or close without a trade event.
+    panel:SetScript("OnUpdate", function(_, elapsed)
+        dockElapsed = dockElapsed + elapsed
+        if dockElapsed < 0.4 then return end
+        dockElapsed = 0
+        DockTradePanel()
+    end)
     panel.bg = UI.Crisp(panel:CreateTexture(nil, "BACKGROUND"))
     panel.bg:SetAllPoints()
     UI.AddBorder(panel)
@@ -514,6 +638,7 @@ function Workshop:RefreshTradeUI()
         return
     end
 
+    local oldWidth, oldHeight = panel:GetWidth(), panel:GetHeight()
     panel:SetWidth(showEnchant and self.TRADE_ENCHANT_WIDTH or NARROW_WIDTH)
     local yOffset = -50
     local function LayoutCard(card, visible, height)
@@ -532,6 +657,9 @@ function Workshop:RefreshTradeUI()
         yOffset = yOffset - self:LayoutTradeEnchant(panel, slot7, yOffset) - 8
     end
     panel:SetHeight(-yOffset + INSET - 8)
+    if not panel:IsShown() or oldWidth ~= panel:GetWidth() or oldHeight ~= panel:GetHeight() then
+        DockTradePanel()
+    end
     panel:Show()
 end
 

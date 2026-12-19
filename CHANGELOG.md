@@ -1,3 +1,19 @@
+# All Set 2.5.12
+
+## 中文
+
+- 交易助手会自动识别交易窗口旁的可见面板，优先贴在最右侧。右边放不下时，会尝试左侧或上下空位，尽量留出交易物品和确认按钮的位置。
+- 其他面板打开、收起或移动时，助手会跟着调整。交易附魔、开锁、发水和发糖共用这套布局，无需配置插件名单。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- The trade helper detects visible panels beside the trade window and docks to their right. If space runs out, it looks for room on the left, above or below to keep trade slots and buttons accessible.
+- The helper adjusts when nearby panels open, close or move. Enchanting, lockpicking, water and Healthstone trades all use the same layout without an addon list.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.11
 
 ## 中文
