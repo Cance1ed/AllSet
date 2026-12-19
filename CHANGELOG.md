@@ -1,3 +1,19 @@
+# All Set 2.5.14
+
+## 中文
+
+- 修复随身工坊交易侧栏偶尔被挤到屏幕另一端的问题。侧栏会贴近交易框，旁边已有其他交易面板时，优先排在它们右侧。
+- 顶部悬浮条挡住侧栏时，优先上下错开。右侧面板过多时，会在交易框附近寻找空位，尽量不遮挡交易物品和确认按钮。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Fixed the Workshop trade panel sometimes jumping to the far side of the screen. It now stays close to the trade window and docks to the right of adjacent trade panels when space allows.
+- The panel moves vertically to clear floating bars. If the row gets too long, it looks for a nearby spot that keeps trade slots and buttons accessible.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.13
 
 ## 中文
