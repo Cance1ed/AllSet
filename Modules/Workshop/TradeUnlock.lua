@@ -120,6 +120,9 @@ end
 -- Trade addons use both TradeFrame children and independent UIParent windows.
 -- Read their bounds in our panel's units, but never anchor to another addon.
 local GAP, TOP_OFFSET, EDGE_TOLERANCE = 8, -18, 24
+-- Leave room for a wide trade popup or several adjacent side panels, but
+-- never follow a HUD container or a chain of windows across a wide screen.
+local MAX_POPUP_WIDTH, MAX_DOCK_SPAN = 2 * NARROW_WIDTH, 3 * NARROW_WIDTH
 local function DockRect(frame, scale)
     local x, y, w, h = frame:GetRect()
     if Workshop.IsSecret(x) or Workshop.IsSecret(y) or Workshop.IsSecret(w) or Workshop.IsSecret(h)
@@ -140,7 +143,7 @@ local function NeighbourRect(f, child, scale, trade, screen)
         end
     end
     local box = DockRect(f, scale)
-    if not box or box.r - box.l < 24 or box.t - box.b < 24 then return end
+    if not box or box.r - box.l < 24 or box.t - box.b < 24 or box.r - box.l > MAX_POPUP_WIDTH then return end
     if box.l >= trade.l - GAP and box.r <= trade.r + GAP and box.b >= trade.b - GAP and box.t <= trade.t + GAP then return end
     if box.r - box.l >= screen.r - screen.l - GAP and box.t - box.b >= screen.t - screen.b - GAP then return end
     -- Fixed popups can use absolute coordinates or anchor to a different addon.
@@ -185,21 +188,24 @@ local function TradeDockOffset(w, h)
     -- Sweep from the trade edge to the first gap wide enough for the panel.
     -- Sorting by position handles overlapping columns and arbitrary creation order.
     local right, left, top = max(screen.l, trade.r) + GAP, trade.l - GAP - w, clampTop(trade.t + TOP_OFFSET)
+    local maxX = min(screen.r - GAP - w, right + MAX_DOCK_SPAN)
     local column, neighbours = right, {}
     table.sort(candidates, LeftToRight)
     for _, box in ipairs(candidates) do
-        if not box.edgeOnly or box.l <= column - GAP + EDGE_TOLERANCE then
+        -- A detached movable window can obstruct a position, but only a
+        -- contiguous neighbour is allowed to extend the row to the right.
+        local adjacent = box.l <= column - GAP + EDGE_TOLERANCE
+        if adjacent or not box.edgeOnly then
             neighbours[#neighbours + 1] = box
-            if overlap(box, column, top) > 0 then column = box.r + GAP end
+            if adjacent and overlap(box, column, top) > 0 then column = box.r + GAP end
         end
     end
-    if column + w <= screen.r - GAP then return column - trade.r, top - trade.t end
 
     -- Keep the native trade slots clear first. In a crowded UI choose the
     -- smallest remaining overlap, using the preferred dock order to break ties.
     local bestX, bestY, tradeArea, otherArea
     local function try(x, y)
-        x = max(screen.l + GAP, min(x, screen.r - GAP - w))
+        x = max(screen.l + GAP, min(x, maxX))
         y = clampTop(y)
         local native, other = overlap(trade, x, y), 0
         for _, box in ipairs(neighbours) do other = other + overlap(box, x, y) end
@@ -207,6 +213,14 @@ local function TradeDockOffset(w, h)
             bestX, bestY, tradeArea, otherArea = x - trade.r, y - trade.t, native, other
         end
         return native == 0 and other == 0
+    end
+    -- Clear a floating bar above/below the dock without losing the column.
+    if column <= maxX then
+        if try(column, top) then return bestX, bestY end
+        for _, box in ipairs(neighbours) do
+            if overlap(box, column, top) > 0
+                and (try(column, box.b - GAP) or try(column, box.t + GAP + h)) then return bestX, bestY end
+        end
     end
     if try(right, top) or try(left, top) then return bestX, bestY end
     for _, box in ipairs(neighbours) do

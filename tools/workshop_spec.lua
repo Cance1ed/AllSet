@@ -334,6 +334,49 @@ do
     panel:Hide()
     W:RefreshTradeUI()
     assert(scans == 3 and left >= 370, "even a crowded screen must keep trade slots accessible")
+
+    -- Compact lockbox card at the left edge on a wide screen. A visible
+    -- frame can be a layout container with no painted content of its own.
+    tradeX, screenWidth, height = 0, 2229, 154
+    panel:SetWidth(292)
+    local function floating(x, y, w, h)
+        local f = window(x, y, w, h)
+        function f:GetPoint() return "TOPLEFT", UIParent, "TOPLEFT" end
+        function f:IsMouseEnabled() return true end
+        function f:IsMovable() return true end
+        return f
+    end
+    local container = window(344, 380, 1415, 380)
+    function container:GetPoint() return "TOPLEFT", UIParent, "TOPLEFT" end
+    local bar = floating(624, 710, 462, 84)
+    local middle, outer = floating(1150, 410, 300, 390), floating(1450, 410, 309, 390)
+    local neighbour = floating(348, 300, 220, 450)
+    function UIParent:GetNumChildren() return 6 end
+    function UIParent:GetChildren() return TradeFrame, container, outer, middle, bar, neighbour end
+    bar:Hide()
+    neighbour:Hide()
+    tick()
+    assert(left == 348 and top == 732, "a wide layout layer must not push the card across the screen: " .. left)
+    container:Hide()
+    bar:Show()
+    tick()
+    assert(left == 348 and top == 702, "clear a detached HUD strip vertically without following it across the screen")
+    neighbour:Show()
+    tick()
+    assert(left == 576 and top == 702, "stay beside a real trade neighbour even with an unrelated strip above")
+    bar:Hide()
+    tick()
+    assert(left == 576 and top == 732, "return to the usual height when the strip disappears")
+    neighbour:Hide()
+    tick()
+    assert(left == 348 and top == 732, "restore the eight-unit gap after the neighbour closes")
+
+    local a, b = window(344, 380, 360, 380), window(712, 380, 360, 380)
+    local c, d = window(1080, 380, 360, 380), window(1448, 380, 310, 380)
+    function UIParent:GetNumChildren() return 5 end
+    function UIParent:GetChildren() return TradeFrame, d, c, b, a end
+    tick()
+    assert(left == 348 and top == 372, "use nearby space below a long row instead of crossing the screen")
     UIParent, IsMouseButtonDown = root, mouse
     TradeFrame.GetRect, TradeFrame.GetChildren = nil, nil
     panel.GetHeight, panel.SetPoint = nil, nil
