@@ -348,7 +348,7 @@ function G.ScanTooltipStatsFallback(link, equipped)
 end
 
 -- Resolve full item data (across ALL levels 1-60, never discarding higher-level items!)
-local function ResolveOffer(entry)
+local function ResolveOffer(entry, finalAttempt)
     local baseName, _, quality, ilvl, minLevel, _, _, _, _, icon, _, classID, subClassID, bindType = C_Item.GetItemInfo(entry.link)
     local id = entry.id or C_Item.GetItemInfoInstant(entry.link)
     if not baseName then
@@ -358,7 +358,7 @@ local function ResolveOffer(entry)
     if bindType == 1 then return true end -- Bind on Pickup cannot be bought
 
     local rawStats = C_Item.GetItemStats(entry.link)
-    if not rawStats then return false end
+    if not rawStats and not finalAttempt then return false end
 
     local stats = G.NormalizeStats(rawStats)
     if (not stats or (G.IsStatlessArmor and G.IsStatlessArmor(stats))) and G.ScanTooltipStatsFallback then
@@ -370,7 +370,8 @@ local function ResolveOffer(entry)
             end
         end
     end
-    if not stats then return true end
+    -- Effect-only items (e.g. librams) can have a valid item link but no
+    -- numeric attributes. Keep the listing for manual selection.
 
     local displayName = entry.link:match("|h%[(.-)%]|h")
     if not displayName or displayName == "" then
@@ -391,7 +392,7 @@ local function ResolveOffer(entry)
     entry.icon = icon or entry.icon
     entry.classID = classID or entry.classID
     entry.subClassID = subClassID or entry.subClassID
-    entry.stats = stats
+    entry.stats = stats or {}
     entry.classes = allowedClasses
     entry.twoHand = (entry.loc == "2HWEAPON")
     entry.offWeapon = (entry.loc == "WEAPON" or entry.loc == "WEAPONOFFHAND")
@@ -445,7 +446,7 @@ local function EnrichRawOffers(token, rawOffers, consumables, scannedAt, totalRo
 
         while index <= #queue do
             local offer = queue[index]
-            if ResolveOffer(offer) then
+            if ResolveOffer(offer, attempt >= 4) then
                 if offer.resolved then
                     MergeIntoCatalog(catalog, offer)
                 end
@@ -770,6 +771,62 @@ local function GetCachedBrowseItemName(itemKey)
     return nil
 end
 
+-- A browse scan has prices but no auction links. Only reconstruct an offer
+-- when a single unsuffixed key agrees with the client's base item data.
+local function AddBrowseGear(db, prices, live)
+    if not G.IsModuleEnabled("gear") then return end
+    local queue = {}
+    for id, rec in pairs(live) do
+        if rec.totalCount == 1 and rec.fixedKey and not rec.inCatalog then
+            queue[#queue + 1] = id
+        end
+    end
+    if #queue == 0 then return end
+    local token, index, pass, added = generation, 1, 0, 0
+    local retry = {}
+    local function step()
+        if token ~= generation or AllSetGlobalDB ~= db or db.browsePrices ~= prices
+            or not G.IsModuleEnabled("gear") then return end
+        local start = debugprofilestop and debugprofilestop()
+        for _ = 1, 32 do
+            local id = queue[index]
+            if not id then break end
+            index = index + 1
+            local rec = live[id]
+            local name, link = C_Item.GetItemInfo(id)
+            local liveName = rec.fixedName or GetCachedBrowseItemName(rec.fixedKey)
+            if not name or not link or not liveName then
+                if pass == 0 and not name then C_Item.RequestLoadItemDataByID(id) end
+                retry[#retry + 1] = id
+            elseif name == liveName and prices[id] then
+                local level = tonumber(rec.fixedKey.itemLevel) or 0
+                local _, _, _, inv, icon, class, sub = C_Item.GetItemInfoInstant(link)
+                local entry = {id=id, link=link, loc=INVTYPE_TO_LOC[inv], icon=icon, classID=class,
+                    subClassID=sub, price=rec.minPrice, qty=rec.qty}
+                if entry.loc and not ResolveOffer(entry, pass >= 3) then
+                    retry[#retry + 1] = id
+                elseif entry.resolved and entry.name == name and (level == 0 or entry.ilvl == level) then
+                    -- Browse gives us the minimum, not the price of a second copy.
+                    local key = ("%d:%s:%d"):format(id, name, entry.reqLevel)
+                    db.items[key] = G.NewAuctionGearItem(entry, key, entry.price, entry.qty)
+                    added = added + 1
+                end
+            end
+            if start and debugprofilestop() - start >= 3 then break end
+        end
+        if index <= #queue then
+            C_Timer.After(0, step)
+        elseif #retry > 0 and pass < 3 then
+            queue, retry, index, pass = retry, {}, 1, pass + 1
+            C_Timer.After(0.4, step)
+        elseif added > 0 then
+            G.Rank()
+            if G.RefreshUI then G.RefreshUI() end
+        end
+    end
+    C_Timer.After(0, step)
+end
+
 local function ImportIncrementalScan(rawScan)
     if type(rawScan) ~= "table" then
         incScanActive = false
@@ -835,6 +892,9 @@ local function ImportIncrementalScan(rawScan)
                     end
 
                     local liveName = GetCachedBrowseItemName(key)
+                    if (key.itemSuffix or 0) == 0 then
+                        idRec.fixedKey, idRec.fixedName = key, liveName
+                    end
                     if liveName then
                         equipRowsNamed = equipRowsNamed + 1
                         idRec.namedCount = idRec.namedCount + 1
@@ -863,8 +923,10 @@ local function ImportIncrementalScan(rawScan)
 
     for k, item in pairs(gdb.items) do
         if type(item) == "table" and item.id then
+            local idRec = liveEquipByID[item.id]
             local exactKey = item.name and (tostring(item.id) .. ":" .. item.name) or nil
             local exact = exactKey and liveEquipByExact[exactKey] or nil
+            if idRec and (exact or not canPrune or not idRec.allNamed) then idRec.inCatalog = true end
             if exact then
                 item.price = exact.price
                 item.qty = exact.qty
@@ -873,7 +935,6 @@ local function ImportIncrementalScan(rawScan)
                 end
                 updatedGear = updatedGear + 1
             elseif canPrune then
-                local idRec = liveEquipByID[item.id]
                 if not idRec then
                     -- Entire itemID has zero active auctions right now
                     toPrune[#toPrune + 1] = k
@@ -894,6 +955,7 @@ local function ImportIncrementalScan(rawScan)
     gdb.consumablesScannedAt = now
     gdb.browsePrices = browsePrices
     gdb.browseScannedAt = now
+    AddBrowseGear(gdb, browsePrices, liveEquipByID)
     if canPrune then
         gdb.gearVerifiedAt = now
     end
@@ -915,9 +977,20 @@ local function ImportIncrementalScan(rawScan)
     end
 end
 
+-- Native replication can refresh the gear catalog independently. Shopping
+-- and bulk searches still use the separate Auctionator capability check.
+function G.GetAuctionScanBlock()
+    if AllSetDB and AllSetDB.auctionSearchEnabled == false then
+        return "拍卖行功能已关闭，可在「设置」重新开启。"
+    end
+    if C_AuctionHouse and C_AuctionHouse.ReplicateItems and C_AuctionHouse.GetNumReplicateItems
+        and C_AuctionHouse.GetReplicateItemInfo and C_AuctionHouse.GetReplicateItemLink then return end
+    return G.GetAuctionFeatureBlock()
+end
+
 local hookedAH = nil
 local function OnReplicateItemsRequested()
-    if G.GetAuctionFeatureBlock() then return end
+    if G.GetAuctionScanBlock() then return end
     local now = time()
     lastReplicateTime = now
     if AllSetGlobalDB then
@@ -947,7 +1020,7 @@ local function OnReplicateItemsRequested()
             end
             local elapsed = math.max(1, time() - (waitStartedAt or now))
             local pct = math.min(0.18, 0.05 + elapsed * 0.0015)
-            SetStatus(("等待服务器响应 %ds（若只看材料/补给可直接点 Auctionator 完整扫描）"):format(elapsed), pct, true)
+            SetStatus(("等待服务器响应 %ds"):format(elapsed), pct, true)
         end)
     end
 
@@ -963,7 +1036,7 @@ local function OnReplicateItemsRequested()
             replicatePhase = nil
             G.scanInProgress = false
             G.scanProgress = 0
-            SetStatus("全量明细请求超时（可改用快速扫行情）", 0, true)
+            SetStatus("全量明细请求超时，请稍后重试", 0, true)
         end)
     end
 end
@@ -1046,7 +1119,7 @@ CaptureNativeReplicateScan = function()
                 local loc = invType and INVTYPE_TO_LOC[invType] or nil
                 if loc then
                     RecordEquipmentOffer(rawOffers, link, itemID, loc, icon, classID, subClassID, level, levelType, buyout / count, count)
-                    RecordBrowsePrice(browsePrices, itemID, buyout / count, count)
+                    -- The initial read already counted this listing before waiting for its link.
                 end
             elseif itemID and itemID > 0 then
                 stillDeferred[#stillDeferred + 1] = rIdx
@@ -1126,7 +1199,7 @@ end
 
 -- Check whether a fast IncrementalScan, full Replicate scan, or unread memory buffer import can be triggered
 function G.GetScanButtonState()
-    if not G.scanInProgress and G.GetAuctionFeatureBlock() then
+    if not G.scanInProgress and G.GetAuctionScanBlock() then
         return true, "扫描拍卖行", "auction_unavailable"
     end
     if replicatePhase == "waiting" then
@@ -1187,7 +1260,7 @@ end
 
 function G.StartScan(preferMode)
     local canScan, reason, mode = G.GetScanButtonState()
-    local blocked = G.GetAuctionFeatureBlock()
+    local blocked = G.GetAuctionScanBlock()
     if blocked and mode ~= "cancel_wait" then
         if G.Toast then G.Toast(blocked, "warn") end
         return false
@@ -1203,7 +1276,7 @@ function G.StartScan(preferMode)
         G.scanProgress = 0
         SetStatus(nil, 0, true)
         if G.Toast then
-            G.Toast("已取消慢速全量等待；再次点击可使用 5-15 秒「快速扫行情」", "ok")
+            G.Toast("已取消等待全量拍卖明细", "ok")
         end
         return true
     end
@@ -1412,7 +1485,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         end
 
         function eventFrame:ReceiveEvent(ev, data)
-            if G.GetAuctionFeatureBlock() and not G.scanInProgress then return end
+            if G.GetAuctionScanBlock() and not G.scanInProgress then return end
             if fullEvents and ev == fullEvents.ScanStart then
                 CancelWaitWatchdog()
                 generation = generation + 1
@@ -1518,7 +1591,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
             SetStatus("拍卖行已关闭", 0, true)
         end
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
-        if G.GetAuctionFeatureBlock() and not G.scanInProgress then return end
+        if G.GetAuctionScanBlock() and not G.scanInProgress then return end
         -- CRITICAL: Calling GetReplicateItemInfo / GetReplicateItemLink / RequestLoadItemDataByID on uncached
         -- items causes WoW to fire REPLICATE_ITEM_LIST_UPDATE repeatedly! Ignore all secondary notifications
         -- once we are already reading/enriching OR have already captured the current 15-min replicate batch.

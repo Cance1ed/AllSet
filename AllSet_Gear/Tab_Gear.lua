@@ -60,7 +60,7 @@ end
 
 function M.CheckPlan()
     local count = 0
-    for _, row in ipairs(G.GetFilteredCandidates(0, ui.search:GetText())) do
+    for _, row in ipairs(G.GetFilteredCandidates(0, ui.search:GetText(), true)) do
         if not row.retained then
             G.CheckGearPlanSlot(row.slotIndex, true)
             count = count + 1
@@ -349,7 +349,7 @@ function M.Build(page)
         UI.ShowDropdown(self, entries, 152, "TOPRIGHT")
     end)
 
-    ui.search = UI.MakeGlassInput(head, "搜索装备、类型或部位…")
+    ui.search = UI.MakeGlassInput(head, "搜装备、ID、部位或类型…")
     ui.search:SetSize(156, 24)
     ui.search:SetPoint("RIGHT", ui.sortBtn, "LEFT", -8, 0)
     ui.search:SetScript("OnTextChanged", function(self)
@@ -411,8 +411,8 @@ function M.Build(page)
         r.check = UI.MakeCheck(r, 18, function(_, checked)
             local c = r._cand
             if c and c.item then
-                if c.retained then return end
-                if selectedSlot > 0 and checked then G.PickGearCandidate(c)
+                if c.retained or c.needsMainHand then return end
+                if r._choice and checked then G.PickGearCandidate(c)
                 else G.CheckGearPlanSlot(c.slotIndex, checked) end
                 G.RefreshUI()
             end
@@ -464,15 +464,17 @@ function M.Build(page)
                 ChatEdit_InsertLink(c.item.link)
                 return
             end
-            if selectedSlot > 0 and btn == "RightButton" then
+            if r._choice and btn == "RightButton" then
                 local qty = G.GetPlanSlotQty(c.slotIndex, c.item)
                 G.SearchSingleItem(c.item, qty > 1 and qty or nil)
+            elseif c.needsMainHand then
+                G.Toast("当前使用双手武器，请先配好单手主手，或点击「单买」。", "warn")
             elseif not c.retained then r.check:Toggle() end
         end)
         r.buyBtn:SetScript("OnClick", function()
             local c = r._cand
             if not c then return end
-            if selectedSlot == 0 then OpenSlot(c.slotIndex)
+            if not r._choice then OpenSlot(c.slotIndex)
             else
                 local qty = G.GetPlanSlotQty(c.slotIndex, c.item)
                 G.SearchSingleItem(c.item, qty > 1 and qty or nil)
@@ -573,11 +575,17 @@ function M.Refresh()
     ui.ovBtn.title:SetText(selectedSlot > 0 and "← 全部部位" or "角色装备面板")
     ui.back.label:SetText(selectedSlot == 0 and "查看清单" or "返回总览")
     ui.back:SetKind(selectedSlot == 0 and "subtle" or "primary")
-    ui.sortBtn:SetShown(selectedSlot > 0)
+    local query = strtrim(ui.search:GetText() or "")
+    local searching = query ~= ""
+    local choosing = selectedSlot > 0 or searching
+    ui.swOnlyUp:SetShown(not searching)
+    ui.lblOnlyUp:SetShown(not searching)
+    ui.swHideLow:ClearAllPoints()
+    ui.swHideLow:SetPoint("RIGHT", searching and ui.resetFilterBtn or ui.lblOnlyUp, "LEFT", -12, 0)
+    ui.sortBtn:SetShown(choosing)
     ui.search:ClearAllPoints()
-    ui.search:SetPoint("RIGHT", selectedSlot > 0 and ui.sortBtn or ui.back, "LEFT", -6, 0)
+    ui.search:SetPoint("RIGHT", choosing and ui.sortBtn or ui.back, "LEFT", -6, 0)
     -- Right Card Filtered Candidates
-    local query = ui.search:GetText() or ""
     local items = G.GetFilteredCandidates and G.GetFilteredCandidates(selectedSlot, query) or {}
     local gdb = G.GetCatalogDB and G.GetCatalogDB()
     local hasCatalog = gdb and gdb.items and next(gdb.items) ~= nil
@@ -585,7 +593,10 @@ function M.Refresh()
     local gearAgeSec = gearTs and math.max(0, time() - gearTs) or nil
     local gearAgeStr = G.ScanAge and G.ScanAge(gearTs) or nil
 
-    if selectedSlot == 0 then
+    if searching then
+        ui.mainTitle:SetText((G.slots[selectedSlot] or "全部部位") .. " · 拍卖行搜索")
+        ui.mainSub:SetText(("%d 件匹配 · 包含无提升和未评分装备"):format(#items))
+    elseif selectedSlot == 0 then
         ui.mainTitle:SetText("全身配装方案 · " .. (spec and spec.name or ""))
         local staleTag = ""
         if gearAgeStr then
@@ -604,15 +615,17 @@ function M.Refresh()
     if #items == 0 then
         if not hasCatalog then
             ui.emptyLabel:SetText("还没有拍卖行扫描缓存。\n\n请先与拍卖师对话，点击右上角「扫描拍卖行」即可分析全服装备升级！")
+        elseif searching then
+            ui.emptyLabel:SetText("没有匹配的在售装备。\n请检查部位、等级和筛选条件，或重新全量扫描。")
         else
-            ui.emptyLabel:SetText("当前筛选条件下没有匹配装备。\n可尝试放宽单件限价、关闭「仅看提升」或重新扫描拍卖行。")
+            ui.emptyLabel:SetText("当前筛选条件下没有匹配装备。\n可直接搜索名称或物品 ID，或关闭「仅看提升」查看部位候选。")
         end
         ui.emptyLabel:Show()
     else
         ui.emptyLabel:Hide()
     end
 
-    ui.columns.actionLabel:SetText(selectedSlot == 0 and "换选" or "操作")
+    ui.columns.actionLabel:SetText(choosing and "操作" or "换选")
     local visRows = VisibleRowCount()
     local maxOff = math.max(0, #items - visRows)
     ui.drawRows(scrollOffset, maxOff, function(offset)
@@ -626,6 +639,7 @@ function M.Refresh()
                 local cartItem = not c.retained and G.FindCartItem(it, c.slotIndex)
                 local inCart = cartItem and true or false
                 r._cand = c
+                r._choice = choosing
                 r._inCart = inCart
                 r:ClearAllPoints()
                 r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
@@ -642,10 +656,14 @@ function M.Refresh()
 
                 r.icon:SetItem(it.id, it.link, G.ItemTexture(it), it.quality, false)
                 local isRec = (G.chosen and G.chosen[c.slotIndex] == it)
-                local recTag = isRec and (" |c%s★ 推荐|r"):format(UI.HEX.gold) or ""
+                local worn = G.equipped and G.equipped[c.slotIndex]
+                local same = choosing and worn and it.id and worn.id == it.id and worn.name == it.name
+                local recTag = same and (" |c%s已穿戴|r"):format(UI.HEX.up)
+                    or (isRec and not c.unscored and (" |c%s★ 推荐|r"):format(UI.HEX.gold) or "")
                 local bisRk = G.GetPreBisRank and G.GetPreBisRank(it.id, spec) or nil
                 local bisTag = (bisRk and bisRk <= 3) and (" |c%s[P1 BIS#%d]|r"):format(UI.AccentHex(0.24), bisRk) or ""
-                local slotTag = selectedSlot == 0 and ("|c%s[%s]|r "):format(UI.HEX.dim, G.shortSlots[c.slotIndex] or "") or ""
+                local label = it.loc == "RELIC" and "圣物" or G.shortSlots[c.slotIndex]
+                local slotTag = selectedSlot == 0 and ("|c%s[%s]|r "):format(UI.HEX.dim, label or "") or ""
                 local subType = G.GetItemSubtypeLabel and G.GetItemSubtypeLabel(it) or ""
                 r.line1:SetText(("%s%s%s%s  |c%s%s · Lv%d|r"):format(
                     slotTag, UI.ColoredItemName(it), recTag, bisTag, UI.HEX.dim, subType, c.reqLevel or it.reqLevel or 1))
@@ -677,15 +695,21 @@ function M.Refresh()
                 else
                     gain = math.abs(c.delta) >= 0.05 and ("%+.1f"):format(c.delta) or "±0"
                 end
-                r.line2:SetText(("|c%s%s|r · 评分 %.1f  %s"):format(
-                    c.delta > 0 and UI.HEX.up or UI.HEX.dim, gain, c.score or 0, table.concat(pieces, " · ")))
+                if c.needsMainHand then
+                    r.line2:SetText("需搭配单手主手 · 当前可单买")
+                elseif c.unscored then
+                    r.line2:SetText("未评分 · 请查看物品效果，手动判断是否适用")
+                else
+                    r.line2:SetText(("|c%s%s|r · 评分 %.1f  %s"):format(
+                        c.delta > 0 and UI.HEX.up or UI.HEX.dim, gain, c.score or 0, table.concat(pieces, " · ")))
+                end
                 local qty = G.GetPlanSlotQty(c.slotIndex, it)
                 r.quantity:Bind(not c.retained and (c.slotIndex .. "/" .. (it.key or it.name)) or nil, qty)
                 local subtotal = G.GearShoppingCost(it, qty, (cartItem and cartItem.price) or c.price or it.price, it.second)
                 r.price:SetText(UI.Money(subtotal, true))
                 r.qty:SetText(("在售 %d"):format(it.qty or 1))
-                r.check:SetShown(not c.retained)
-                r.buyBtn.label:SetText(selectedSlot == 0 and "换选" or "单买")
+                r.check:SetShown(not c.retained and not c.needsMainHand)
+                r.buyBtn.label:SetText(choosing and "单买" or "换选")
                 if c.retained then
                     r.price:SetText("已装备")
                     r.qty:SetText("")
@@ -708,7 +732,7 @@ function M.Refresh()
             end
         end
         ui.footLeft:SetText(pageStr .. ageBadge)
-        ui.footRight:SetText(selectedSlot == 0 and "点击行勾选 · 换选查看候选" or "点击行选用或取消 · 右键单买")
+        ui.footRight:SetText(choosing and "点击行选用或取消 · 右键单买" or "点击行勾选 · 换选查看候选")
     end)
 end
 
