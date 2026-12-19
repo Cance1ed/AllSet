@@ -5,7 +5,7 @@
 ## Group: AllSet
 ## IconTexture: Interface\Icons\INV_Chest_Chain_04
 ## Notes: 屏幕中央提示当前目标或群怪仇恨，输入 /prep threat 调整。
-## Version: 2.5.13
+## Version: 2.5.14
 ## Dependencies: AllSet
 ## LoadOnDemand: 1
 
