@@ -1,3 +1,23 @@
+# All Set 2.5.13
+
+## 中文
+
+- 修复拍卖配装漏收新上架装备和纯特效装备的问题。快扫会补录可确认的固定属性装备，圣契、图腾和神像等无法计分的装备可手动选择。
+- 原搜索框支持名称、物品 ID、部位和类型。搜索时也能看到已穿戴、未评分和没有提升的在售候选，清空搜索后恢复原筛选。「全选推荐」只勾选方案中的装备。
+- 持双手武器且缺少合适的单手主手时，副手仍可搜索和单买。双持推荐会核对第二件的价格及装备唯一限制。
+- 支持使用游戏原生全量扫描更新拍卖配装。升级后建议在拍卖行全量扫描一次，补齐旧缓存缺少的装备明细。
+
+适用于魔兽世界无限服 1.60.1。快速扫描和采购搜索需要 Auctionator。
+
+## English
+
+- Fixed missing auction gear. Quick scans now add verified fixed-stat listings. Effect-only items such as librams, totems and idols remain available for manual selection even without a score.
+- Search by name, item ID, slot or type. Results include listings for equipped items, unscored gear and alternatives without a score gain. Clearing the search restores your filters. Select All still checks only the recommended outfit.
+- Off-hands remain searchable and can be bought separately when using a two-hander without a suitable main hand. Dual-wield recommendations check the second copy's price and unique-equip restrictions.
+- The built-in full auction scan can now refresh gear independently. Run a full scan once after updating to fill gaps in older catalogs.
+
+For WoW Forever 1.60.1. Quick scans and shopping searches require Auctionator.
+
 # All Set 2.5.12
 
 ## 中文

@@ -718,12 +718,14 @@ G.ReadEquippedGear = function() return {[8]=eqBelt, [1]=eqHead} end
 AllSetGlobalDB.items = {belt=belt, alt=alt, ring=ring, sword=sword, axe=axe}
 G.Rank()
 assert(not G.lists)
-local rows = G.GetFilteredCandidates(0, "腰")
+local rows = G.GetFilteredCandidates(0, "腰", true)
 assert(#rows == 1 and rows[1].item == belt and not G.lists)
+assert(#G.GetFilteredCandidates(0,"腰")==2 and #G.GetFilteredCandidates(0,"ring")==1)
 assert(#G.GetFilteredCandidates(8, "") == 2 and G.lists)
 assert(G.chosen[11] == ring and G.chosen[12] == ring and G.slotCost[12] == 200)
 db.onlyUpgrades = false
-assert(G.GetFilteredCandidates(0, "head")[1].retained)
+assert(G.GetFilteredCandidates(0, "head", true)[1].retained)
+assert(#G.GetFilteredCandidates(0, "head")==0,"a worn item without an offer is not a search result")
 db.onlyUpgrades = true
 db.cart = {belt={name="belt", kind="gear", slot=8, price=50, manual=true},
     old={name="old", kind="wardrobe",slot=1, price=5}}
@@ -845,6 +847,51 @@ local function checkNativeSlots(buttons)
     end
 end
 checkNativeSlots(gear.pdSlots)
+do
+    gear.search:SetText("belt")
+    G.Tabs.gear.Refresh()
+    assert(gear.rows[1]._cand.item==belt and gear.rows[1].buyBtn.label.text=="单买")
+    assert(not gear.swOnlyUp.shown and db.onlyUpgrades)
+    G.Tabs.gear.CheckPlan()
+    assert(not G.IsItemInCart(belt,8),"search must not bulk-select an alternative")
+    click(gear.rows[1])
+    assert(G.chosen[8]==belt and G.IsItemInCart(belt,8),"pick the actual search result")
+    click(gear.rows[1])
+    local relic=item("灌注圣契","RELIC",0,700)
+    relic.id=279248
+    AllSetGlobalDB.items.relic=relic
+    G.Rank(true)
+    gear.search:SetText("279248")
+    G.Tabs.gear.Refresh()
+    local row=gear.rows[1]
+    assert(row._cand.item==relic and row.line2.text:find("未评分") and not G.chosen[17])
+    click(row)
+    assert(G.chosen[17]==relic and G.IsItemInCart(relic,17))
+    click(row)
+    db.gearPicks[spec.key][17]=nil
+    AllSetGlobalDB.items.relic=nil
+    local off=item("暗影先知宝珠","HOLDABLE",300,50)
+    local oldEquip,oldSearch,oldCap=G.ReadEquippedGear,G.SearchSingleItem,db.maxItemGold
+    local staff=item("staff","2HWEAPON",140,0)
+    staff.isEquipped=true
+    local queried
+    G.ReadEquippedGear=function() return {[15]=staff} end
+    G.SearchSingleItem=function(it) queried=it end
+    AllSetGlobalDB.items.off=off
+    db.maxItemGold=0.006
+    G.Rank(true)
+    gear.search:SetText("暗影先知")
+    G.Tabs.gear.Refresh()
+    assert(row._cand.item==off and row.line2.text:find("单手主手") and not row.check.shown)
+    click(row.buyBtn)
+    assert(queried==off and not G.IsItemInCart(off,16) and not G.chosen[16])
+    G.ReadEquippedGear,G.SearchSingleItem,db.maxItemGold=oldEquip,oldSearch,oldCap
+    AllSetGlobalDB.items.off=nil
+    G.Rank(true)
+    gear.search:SetText("")
+    G.Tabs.gear.Refresh()
+    assert(gear.swOnlyUp.shown)
+end
 click(gear.slotRows[8])
 assert(gear.back.label.text == "返回总览" and gear.rows[2]._cand and gear.rows[2]._cand.slotIndex==8)
 do

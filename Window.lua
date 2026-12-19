@@ -777,7 +777,11 @@ function G.ShowDualTooltips(owner, item, slotIndex, candData)
 
     auctionTip:SetOwner(owner, "ANCHOR_NONE")
     auctionTip:SetHyperlink(item.link)
-    if candData then
+    if candData and candData.needsMainHand then
+        auctionTip:AddLine("当前使用双手武器，未找到可搭配的单手主手。", 1, 0.82, 0.36)
+    elseif candData and candData.unscored then
+        auctionTip:AddLine("当前专精未评分，请查看物品效果。", 0.82, 0.88, 0.95)
+    elseif candData then
         local activeSpec = G.GetActiveGearSpec and G.GetActiveGearSpec()
         auctionTip:AddLine(" ")
         local dStr
@@ -1664,13 +1668,14 @@ local function EnsureWindow()
     scanBtn._tipAnchor = "ANCHOR_BOTTOM"
     scanBtn._tooltipFn = function(tt)
         local _, _, curMode = G.GetScanButtonState()
-        tt:SetText("拍卖行行情扫描（双模式自动联动）", 1, 1, 1)
+        local fast = Auctionator and Auctionator.State and Auctionator.State.IncrementalScanFrameRef
+        tt:SetText("拍卖行行情扫描", 1, 1, 1)
         if curMode == "cancel_wait" then
             tt:AddLine("正在等待服务器打包全量明细（大服高峰约 30-120 秒）。", 1, 0.82, 0.36, true)
-            tt:AddLine("点击此按钮可立即取消等待，改用 5-15 秒「快速扫行情」。", 0.55, 0.92, 0.65, true)
+            tt:AddLine("点击此按钮可立即取消等待。", 0.55, 0.92, 0.65, true)
             return
         end
-        local blocked = G.GetAuctionFeatureBlock()
+        local blocked = G.GetAuctionScanBlock()
         if blocked then
             tt:AddLine(blocked, 1, 0.82, 0.36, true)
             return
@@ -1688,9 +1693,10 @@ local function EnsureWindow()
         if not fastAge and not verifyAge then
             tt:AddLine("尚未扫描，扫描一次即可解锁全部附魔材料、药水、装备与幻化金价。", 0.80, 0.86, 0.94, true)
         end
-        tt:AddLine("· 快速扫行情（5-15秒无冷却）：刷新补给/幻化价，并自动清理已售出/下架的旧装备缓存！", 0.72, 0.82, 0.94, true)
-        tt:AddLine("· 全量扫装备（15分钟冷却）：发现新上架的随机词缀绿装并完整重算属性评分。", 0.62, 0.72, 0.84, true)
-        tt:AddLine("· 右键可随时切换另一种扫描模式；点左侧 Auctionator「完整扫描」也会自动同步。", 0.50, 0.88, 0.65, true)
+        tt:AddLine("全量扫描读取拍卖明细，包含随机词缀装备，冷却 15 分钟。", 0.62, 0.72, 0.84, true)
+        if fast then
+            tt:AddLine("快速扫描更新价格，补录可确认的固定属性装备。右键可切换扫描方式。", 0.72, 0.82, 0.94, true)
+        end
     end
     scanBtn:SetScript("OnClick", function(_, btn)
         if btn == "RightButton" then
