@@ -1,3 +1,21 @@
+# All Set 2.5.15
+
+## 中文
+
+- 幻化间支持切换包括天裔在内的 9 个种族和男女模型。点「切回自己」会保留正在试穿的整套搭配。
+- 新收藏的玩家穿搭默认按对方的种族和性别预览。旧收藏可手动选好模型，再点「更多 → 仅保存试穿模型」，保留原有装备与附魔。
+- 收藏提示区分主副手实际装备和幻化外观。外观库会标注可识别的 NPC 武器，方便核对同款武器的收刀位置。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Try outfits on male and female models from nine races, including Skyborne. Switch back to your own character without changing the outfit.
+- New player favorites open with the original player's race and sex. For older favorites, choose a model and save just the model from the More menu to keep the gear and enchants intact.
+- Favorite tooltips distinguish equipped weapons from their appearances in both hands. The catalog flags known NPC weapons to help compare sheathing positions.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.14
 
 ## 中文

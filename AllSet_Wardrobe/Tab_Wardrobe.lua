@@ -128,8 +128,16 @@ local function SheatheBadge(s)
     return ("|c%s[收起隐藏]|r "):format(h.dim)
 end
 
+local function IsCreatureWeapon(s)
+    if not W.IsMeleeWeapon(s) or not s.itemID then return false end
+    local row = ForeverDB and ForeverDB.item and ForeverDB.item[s.itemID]
+    local name = (row and row[1]) or W.Name("item", s.itemID)
+    return type(name) == "string" and name:find("^Monster %- ") ~= nil
+end
+
 local function SourceState(s, collected)
     local h = Hex()
+    if IsCreatureWeapon(s) then return ("|c%sNPC 武器 · 试穿参考|r"):format(h.warn) end
     if collected or s.appearanceOwned then
         if s.appearanceUsable == false then return ("|c%s已收藏 · 角色受限|r"):format(h.warn) end
         return ("|c%s已解锁|r"):format(h.up)
@@ -159,6 +167,9 @@ local function Tooltip(owner, source, text)
         local desc = k == "back" and "收刀姿态：背在背上（背挂）"
             or (k == "hip" and "收刀姿态：挂在腰间（腰挂）" or "收刀姿态：收起后自动隐藏（如拳套）")
         GameTooltip:AddLine(desc, k == "back" and 0.36 or 0.72, k == "back" and 0.90 or 0.80, k == "back" and 0.62 or 0.88)
+        if IsCreatureWeapon(source) then
+            GameTooltip:AddLine("这是 NPC 武器记录。玩家可获得的同款可能有不同的收刀位置。", 1, 0.78, 0.38, true)
+        end
     end
     if text then GameTooltip:AddLine(text, 0.68, 0.85, 1, true) end
     GameTooltip:Show()
@@ -196,8 +207,37 @@ local function IsFacingBack(angle)
     return a > (math.pi * 0.5) and a < (math.pi * 1.5)
 end
 
+local function ShowRaceMenu(anchor)
+    local current = W.GetPreview() or W.UnitPreview("player")
+    local selected = current and W.previewRaces[current.raceID]
+    local entries = {}
+    for _, id in ipairs(W.previewRaceOrder) do
+        local race = W.previewRaces[id]
+        local raceID = (race == selected) and current.raceID or id
+        entries[#entries + 1] = {
+            text = race.name, checked = race == selected,
+            onClick = function() W.SetPreview(raceID, current and current.sex or 2) end,
+        }
+    end
+    UI.ShowDropdown(anchor, entries, 138)
+end
+
+local function UpdateModelButtons()
+    local preview = W.GetPreview()
+    local current = preview or W.UnitPreview("player")
+    local canChange = ui.model and type(ui.model.SetDisplayInfo) == "function" or false
+    ui.raceBtn.label:SetText(current and W.previewRaces[current.raceID].name or "选择种族")
+    ui.raceBtn:SetEnabled(canChange)
+    for sex, button in pairs(ui.sexButtons) do
+        button:SetEnabled(canChange and current ~= nil)
+        button:SetKind(current and current.sex == sex and not ui.npcOriginal and "primary" or "subtle")
+    end
+    ui.selfModelBtn:SetEnabled(ui.model ~= nil and (preview ~= nil or ui.npcOriginal == true))
+end
+
 local function UpdateStageButtons()
     if not ui.sheatheBtn or not ui.turnBtn or not ui.resetOrNpcBtn then return end
+    UpdateModelButtons()
     if not ui.model then
         ui.poseBadge:SetText("3D 预览已关闭")
         ui.sheatheBtn:SetEnabled(false)
@@ -208,7 +248,7 @@ local function UpdateStageButtons()
     ui.turnBtn:SetEnabled(true)
     ui.resetOrNpcBtn:SetEnabled(true)
     local sheathed = ui.sheathed and true or false
-    ui.sheatheBtn.label:SetText(sheathed and "收刀：看背挂" or "拔刀：看手持")
+    ui.sheatheBtn.label:SetText(sheathed and "收刀：看位置" or "拔刀：看手持")
     ui.sheatheBtn:SetKind(sheathed and "up" or "subtle")
     ui.sheatheBtn:SetEnabled(not ui.npcOriginal)
 
@@ -568,8 +608,50 @@ local function HealModelSafe(draftSlots, showRanged, alsoSafeWeapons)
     end
 end
 
+local function CancelModelWork()
+    sheatheToken = sheatheToken + 1
+    enchantRetryToken = enchantRetryToken + 1
+    armorWatchToken = armorWatchToken + 1
+    reopenToken = reopenToken + 1
+    dualCheckToken = dualCheckToken + 1
+    ui.appliedDraftSig, ui.healedSig, ui.renderedSlots = nil, nil, {}
+end
+
+local function EnsureBaseModel()
+    local model, preview = ui.model, W.GetPreview()
+    local display = preview and W.previewRaces[preview.raceID][preview.sex]
+    local unit, setID = W.LivePreviewUnit(preview)
+    local key = unit and ("inspect:" .. setID) or display or "player"
+    if ui.baseKey == key then return not ui.awaitingBaseModel end
+
+    -- A race swap invalidates the render cache even if the clothing is identical.
+    CancelModelWork()
+    local token = reopenToken
+    enchantRetrySig, failedTryOnCache = nil, {}
+    ui.baseKey, ui.awaitingBaseModel = key, true
+    if not display then
+        model:SetUnit("player")
+    elseif not unit or not W.Call(model.SetUnit, model, unit, false, true) then
+        local ok, result = pcall(model.SetDisplayInfo, model, display)
+        if not ok or result == false then
+            W.Draft().preview, ui.baseKey = nil, "player"
+            Message("无法载入该种族模型，已切回自己。收藏的穿搭已保留。", "warn")
+            model:SetUnit("player")
+        end
+    end
+    model:SetCamDistanceScale(model.distance)
+    -- Cached models may not fire OnModelLoaded. A newer choice cancels this retry.
+    C_Timer.After(0.22, function()
+        if token ~= reopenToken or not ui.awaitingBaseModel then return end
+        ui.awaitingBaseModel = false
+        Preview(true)
+    end)
+    return false
+end
+
 Preview = function(force)
-    if not ui.model or not ui.page or not ui.page:IsVisible() or ui.applying then return end
+    if not ui.model or not ui.page or not ui.page:IsVisible() or ui.applying or ui.npcOriginal then return end
+    if not EnsureBaseModel() then return end
     local draftSlots = W.Draft().slots
     local showRanged = ShouldShowRanged(draftSlots)
     local sig = DraftSignature(draftSlots)
@@ -908,15 +990,17 @@ Preview = function(force)
     UpdatePreviewHint(draftSlots, showRanged, failedNames)
 end
 
-local function ShowPlayer()
+local function ShowPlayer(leaveNPC)
     if not ui.model then return end
     local wasNpc = ui.npcOriginal
+    if leaveNPC or (ui.npcRequest and not ui.npcRequest.display) then ui.npcRequest = nil end
     ui.npcModel:Hide()
     ui.model:Show()
     ui.npcOriginal = false
     Preview(wasNpc and true or false)
     UpdateStageButtons()
 end
+W.ShowPlayer = ShowPlayer
 
 local function ApplyNPCDisplay(request, display)
     request.display = display
@@ -1182,10 +1266,14 @@ local function SourceMenu(anchor, s, slot)
     UI.ShowDropdown(anchor, entries, 272)
 end
 
+local function PreviewLabel(preview)
+    return W.previewRaces[preview.raceID].name .. (preview.sex == 2 and " · 男" or " · 女")
+end
+
 local function SetMenu(anchor, set)
     local subscribed = W.DB().subscribed[set.id]
-    UI.ShowDropdown(anchor, {
-        { text = "穿到 3D 试衣镜预览", onClick = function() W.LoadSet(set.id); ShowPlayer() end },
+    local entries = {
+        { text = "穿到 3D 试衣镜预览", onClick = function() W.LoadSet(set.id) end },
         { text = subscribed and "关闭获取追踪" or "开启获取追踪（支持多套）", onClick = function() W.Subscribe(set.id, not subscribed); Invalidate() end },
         { text = "用当前试衣镜覆盖更新此套", onClick = function()
             local ok, err = W.UpdateSet(set.id, W.Draft().slots)
@@ -1203,7 +1291,19 @@ local function SetMenu(anchor, set)
             end
         end },
         { text = "删除（归档可恢复）", onClick = function() W.Archive(set.id); Invalidate() end },
-    }, 254)
+    }
+    local preview = W.GetPreview()
+    if preview and ui.model and not ui.npcOriginal and W.Draft().editingSetID == set.id then
+        table.insert(entries, 2, {
+            text = "仅保存试穿模型  " .. PreviewLabel(preview),
+            onClick = function()
+                set.preview = preview
+                W.Changed()
+                Message("已为「" .. set.name .. "」保存试穿模型，装备未改动。")
+            end,
+        })
+    end
+    UI.ShowDropdown(anchor, entries, 254)
 end
 
 local function OriginBadge(origin)
@@ -1213,6 +1313,28 @@ local function OriginBadge(origin)
     elseif origin == "self" then return ("|c%s[自身快照]|r"):format(h.up)
     end
     return ("|c%s[自由搭配]|r"):format(h.dim)
+end
+
+local function OutfitTip(set)
+    local lines = {}
+    local preview = W.GetPreview(set)
+    if preview then
+        lines[#lines + 1] = "试穿模型  " .. PreviewLabel(preview)
+    elseif set.origin == "inspect" then
+        lines[#lines + 1] = "未记录种族和性别。试穿后手选模型，再点「更多」即可保存。"
+    end
+    for slot = 16, 17 do
+        local piece = set.slots[slot]
+        if piece and piece.equippedItemID then
+            local line = slotNames[slot] .. "实装  " .. W.Name("item", piece.equippedItemID)
+            if piece.itemID and piece.equippedItemID ~= piece.itemID then
+                line = line .. "  ·  幻化为 " .. W.Name("item", piece.itemID)
+            end
+            lines[#lines + 1] = line
+        end
+    end
+    lines[#lines + 1] = "左键试穿整套，点「更多」管理收藏。"
+    return table.concat(lines, "\n")
 end
 
 -------------------------------------------------------------------------------
@@ -1412,9 +1534,9 @@ local function BuildRows()
                         Message(subOn and ("已关闭「" .. set.name .. "」追踪") or ("已开启「" .. set.name .. "」获取追踪与地图标记"))
                         Invalidate()
                     end,
-                    click = function() W.LoadSet(set.id); ShowPlayer() end,
+                    click = function() W.LoadSet(set.id) end,
                     menu = function(anchor) SetMenu(anchor, set) end,
-                    tip = "左键整套穿到 3D 试衣镜 · 右侧一键开关多套获取追踪 · 「更多」改名/覆盖/删除。",
+                    tip = OutfitTip(set),
                 }
             end
         end
@@ -1918,7 +2040,7 @@ function M.Refresh()
         if not (ui.keepBrowseRows and state.mode == "browse") then
             state.dirty = true
         end
-        if not ui.npcOriginal and not ui.awaitingBaseModel then Preview(false) end
+        Preview(false)
     end
     Draw()
 end
@@ -1976,16 +2098,20 @@ local function EnsureStageModels(stage, stageBg)
     end
     ui.model = CreateFrame("DressUpModel", nil, stage)
     UI.RegisterSurface(ui.model, "model", { bgTex = stageBg, baseColor = { 0.02, 0.04, 0.08, 0.45 } })
-    ui.model:SetPoint("TOPLEFT", 8, -60)
+    ui.model:SetPoint("TOPLEFT", 8, -88)
     ui.model:SetPoint("BOTTOMRIGHT", -8, 68)
     ModelControls(ui.model)
     -- Controlled OnModelLoaded:
-    -- 1. Initial SetUnit("player") load -> full Preview(true) once.
+    -- 1. Changing the base character -> full Preview(true) once.
     -- 2. Unexpected async model reset (e.g. triggered by a quirky weapon TryOn) ->
     --    restore the visible equipment once per draft signature.
     ui.model:SetScript("OnModelLoaded", function()
         if not ui.model or not ui.page or not ui.page:IsVisible() or ui.npcOriginal or ui.applying then return end
         if ui.awaitingBaseModel then
+            if type(ui.baseKey) == "number" then
+                local display = W.Call(ui.model.GetDisplayInfo, ui.model)
+                if display and display ~= ui.baseKey then return end
+            end
             ui.awaitingBaseModel = false
             ui.renderedSlots = {}
             Preview(true)
@@ -2121,17 +2247,32 @@ function M.Build(page)
 
     local btnSelf = Button(stage, "穿当前装备", 125, 8, -32, function()
         local ok, err = W.CaptureSelf()
-        if ok then ShowPlayer() else Message(err, "warn") end
+        if not ok then Message(err, "warn") end
     end)
     btnSelf.label:SetFontObject(UI.Font(11))
 
     local btnTarget = Button(stage, "收藏目标", 125, 141, -32, CaptureSmartTarget, "default")
     btnTarget.label:SetFontObject(UI.Font(11))
     btnTarget._tipTitle = "智能收藏目标（玩家 / NPC）"
-    btnTarget._tipBody = "选中玩家时一键收藏对方的整套幻化；选中 NPC 时立即读取其外观并匹配可穿同款。"
+    btnTarget._tipBody = "收藏玩家的穿搭后，用对方的种族和性别预览。选中 NPC 可查看原貌并匹配同款。"
+
+    ui.raceBtn = Button(stage, "选择种族", 104, 8, -60, ShowRaceMenu)
+    if UI.AddChevron then UI.AddChevron(ui.raceBtn) end
+    ui.raceBtn._tipTitle = "试穿种族"
+    ui.raceBtn._tipBody = "切换种族或性别会保留当前穿搭。旧收藏没有角色资料时，默认用自己的角色预览。"
+    ui.sexButtons = {}
+    for sex = 2, 3 do
+        ui.sexButtons[sex] = Button(stage, sex == 2 and "男" or "女", 32, 116 + (sex - 2) * 36, -60, function()
+            local current = W.GetPreview() or W.UnitPreview("player")
+            if current and (current.sex ~= sex or ui.npcOriginal) then W.SetPreview(current.raceID, sex) end
+        end)
+    end
+    ui.selfModelBtn = Button(stage, "切回自己", 78, 188, -60, function() W.SetPreview(nil) end)
+    ui.selfModelBtn._tipTitle = "用自己的角色试穿"
+    ui.selfModelBtn._tipBody = "保留试衣镜里的穿搭。要查看自己身上的装备，请点「穿当前装备」。"
 
     local stageBg = stage:CreateTexture(nil, "BACKGROUND")
-    stageBg:SetPoint("TOPLEFT", 8, -60)
+    stageBg:SetPoint("TOPLEFT", 8, -88)
     stageBg:SetPoint("BOTTOMRIGHT", -8, 68)
 
     ui.previewHint = UI.MakeLabel(stage, 10, 0.65, 0.76, 0.88, 0.94)
@@ -2145,7 +2286,7 @@ function M.Build(page)
     ui.sheatheBtn:SetPoint("BOTTOMLEFT", 8, 8)
     ui.sheatheBtn.label:SetFontObject(UI.Font(10))
     ui.sheatheBtn._tipTitle = "实时切换武器收刀 / 拔出"
-    ui.sheatheBtn._tipBody = "开启「收刀：看背挂」后，3D 人物会实时把近战武器收在背上或腰间，方便直接核对背挂效果。"
+    ui.sheatheBtn._tipBody = "收刀后查看武器在当前模型上的位置。相同外观的不同武器也可能分别挂在背上或腰间。"
     ui.sheatheBtn:SetScript("OnClick", function()
         ui.sheathed = not ui.sheathed
         ApplySheatheState()
@@ -2570,59 +2711,36 @@ function M.Build(page)
         if not ui.model then EnsureStageModels(stage, stageBg) end
         -- WoW's DressUpModel resets preview overrides back to the player's real equipped gear
         -- whenever the parent window is hidden and shown again; always force a clean re-apply!
-        reopenToken = reopenToken + 1
-        local openTok = reopenToken
-        ui.appliedDraftSig = nil
-        ui.healedSig = nil
-        ui.renderedSlots = {}
-        local fileID = ui.model.GetModelFileID and W.Call(ui.model.GetModelFileID, ui.model)
-        local needBase = (not ui.baseModelLoaded) or (ui.model.GetModelFileID and not fileID)
+        CancelModelWork()
+        if ui.model.GetModelFileID and not W.Call(ui.model.GetModelFileID, ui.model) then
+            ui.baseKey = nil
+        elseif type(ui.baseKey) == "number" and W.Call(ui.model.GetDisplayInfo, ui.model) ~= ui.baseKey then
+            ui.baseKey = nil
+        end
         state.dirty = true
-        if needBase then
-            ui.baseModelLoaded = true
-            ui.awaitingBaseModel = true
-            ui.model:SetUnit("player")
-            ui.model:SetCamDistanceScale(ui.model.distance)
-            M.Refresh()
-            C_Timer.After(0.22, function()
-                if openTok == reopenToken and ui.awaitingBaseModel and ui.page and ui.page:IsVisible() and not ui.npcOriginal then
-                    ui.awaitingBaseModel = false
-                    Preview(true)
-                end
+        M.Refresh()
+        Preview(false)
+        if not ui.npcOriginal and not ui.awaitingBaseModel then
+            -- OnShow can reset weapons one frame after the parent reopens.
+            local openTok = reopenToken
+            C_Timer.After(0.10, function()
+                if openTok == reopenToken then Preview(true) end
             end)
-        else
-            ui.model:SetCamDistanceScale(ui.model.distance)
-            M.Refresh()
-            if not ui.npcOriginal then
-                Preview(true)
-                -- DressUpModel's C++ OnShow can reset weapon slots 1 frame after parent window Show;
-                -- re-assert the draft once at 0.10s without ever calling Undress().
-                C_Timer.After(0.10, function()
-                    if openTok == reopenToken and ui.page and ui.page:IsVisible() and not ui.npcOriginal then
-                        Preview(true)
-                    end
-                end)
-            end
         end
     end
 
     local function OnStageHidden()
+        if ui.awaitingBaseModel then ui.baseKey = nil end
         ui.awaitingBaseModel = false
-        ui.appliedDraftSig = nil
-        ui.renderedSlots = {}
         ui.lastShownAt = nil
-        sheatheToken = sheatheToken + 1
-        enchantRetryToken = enchantRetryToken + 1
-        armorWatchToken = armorWatchToken + 1
-        reopenToken = reopenToken + 1
-        dualCheckToken = dualCheckToken + 1
+        CancelModelWork()
     end
 
     function M.ReleasePreview()
         OnStageHidden()
         local player, npc = ui.model, ui.npcModel
         ui.model, ui.npcModel, ui.npcRequest, ui.npcOriginal = nil, nil, nil, false
-        ui.baseModelLoaded = false
+        ui.baseKey = nil
         if player then player:Hide(); player:ClearModel() end
         if npc then npc:Hide(); npc:ClearModel() end
     end
