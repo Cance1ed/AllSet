@@ -455,6 +455,62 @@ function W.Changed()
     if G.RefreshUI then G.RefreshUI() end
 end
 
+-- Forever 1.60.1.71542, ChrRaceXChrModel -> ChrModel.DisplayID.
+-- Key by UnitSex (2/3). Both Skyborne factions share the same two models.
+W.previewRaceOrder = { 1, 3, 4, 7, 2, 5, 6, 8, 95 }
+W.previewRaces = {
+    [1]  = { name = "人类",     [2] = 57899, [3] = 56658 },
+    [2]  = { name = "兽人",     [2] = 51894, [3] = 53762 },
+    [3]  = { name = "矮人",     [2] = 49242, [3] = 53768 },
+    [4]  = { name = "暗夜精灵", [2] = 54918, [3] = 54439 },
+    [5]  = { name = "亡灵",     [2] = 54041, [3] = 56327 },
+    [6]  = { name = "牛头人",   [2] = 55077, [3] = 56316 },
+    [7]  = { name = "侏儒",     [2] = 51877, [3] = 53291 },
+    [8]  = { name = "巨魔",     [2] = 59071, [3] = 59223 },
+    [95] = { name = "天裔",     [2] = 139407, [3] = 139408 },
+}
+W.previewRaces[96] = W.previewRaces[95]
+
+local function PreviewCopy(info)
+    if type(info) ~= "table" then return end
+    local raceID, sex = Number(info.raceID), Number(info.sex)
+    if W.previewRaces[raceID] and (sex == 2 or sex == 3) then
+        return { raceID = raceID, sex = sex }
+    end
+end
+
+function W.UnitPreview(unit)
+    local _, _, raceID = Call(UnitRace, unit)
+    return PreviewCopy({ raceID = raceID, sex = Call(UnitSex, unit) })
+end
+
+function W.GetPreview(outfit)
+    return PreviewCopy((outfit or W.Draft()).preview)
+end
+
+-- A unit token may point at somebody else by the time the wardrobe opens.
+-- Keep the last inspection in memory only, never in the account's favorites.
+local lastInspected
+function W.LivePreviewUnit(preview)
+    local request = lastInspected
+    if not preview or not request or request.setID ~= W.Draft().editingSetID then return end
+    local guid = Call(UnitGUID, request.unit)
+    if (issecretvalue and issecretvalue(guid)) or guid ~= request.guid then return end
+    local live = W.UnitPreview(request.unit)
+    if live and live.raceID == preview.raceID and live.sex == preview.sex then
+        return request.unit, request.setID
+    end
+end
+
+function W.SetPreview(raceID, sex)
+    local preview = PreviewCopy({ raceID = raceID, sex = sex })
+    if raceID ~= nil and not preview then return false end
+    W.Draft().preview = preview -- nil means the player's actual character, including customization.
+    -- Changing the model alone must not rebuild the catalog or reset the name input.
+    if W.ShowPlayer then W.ShowPlayer() end
+    return true
+end
+
 function W.LoadDatabase()
     if not dbLoaded then
         dbLoaded = true
@@ -761,7 +817,7 @@ function W.ClearAllSlots()
     W.Changed()
 end
 
-function W.Save(name, slots, origin)
+function W.Save(name, slots, origin, preview)
     local db = W.DB()
     slots = slots or W.Draft().slots
     local count = 0
@@ -773,7 +829,9 @@ function W.Save(name, slots, origin)
     local id = db.nextID
     while db.sets[id] do id = id + 1 end
     db.nextID = id + 1
-    db.sets[id] = { id = id, name = name, slots = Copy(slots), created = time(), origin = origin }
+    if not origin and slots == W.Draft().slots then preview = W.Draft().preview end
+    db.sets[id] = { id = id, name = name, slots = Copy(slots), created = time(), origin = origin,
+        preview = PreviewCopy(preview) }
     W.Changed()
     return id
 end
@@ -791,6 +849,7 @@ function W.UpdateSet(id, slots, name)
         if name:find("%S") and #name <= 180 then set.name = name end
     end
     set.slots = Copy(slots)
+    if not set.origin and slots == W.Draft().slots then set.preview = W.GetPreview() end
     set.updated = time()
     W.RefreshPins()
     W.Changed()
@@ -800,7 +859,8 @@ end
 function W.LoadSet(id)
     local s = W.DB().sets[id]
     if not s then return false end
-    AllSetDB.wardrobeDraft = { name = s.name, slots = Copy(s.slots), editingSetID = id }
+    AllSetDB.wardrobeDraft = { name = s.name, slots = Copy(s.slots), editingSetID = id, preview = PreviewCopy(s.preview) }
+    if W.ShowPlayer then W.ShowPlayer(true) end
     W.Changed()
     return true
 end
@@ -1702,14 +1762,6 @@ local function SanitizeList(list, unit)
                 slots[slot] = s and W.Piece(s) or { sourceID = sid, hidden = sid == 0 or nil }
                 slots[slot].illusionID = Number(t.illusionID) or 0
                 slots[slot].secondarySourceID = Number(t.secondaryAppearanceID) or 0
-                if (slot == 16 or slot == 17) and sid > 0 and slots[slot].illusionID == 0 and unit and GetInventoryItemLink then
-                    local wlink = GetInventoryItemLink(unit, slot)
-                    local enchID = wlink and tonumber(wlink:match("item:%d+:(%d+)")) or 0
-                    if enchID and enchID > 0 then
-                        slots[slot].enchantEffectID = enchID
-                        slots[slot].enchantName = W.GetWeaponEnchantName(enchID)
-                    end
-                end
                 if sid > 0 then count = count + 1 end
             end
         elseif unit and GetInventoryItemLink and TC and TC.GetItemInfo then
@@ -1724,6 +1776,19 @@ local function SanitizeList(list, unit)
                         slots[slot] = W.Piece(s)
                         count = count + 1
                     end
+                end
+            end
+        end
+        local piece = slots[slot]
+        if unit and piece and piece.sourceID > 0 and (slot == 16 or slot == 17) then
+            local link = Call(GetInventoryItemLink, unit, slot)
+            if not (issecretvalue and issecretvalue(link)) and type(link) == "string" then
+                -- Keep the equipped weapon separate from the source being tried on.
+                piece.equippedItemID = tonumber(link:match("item:(%d+)"))
+                local enchID = tonumber(link:match("item:%d+:(%d+)"))
+                if (piece.illusionID or 0) == 0 and enchID and enchID > 0 then
+                    piece.enchantEffectID = enchID
+                    piece.enchantName = W.GetWeaponEnchantName(enchID)
                 end
             end
         end
@@ -1743,6 +1808,7 @@ function W.CaptureSelf()
     local slots = SanitizeList(list, "player")
     if not slots then return nil, "当前外观资料尚未加载" end
     AllSetDB.wardrobeDraft = { name = (UnitName("player") or "我的") .. "的穿搭", slots = slots }
+    if W.ShowPlayer then W.ShowPlayer(true) end
     W.Changed()
     return true
 end
@@ -1786,7 +1852,10 @@ end
 
 function W.OnInspectReady(guid)
     local request = pending
-    if not request or guid ~= request.guid or lastInspectGUID ~= guid or UnitGUID(request.unit) ~= guid then return end
+    if not request then return end
+    local currentGUID = Call(UnitGUID, request.unit)
+    if issecretvalue and (issecretvalue(guid) or issecretvalue(lastInspectGUID) or issecretvalue(currentGUID)) then return end
+    if guid ~= request.guid or lastInspectGUID ~= guid or currentGUID ~= guid then return end
     local list = Call(TC and TC.GetInspectItemTransmogInfoList)
     if type(list) ~= "table" or not next(list) then return end
     -- Only require core transmoggable armor/weapon slots (Relics/Librams/Totems/Idols/Thrown in slot 18 have no transmog entry!)
@@ -1796,8 +1865,10 @@ function W.OnInspectReady(guid)
     local slots = SanitizeList(list, request.unit)
     if not slots then return end
     pending = nil
-    local id, err = W.Save(request.name .. "的穿搭", slots, "inspect")
+    local id, err = W.Save(request.name .. "的穿搭", slots, "inspect", W.UnitPreview(request.unit))
     if id then
+        request.setID = id
+        lastInspected = request
         W.LoadSet(id)
         if AllSetWindow and AllSetWindow:IsShown() then G.SelectTab("wardrobe")
         elseif G.ToggleWindow then G.ToggleWindow("wardrobe") end
@@ -1817,7 +1888,7 @@ local function AttachInspect()
     inspectButton:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText("All Set · 幻化间 Beta")
-        GameTooltip:AddLine("保存对方当前展示的整套幻化外观（含隐藏部位、双肩与武器幻象），可立即试穿并订阅获取追踪。", 0.85, 0.90, 0.96, true)
+        GameTooltip:AddLine("保存对方展示的整套幻化，按对方的种族和性别试穿。随时可以切回自己的角色。", 0.85, 0.90, 0.96, true)
         GameTooltip:Show()
     end)
     inspectButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1846,7 +1917,7 @@ function W.ApplyEnabled()
     itemRefreshPending, collectionRefreshPending = nil, nil
     if not enabled then
         frame:UnregisterAllEvents()
-        pending, lastInspectGUID = nil, nil
+        pending, lastInspectGUID, lastInspected = nil, nil, nil
         if inspectButton then inspectButton:Hide() end
         W.RefreshPins()
         sourceCache, byVisual, byDisplay, byItem, bySlot = {}, {}, {}, {}, {}

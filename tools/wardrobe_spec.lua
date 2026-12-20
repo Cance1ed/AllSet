@@ -56,6 +56,8 @@ local function NewFrame(kind,name,parent)
     function methods:ClearModel() self.display=nil end
     local noops={"SetPoint","ClearAllPoints","SetAllPoints","SetFontObject","SetJustifyH","SetJustifyV","SetTextColor","SetWordWrap","SetTexture","SetColorTexture","SetTexCoord","SetFrameLevel","EnableMouse","EnableMouseWheel","RegisterForClicks","RegisterEvent","SetMaxLetters","SetFacing","SetCamDistanceScale","SetUnit","Undress","ClearFocus","SetOwner","SetItemByID","AddLine","SetKind"}
     for _, k in ipairs(noops) do methods[k]=function()end end
+    function methods:SetUnit(unit) self.unit=unit;self.display=nil;self.applied={};return true end
+    function methods:SetDisplayInfo(displayID) self.display=displayID;self.unit=nil;self.applied={} end
     function methods:RegisterEvent(event) self.events[event]=true end
     setmetatable(f,{__index=methods})
     frames[#frames+1]=f
@@ -70,6 +72,11 @@ function time() return 123456 end
 function GetLocale() return "zhCN" end
 function UnitName() return "测试玩家" end
 function UnitFullName() return "测试玩家","测试服" end
+function UnitRace(unit)
+    if unit=="player" then return "人类","Human",1 end
+    return "天裔","Skyborne",96
+end
+function UnitSex(unit) return unit=="player" and 2 or 3 end
 function UnitGUID(unit) return unit=="other" and "Player-B" or targetGUID end
 function UnitExists() return true end
 function UnitIsPlayer() return true end
@@ -224,11 +231,37 @@ function RunWardrobeSpecs(chunks)
     assert(menuHooks.MENU_UNIT_PLAYER)
     local before=#W.Sets()
     W.RequestInspect("target")
-    inspectList={[1]={appearanceID=103,illusionID=9,secondaryAppearanceID=0}}
+    local inventory=GetInventoryItemLink
+    GetInventoryItemLink=function(unit,slot)
+        if slot==16 then return "item:9424:1900" end
+        return inventory(unit,slot)
+    end
+    inspectList={[1]={appearanceID=103,illusionID=9,secondaryAppearanceID=0},[16]={appearanceID=105,illusionID=7}}
     W.OnInspectReady("Player-B");eq(#W.Sets(),before)
     NotifyInspect("other");W.OnInspectReady("Player-A");eq(#W.Sets(),before)
     NotifyInspect("target");W.OnInspectReady("Player-A");eq(#W.Sets(),before+1)
     eq(W.Sets()[1].slots[1].sourceID,103,"capture actual transmog source, not item link")
+    local outfit=W.Sets()[1]
+    GetInventoryItemLink=inventory
+    eq(outfit.slots[16].equippedItemID,9424,"equipped weapon is independent of the transmog item")
+    eq(outfit.slots[16].itemID,1005)
+    eq(outfit.preview.raceID,96,"retain the inspected Skyborne faction")
+    eq(outfit.preview.sex,3)
+    eq(W.Draft().preview.sex,3)
+    assert(W.Draft().preview~=outfit.preview)
+    W.SetPreview(4,2)
+    eq(W.Draft().preview.raceID,4)
+    eq(outfit.preview.raceID,96,"trying another race must not change the favorite")
+    W.SetPreview(nil)
+    eq(W.Draft().preview,nil)
+    eq(W.Draft().slots[1].illusionID,9)
+    W.LoadSet(outfit.id)
+    eq(W.Draft().preview.raceID,96,"loading the outfit restores its original model")
+    eq(W.Draft().preview.sex,3)
+    assert(not outfit.preview.unit and not outfit.preview.guid)
+    W.LoadSet(a)
+    eq(W.Draft().preview,nil,"older sets must not inherit the previous preview")
+    W.LoadSet(outfit.id)
     clock=clock+3; W.RequestInspect("target");targetGUID="Player-C";W.OnInspectReady("Player-A");eq(#W.Sets(),before+1)
     targetGUID="Player-A";clock=clock+3;W.RequestInspect("target");inspectList={};W.OnInspectReady("Player-A");eq(#W.Sets(),before+1)
     ForeverDB={spm={c5={[100]={234,567}}},spw={c6={{0,1,2}}},ind={c7={10}},dng={[10]={"副本",1,{200,250,750}}},
@@ -256,6 +289,7 @@ function RunWardrobeUISpecs()
     for _, f in ipairs(frames) do assert(f.kind ~= "PlayerModel" and f.kind ~= "DressUpModel") end
     page.scripts.OnHide(page)
     AllSetDB.showPlayerModels = true
+    targetGUID="Player-C"
     page.scripts.OnShow(page)
     M.Refresh()
     do
@@ -287,6 +321,95 @@ function RunWardrobeUISpecs()
     local function FindButton(text)
         for _,f in ipairs(frames)do if f.label and f.label.text==text then return f end end
         error("Missing button "..text)
+    end
+    do
+        local W,model=TEST_G.Wardrobe
+        for _,f in ipairs(frames)do if f.kind=="DressUpModel" then model=f;break end end
+        local function click(label) local b=FindButton(label);b.scripts.OnClick(b) end
+        eq(model.display,139408,"inspected female Skyborne from the saved draft")
+        local slots=W.Draft().slots
+        model.angle=2.5;model.distance=0.8
+        local revision=W.revision
+        click("男")
+        eq(W.revision,revision,"a model switch does not invalidate the entire appearance library")
+        eq(model.display,139407)
+        model.scripts.OnModelLoaded(model)
+        eq(model.applied[16].appearanceID,163612);eq(model.applied[17].appearanceID,163613)
+        eq(model.angle,2.5);eq(model.distance,0.8)
+        click("天裔")
+        eq(#TEST_MENU,9,"one Skyborne menu entry for both factions")
+        for _,entry in ipairs(TEST_MENU)do if entry.text=="暗夜精灵" then entry.onClick() end end
+        eq(model.display,54918)
+        click("女")
+        eq(model.display,54439,"can change sex while the previous race loads")
+        local pendingTimer=timers[#timers]
+        click("切回自己")
+        pendingTimer.fn()
+        eq(model.unit,"player")
+        model.scripts.OnModelLoaded(model)
+        eq(W.Draft().slots,slots,"restore character without reading equipped items")
+        eq(model.applied[16].appearanceID,163612);eq(model.applied[17].appearanceID,163613)
+        W.LoadSet(W.Sets()[1].id)
+        model.scripts.OnModelLoaded(model)
+        eq(model.display,139408)
+        eq(model.applied[1].appearanceID,103)
+        eq(W.Draft().slots[16].illusionID,7)
+        click("我的收藏")
+        local playerRow
+        for _,f in ipairs(frames)do if f.data and f.data.title:find("测试玩家") then playerRow=f.data;break end end
+        assert(playerRow and playerRow.tip:find("天裔") and playerRow.tip:find("女"))
+        assert(playerRow.tip:find("疾速之剑"),"favorite distinguishes the actual equipped weapon")
+        local saved=W.Sets()[1]
+        targetGUID="Player-A"
+        W.LoadSet(saved.id)
+        eq(model.unit,"target","the original inspected player is still present")
+        model.scripts.OnModelLoaded(model)
+        targetGUID="Player-C"
+        W.LoadSet(saved.id)
+        eq(model.display,139408,"do not show a different player who replaced the inspected target")
+        model.scripts.OnModelLoaded(model)
+        local sexBefore=UnitSex
+        UnitSex=function()return 0 end
+        eq(W.UnitPreview("target"),nil)
+        UnitSex=sexBefore
+        local setter=model.SetDisplayInfo
+        model.SetDisplayInfo=function()error("model unavailable")end
+        click("男")
+        eq(model.unit,"player","failed model switches fall back to the character")
+        eq(saved.preview.sex,3,"fallback must leave the saved model intact")
+        model.SetDisplayInfo=setter
+        model.scripts.OnModelLoaded(model)
+        click("人类")
+        for _,entry in ipairs(TEST_MENU)do if entry.text=="天裔" then entry.onClick() end end
+        local draftID=W.Save("自选试穿")
+        eq(W.DB().sets[draftID].preview.raceID,95)
+        page.scripts.OnHide(page)
+        model:ClearModel()
+        page.scripts.OnShow(page)
+        eq(model.display,139407,"reopen while loading restores the desired model")
+        timers[#timers].fn()
+        eq(model.applied[1].appearanceID,103,"no OnModelLoaded event for cached models")
+        click("穿当前装备")
+        eq(model.unit,"player")
+        eq(W.GetPreview(),nil)
+        eq(W.DB().sets[draftID].preview.raceID,95)
+        model.scripts.OnModelLoaded(model)
+        local old=W.DB().sets[1]
+        old.origin="inspect"
+        W.LoadSet(old.id)
+        eq(model.unit,"player")
+        W.SetPreview(95,3)
+        W.ClearSlot(1)
+        local oldRow
+        for _,f in ipairs(frames)do if f.data and f.data.title:find(old.name) then oldRow=f;break end end
+        oldRow.data.menu(oldRow)
+        for _,entry in ipairs(TEST_MENU)do if entry.text:find("仅保存试穿模型") then entry.onClick() end end
+        W.SetPreview(nil)
+        W.LoadSet(old.id)
+        eq(model.display,139408,"an older favorite can remember its manually chosen model")
+        eq(W.Draft().slots[1].sourceID,103,"saving only the model must not overwrite gear")
+        model.scripts.OnModelLoaded(model)
+        print("PASS: inspected model, race and sex changes, self reset and intact outfit")
     end
     for _,name in ipairs({"外观库","NPC cos","我的收藏","获取追踪"})do local b=FindButton(name);b.scripts.OnClick(b);M.Refresh() end
     local npc=FindButton("NPC cos");npc.scripts.OnClick(npc)
