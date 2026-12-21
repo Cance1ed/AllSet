@@ -1,3 +1,21 @@
+# All Set 2.5.17
+
+## 中文
+
+- 防爆本总开关改为全账号生效，默认关闭。登录旧版已开启的角色可继承开启状态。计数规则、悬浮条设置和团本进度仍按角色保存。
+- 小队本和团本共同计入每小时次数估算。计时期间返回可识别的同一团本进度会合并记录，击杀首领和刷新进度不额外计次。实际限制以游戏提示为准。
+- 「团本进度」显示本机已同步的各角色进度和重置倒计时。开启后登录角色即可同步，也可手动刷新当前角色。修复无限服角色姓名显示不完整的问题。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Instance Guard now has one account-wide switch, off by default. Logging in on a previously enabled character carries over the old setting. Counting rules, bar settings and raid progress stay separate for each character.
+- The hourly estimate now includes both dungeons and raids. Returning to the same identified raid lockout within the counting window reuses the visit. Boss kills and progress refreshes add no entries. In-game limits take precedence.
+- The raid tab shows each synced character's progress and reset timer. Log in on each character to sync, or refresh the current character manually. Fixed incomplete character names on Forever.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.16
 
 ## 中文

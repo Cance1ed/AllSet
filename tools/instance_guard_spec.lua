@@ -2,6 +2,7 @@
 local name = "AllSet_InstanceGuard"
 AllSetCore, AllSetDB, AllSetInstanceDB = {}, {}, nil
 local G, I = AllSetCore, {}
+assert(loadfile("Modules.lua"))("AllSet",G)
 local clock = 1000000
 function GetServerTime() return clock end
 function UnitName() return "牧师" end
@@ -25,14 +26,49 @@ loadTracker()
 assert(visit(brd, 20).used == 1, "reload in a dungeon")
 assert(visit(outside, 600).used == 1)
 assert(visit(brd, 90).used == 1, "same dungeon, no reset")
-assert(visit({kind="raid",map=409,name="熔火之心"},15).used == 1)
-assert(visit({kind="pvp",map=489,name="战歌峡谷"}).used == 1)
+assert(visit({kind="raid",map=409,name="熔火之心"},15).used == 2)
+assert(visit({kind="pvp",map=489,name="战歌峡谷"}).used == 2)
 print("PASS: instance transitions, raids, repeated gates and reloads")
 
 local function reset()
     AllSetDB,AllSetInstanceDB={},nil
     loadTracker()
 end
+reset()
+local hyjal={kind="raid",map=2981,name="海加尔峰",difficulty=242,group={A=true}}
+local depths={kind="raid",map=3052,name="深穴",difficulty=243,group={B=true}}
+assert(visit(hyjal).used==1 and I.Status().inside.kind=="raid")
+assert(visit(hyjal,10).used==1 and not I.Status().nextAt)
+I.Suspend()
+loadTracker()
+assert(visit(hyjal,5).used==1,"reload inside a raid")
+assert(visit(outside,120).nextAt==clock+3600)
+hyjal.ghost=true; hyjal.group={B=true}
+assert(visit(hyjal,20).used==1,"corpse runs never open a second raid")
+hyjal.ghost=false
+visit(outside,30)
+assert(visit(outside,3599).used==1 and visit(outside,1).used==0)
+assert(visit(hyjal).used==1 and visit(depths,30).used==2,"different raids occupy different slots")
+assert(visit(outside,60).readyAt==clock+3540)
+assert(visit({kind="arena",name="竞技场",map=1}).used==2)
+print("PASS: count raid visits, reload, corpse, expiry, other raids and PvP")
+reset()
+local raidDB,raidOptions=I.DB()
+raidOptions.fromEnter=true
+assert(visit(hyjal).used==1)
+local lock={name=hyjal.name,difficulty=242,lockout=51,expires=clock+7200}
+raidDB.raids[I.PlayerName()]={lock}
+I.BindRaidLock()
+assert(I.Status().inside.lockout==51,"first boss attaches a lockout to the existing visit")
+visit(outside,5)
+hyjal.group={C=true}
+assert(visit(hyjal,30).used==1,"new roster and same raid lockout")
+visit(outside,3600)
+assert(visit(hyjal,1).used==1,"return after an entry-based window has expired")
+visit(outside,10)
+lock.lockout=52
+assert(visit(hyjal,1).used==2,"a new confirmed lockout on the same map")
+print("PASS: lockout after first kill, changed group, entry clock, changed lockout")
 reset()
 visit(brd)
 local s=visit(brd,3700)
@@ -148,7 +184,7 @@ end
 function G.IsModuleEnabled(k)return k=="guard" and enabled end
 local zone=outside
 function IsInInstance()return zone.kind~="none",zone.kind end
-function GetInstanceInfo()return zone.name,zone.kind,1,"",5,nil,nil,zone.map end
+function GetInstanceInfo()return zone.name,zone.kind,zone.difficulty or 1,"",5,nil,nil,zone.map end
 local grouped,dead=true,false
 function IsInGroup()return grouped end
 function GetNumGroupMembers()return grouped and 2 or 0 end
@@ -298,3 +334,83 @@ send("PLAYER_ENTERING_WORLD")
 advance()
 assert(alerts[#alerts]=="wait","warn on leaving at the hourly limit")
 print("PASS: early group leave event and warning before a fresh reset")
+
+-- One account ledger, separate character options and server-side lockouts.
+enabled=false; I.ApplyEnabled()
+AllSetDB,AllSetInstanceDB={},nil
+local first,last="晨星","白昼"
+function UnitName() return first,last end
+function GetRealmName() return "" end
+local lockouts,requests,combat={},0,false
+function GetNumSavedInstances() return #lockouts end
+function GetSavedInstanceInfo(i) return unpack(lockouts[i]) end
+function RequestRaidInfo() requests=requests+1 end
+function InCombatLockdown() return combat end
+local function raid(done)
+    return {"海加尔峰",47,7200,242,true,false,0,true,40,"",13,done}
+end
+zone=outside
+lockouts={raid(12),{"小队副本",34,3600,1,true,false,0,false,5,"",4,2}}
+I.ApplyEnabled()
+assert(requests==0 and #I.Raids()==0 and not next(events),"opt-in per character")
+enabled=true; I.ApplyEnabled(); advance()
+assert(requests==1 and #I.Raids()==1,"use current lockout on enable, also request fresh data")
+send("PLAYER_ENTERING_WORLD"); advance()
+assert(requests==2,"retry a login query that did not get a reply before entering the world")
+send("UPDATE_INSTANCE_INFO")
+assert(I.Raids()[1].owner=="晨星 白昼" and I.Status().used==0)
+zone={kind="raid",name="海加尔峰",map=2981,difficulty=242}
+send("PLAYER_ENTERING_WORLD"); advance()
+assert(I.Status().used==1 and I.Status().inside.kind=="raid","raid entry counts, cached progress alone does not")
+local before=requests
+combat=true
+send("ENCOUNTER_END",1,"首领",242,40,0)
+assert(#queue==0,"a wipe is not a kill")
+send("ENCOUNTER_END",1,"首领",242,40,1)
+send("BOSS_KILL",1,"首领")
+assert(#queue==1,"coalesce duplicate kill notifications")
+advance()
+assert(requests==before)
+combat=false; send("PLAYER_REGEN_ENABLED")
+assert(requests==before+1,"defer raid refresh until out of combat")
+local secondRaid={"深穴",39,7200,243,true,false,0,true,40,"",8,8}
+lockouts={raid(12),secondRaid}
+send("UPDATE_INSTANCE_INFO")
+assert(I.Status().used==1 and I.Status().daily==1,"boss and extra saved raids do not consume additional slots")
+local savedZone=zone
+zone=outside; send("PLAYER_ENTERING_WORLD"); advance()
+zone=brd; send("PLAYER_ENTERING_WORLD"); advance()
+assert(I.Status().used==2,"dungeons and raids share the hourly limit")
+zone=outside; send("PLAYER_ENTERING_WORLD"); advance()
+zone=savedZone; send("PLAYER_ENTERING_WORLD"); advance()
+assert(I.Status().used==2 and I.Status().inside.kind=="raid","return to the same raid lockout after a dungeon")
+lockouts={raid(13)}
+send("PLAYER_LOGOUT")
+assert(#I.Raids()==2 and I.Raids()[1].done==13,"keep the other raid even if the logout cache is partial")
+enabled=false; I.ApplyEnabled()
+last="夜色"
+AllSetDB={}
+zone=outside
+lockouts={}
+enabled=true; I.ApplyEnabled(); advance()
+send("UPDATE_INSTANCE_INFO")
+assert(#I.Raids()==2 and I.Raids()[1].done==13 and not AllSetDB.instanceGuard.shared)
+lockouts={raid(3)}
+send("UPDATE_INSTANCE_INFO")
+assert(#I.Raids()==3 and I.Status().daily==0,"same first name, different characters")
+assert(not I.Correct(-1),"cannot undo a different character's raid")
+AllSetDB.instanceGuard.shared=true
+assert(I.Status().daily==2 and #I.Raids()==3,"shared counts do not merge raid progress")
+lockouts={}
+send("PLAYER_LOGOUT")
+assert(#I.Raids()==3,"empty logout cache cannot erase valid lockouts")
+clock=clock+7201
+assert(#I.Raids()==0,"hide expired lockouts across all characters")
+send("BOSS_KILL",1,"首领")
+assert(#queue==0,"no raid refresh outside raids")
+zone={kind="raid",name="海加尔峰",map=2981}
+send("BOSS_KILL",1,"首领")
+before=requests
+enabled=false; I.ApplyEnabled(); advance()
+assert(requests==before and not next(events),"no background sync while disabled")
+print("PASS: character-specific raid sync, cached logout, combat, expiration and disabled guard")

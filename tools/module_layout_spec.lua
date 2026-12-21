@@ -60,6 +60,14 @@ local function run(mask, coldStart)
     if mask == 130 then AllSetDB.threatEnabled=false end
     AllSetInstanceDB=nil
     if mask == 257 then AllSetDB.instanceGuardEnabled=true end
+    if mask == 258 then
+        AllSetInstanceDB={enabled=true,runs={},raids={},nextID=1}
+        AllSetDB.instanceGuardEnabled=false
+    end
+    if mask == 259 then
+        AllSetInstanceDB={enabled=false,runs={},raids={},nextID=1}
+        AllSetDB.instanceGuardEnabled=true
+    end
     C_AddOns = {
         DoesAddOnExist = function(name) return available[name] ~= nil end,
         GetAddOnEnableState = function(name) return available[name] and 2 or 0 end,
@@ -94,7 +102,7 @@ local function run(mask, coldStart)
         local def = G.Modules[key]
         local on = available[def.addon] == true and not (coldStart and key=="scenarios")
         if key=="threat" then on=on and mask==129 end
-        if key=="guard" then on=on and mask==257 end
+        if key=="guard" then on=on and (mask==257 or mask==258) end
         assert(G.IsModuleLoaded(key) == on and G.IsModuleEnabled(key) == on, key)
         if def.onDemand then assert((calls[def.addon] == true) == on, def.addon) end
         if key ~= "classes" and key ~= "professions" and key ~= "threat" and key ~= "guard" then
@@ -164,6 +172,10 @@ local function run(mask, coldStart)
             assert(G.GetActiveTab()=="settings")
         end
     end
+    if mask == 257 or mask == 258 or mask == 259 then
+        assert(AllSetDB.instanceGuardEnabled==nil,"retire the per-character guard switch")
+        assert(AllSetInstanceDB.enabled==(mask~=259),"migrate an old opt-in only if the account has not decided")
+    end
     if mask == 256 then
         local timer,now,detail=nil,1000000
         local oldClock,oldTicker,oldTip=GetServerTime,C_Timer.NewTicker,GameTooltip
@@ -188,8 +200,25 @@ local function run(mask, coldStart)
         local panel=upvalue(M.Refresh,"guard")
         local c=panel.controls
         assert(panel:IsShown() and not c.enabled._checked)
+        assert(AllSetInstanceDB.enabled==nil,"opening settings is not an account preference")
         click(c.enabled)
         assert(I.hud:IsShown() and G.IsModuleEnabled("guard"))
+        assert(AllSetInstanceDB.enabled and AllSetDB.instanceGuardEnabled==nil)
+        local oldRequest,requests=RequestRaidInfo,0
+        function RequestRaidInfo() requests=requests+1 end
+        click(c.raids)
+        assert(requests==1 and c.empty:GetText():find("登录") and not c.empty:GetText():find("开启防爆本"))
+        assert(c.refreshRaids:IsShown() and not c.plus:IsShown() and not c.share:IsShown())
+        local guardDB=I.DB()
+        guardDB.raids["晨星 白昼"]={{owner="晨星 白昼",name="海加尔峰",done=13,total=13,expires=now+3600}}
+        click(c.refreshRaids)
+        assert(requests==2 and c.rows[1].name:GetText():find("13 / 13") and c.rows[1].sub:GetText()=="晨星 白昼")
+        click(c.runs)
+        assert(c.raids.label:GetText():find("1") and c.plus:IsShown() and I.Status().used==0)
+        assert(not c.refreshRaids:IsShown() and not AllSetDB.instanceGuard.shared)
+        assert(I.RunLabel({name="海加尔峰",kind="raid"})=="[团本] 海加尔峰")
+        assert(I.RunLabel({name="黑石深渊"})=="黑石深渊")
+        RequestRaidInfo=oldRequest
         click(c.plus)
         assert(I.Status().used==1 and I.hud.count:GetText()=="1 / 2")
         now=now+1
@@ -216,9 +245,16 @@ local function run(mask, coldStart)
         assert(panel:IsShown())
         click(c.enabled)
         assert(not I.hud:IsShown() and not timer and I.Status().used==1)
+        assert(AllSetInstanceDB.enabled==false and AllSetDB.instanceGuardEnabled==nil)
         assert(M.ShowOverview())
         SlashCmdList.ALLSET("防爆本")
         assert(panel:IsShown() and not c.enabled._checked)
+        assert(M.ShowOverview())
+        local overviewSwitch=upvalue(M.Refresh,"switches").instanceGuardEnabled
+        click(overviewSwitch)
+        assert(AllSetInstanceDB.enabled and G.IsModuleEnabled("guard"))
+        click(overviewSwitch)
+        assert(AllSetInstanceDB.enabled==false and not G.IsModuleEnabled("guard"))
         GetServerTime,C_Timer.NewTicker,GameTooltip=oldClock,oldTicker,oldTip
     end
     if mask == 128 then
@@ -804,3 +840,47 @@ local db = {workshopEnabled=true, professionsEnabled=false}
 AllSetCore.InitModuleSettings(db)
 assert(db.classesEnabled and db.professionsEnabled == false)
 print("PASS: 512 addon combinations, native disable/missing, core-only navigation, legacy settings and live switches")
+
+-- Simulate separate client sessions. Only account SavedVariables survive across characters.
+AllSetInstanceDB=nil
+local function login(character,options,progress)
+    local G={}
+    AllSetDB=options
+    function UnitName() return character,"测试" end
+    function GetRealmName() return "" end
+    function GetServerTime() return 1000000 end
+    function GetNumSavedInstances() return 1 end
+    function GetSavedInstanceInfo()
+        return "海加尔峰",1,7200,242,true,false,0,true,40,"",13,progress
+    end
+    C_AddOns={
+        LoadAddOn=function(addon)
+            assert(addon=="AllSet_InstanceGuard")
+            loadToc(addon,{})
+            return true
+        end,
+    }
+    assert(loadfile("Modules.lua"))("AllSet",G)
+    G.UI={}
+    G.InitModuleSettings(options)
+    G.StartModules()
+    return G
+end
+local druid={instanceGuard={showHUD=false,limit=3}}
+local paladin={instanceGuard={showHUD=false,limit=2}}
+local first=login("小德",druid,4)
+assert(not first.IsModuleLoaded("guard") and not AllSetInstanceDB)
+assert(first.SetModuleEnabled("guard",true))
+first.InstanceGuard.Correct(1)
+local second=login("骑士",paladin,13)
+assert(second.IsModuleEnabled("guard") and second.InstanceGuard.Status().used==0)
+assert(second.InstanceGuard.Status().limit==2 and #second.InstanceGuard.Raids()==2)
+local back=login("小德",druid,5)
+local rows=back.InstanceGuard.Raids()
+assert(back.InstanceGuard.Status().used==1 and back.InstanceGuard.Status().limit==3)
+assert(#rows==2 and rows[1].owner=="小德 测试" and rows[1].done==5 and rows[2].done==13)
+assert(back.SetModuleEnabled("guard",false))
+paladin.instanceGuardEnabled=true
+assert(not login("骑士",paladin,13).IsModuleLoaded("guard"))
+assert(#AllSetInstanceDB.runs==1 and AllSetInstanceDB.raids["骑士 测试"][1].done==13)
+print("PASS: account-wide switch, per-character lockouts, run limits and retained history")

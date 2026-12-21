@@ -83,7 +83,7 @@ function I.BuildSettings(parent,back,onEnable)
     c.enabled:SetPoint("TOPRIGHT",-8,-13)
     local title=UI.MakeLabel(panel,13)
     title:SetPoint("RIGHT",c.enabled,"LEFT",-10,0)
-    title:SetText("启用防爆本")
+    title:SetText("全账号启用防爆本")
     local rules=card(false,48,222,"计数规则")
     label(rules,18,58,13,"每小时上限")
     c.limits={}
@@ -98,7 +98,7 @@ function I.BuildSettings(parent,back,onEnable)
         c.limits[n]=b
     end
     switch(rules,"fromEnter",92,"进本时开始计时","关闭时从出本开始，每次单独计算 60 分钟。")
-    switch(rules,"shared",136,"账号共享次数","只统计在本机开启过防爆本的角色。")
+    switch(rules,"shared",136,"账号共享次数","合并各角色的进本次数，团本首领进度仍按角色保存。")
     switch(rules,"extraWarn",180,"额外限制提醒","同系列 1 小时内重复进本，或近 24 小时达到 30 次时提醒。")
     local view=card(false,280,230,"显示与提醒")
     local reset=UI.MakeButton(view,88,25,"重置位置","default")
@@ -114,9 +114,9 @@ function I.BuildSettings(parent,back,onEnable)
     c.hint=label(view,18,191,11,"",true)
     local history=card(true,48,462)
     c.runs=button(history,14,8,98,"进本记录",function() raids,page=false,1; I.Refresh() end)
-    c.raids=button(history,118,8,98,"团本进度",function()
+    c.raids=button(history,118,8,118,"团本进度",function()
         raids,page=true,1
-        if G.IsModuleEnabled("guard") and RequestRaidInfo and not InCombatLockdown() then pcall(RequestRaidInfo) end
+        I.RequestRaids()
         I.Refresh()
     end)
     c.prev=UI.MakeButton(history,30,24,"<","default")
@@ -157,6 +157,13 @@ function I.BuildSettings(parent,back,onEnable)
     c.share=UI.MakeButton(history,104,26,"发到队伍","default")
     c.share:SetPoint("BOTTOMRIGHT",-14,15)
     c.share:SetScript("OnClick",report)
+    c.raidNote=label(history,16,428,11,"",true)
+    c.refreshRaids=UI.MakeButton(history,116,26,"刷新当前角色","default")
+    c.refreshRaids:SetPoint("BOTTOMRIGHT",-14,15)
+    c.refreshRaids:SetScript("OnClick",function()
+        I.RequestRaids()
+        I.Refresh()
+    end)
     panel:HookScript("OnHide",function() I.Refresh() end)
     return panel
 end
@@ -169,7 +176,7 @@ function I.DrawPanel(s,cfg,now)
     if not panel or not panel:IsVisible() then return end
     local on=G.IsModuleEnabled("guard")
     c.enabled:SetChecked(on,false)
-    c.notice:SetText(on and "本地估算，仅供参考。服务器提示优先。" or "监控已关闭。启用后才会记录进出副本。")
+    c.notice:SetText(on and "小队本和团本均计入估算，以服务器提示为准。" or "全账号监控已关闭，已保存的记录会保留。")
     for n,b in pairs(c.limits) do b:SetKind(cfg.limit==n and "primary" or "default") end
     for _,key in ipairs({"shared","fromEnter","showHUD","locked","sound","extraWarn"}) do
         c[key]:SetChecked(cfg[key]==true,false)
@@ -178,7 +185,9 @@ function I.DrawPanel(s,cfg,now)
         or "退队跑尸、重置和次数不足时会提醒你。不会自动发消息。")
     c.runs:SetKind(not raids and "primary" or "default")
     c.raids:SetKind(raids and "primary" or "default")
-    local rows=raids and I.Raids() or s.history
+    local lockouts=I.Raids()
+    c.raids.label:SetText(#lockouts>0 and ("团本进度 ("..#lockouts..")") or "团本进度")
+    local rows=raids and lockouts or s.history
     local pages=math.max(1,math.ceil(#rows/rowCount))
     page=math.min(page,pages)
     c.page:SetText(page.." / "..pages)
@@ -187,10 +196,19 @@ function I.DrawPanel(s,cfg,now)
     c.plus:SetEnabled(on and not raids)
     c.minus:SetEnabled(on and not raids and #rows>0)
     c.share:SetEnabled(on and not raids)
+    c.plus:SetShown(not raids)
+    c.minus:SetShown(not raids)
+    c.share:SetShown(not raids)
+    c.refreshRaids:SetShown(raids)
+    c.refreshRaids:SetEnabled(on)
+    c.raidNote:SetShown(raids)
     if raids then
-        c.summary:SetText("团本进度  ·  "..#rows.." 条")
+        c.summary:SetText("全账号团本进度  ·  "..#rows.." 条")
         c.summary:SetTextColor(.53,.87,1)
-        c.info:SetText("显示开启过监控的角色最近同步的进度，不计入每小时次数。")
+        c.info:SetText("各角色登录后独立同步。进入新团本计一次，击败首领不另计。")
+        c.raidNote:SetText(not on and "全账号监控已关闭，仅显示已保存的进度。"
+            or InCombatLockdown() and "脱战后刷新当前角色。"
+            or ("当前角色  ·  "..(I.PlayerName() or "读取中")..(I.lastRaidSync and "  ·  上次同步 "..clock(I.lastRaidSync) or "")))
     else
         c.summary:SetText(("已用 %d / %d 次    ·    近 24 小时 %d 次"):format(s.used,s.limit,s.daily))
         c.summary:SetTextColor(I.Color(s))
@@ -202,20 +220,21 @@ function I.DrawPanel(s,cfg,now)
         c.info:SetText((cfg.shared and "账号" or "当前角色").."  ·  "..summary)
     end
     c.empty:SetShown(#rows==0)
-    c.empty:SetText(raids and "暂无有效的团本进度" or "近 24 小时暂无进本记录")
+    c.empty:SetText(raids and (on and "暂无有效团本进度\n登录打过团本的角色后会自动同步"
+        or "暂无有效团本进度\n开启防爆本后，登录角色即可同步") or "近 24 小时暂无进本记录")
     for i,row in ipairs(c.rows) do
         local run=rows[(page-1)*rowCount+i]
         row:SetShown(run~=nil)
         if run then
             if raids then
                 row.name:SetText(run.name.."  "..run.done.." / "..run.total)
-                row.sub:SetText(run.owner)
+                row.sub:SetText(I.OwnerLabel(run))
                 row.value:SetText(I.Duration(run.expires-now))
             else
                 local repeated=run.series and (s.series[run.series] or 0)>1
-                row.name:SetText(run.name..(repeated and "  ·  同系列 "..s.series[run.series].." 次" or ""))
+                row.name:SetText(I.RunLabel(run)..(repeated and "  ·  同系列 "..s.series[run.series].." 次" or ""))
                 local timing=clock(run.entered)..(run.left and " – "..clock(run.left) or run.suspended and "  暂停" or "  本内")
-                row.sub:SetText(timing.."  ·  "..(run.reason or "")..(cfg.shared and "  ·  "..run.owner or ""))
+                row.sub:SetText(timing.."  ·  "..(run.reason or "")..(cfg.shared and "  ·  "..I.OwnerLabel(run) or ""))
                 row.value:SetText(I.RunTime(run,cfg,now))
             end
         end

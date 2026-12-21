@@ -3,7 +3,7 @@ local _, G = ...
 -- Each folder has its own private table. Export one bridge, and register a
 -- component only after the last file in its TOC has finished loading.
 AllSetCore = G
-G.VERSION = "2.5.16"
+G.VERSION = "2.5.17"
 G.Modules = {
     enchant = { addon = "AllSet_Enchants", title = "附魔体检", setting = "enchantTabEnabled", defaultOn = true },
     supply = { addon = "AllSet_Supplies", title = "打本补给", setting = "supplyTabEnabled", defaultOn = true },
@@ -17,6 +17,12 @@ G.Modules = {
 }
 local modules = G.Modules
 
+-- The core owns the account ledger even when the optional module is unloaded.
+function G.InstanceLedger()
+    AllSetInstanceDB = AllSetInstanceDB or {runs={}, raids={}, nextID=1}
+    return AllSetInstanceDB
+end
+
 function G.InitModuleSettings(db)
     -- Transfer the old master switch only to unset keys. Keep the existing
     -- shortcut preferences, learned recipes, shopping list and caches intact.
@@ -26,6 +32,13 @@ function G.InitModuleSettings(db)
     end
     db.workshopEnabled = nil
     if db.wardrobeBeta == nil then db.wardrobeBeta = false end
+    -- A character can contribute an old opt-in on first login. An explicit
+    -- account decision, including false, always wins over later logins.
+    if db.instanceGuardEnabled == true then
+        local ledger = G.InstanceLedger()
+        if ledger.enabled == nil then ledger.enabled = true end
+    end
+    db.instanceGuardEnabled = nil
 end
 
 function G.RegisterModule(key, addonName)
@@ -44,6 +57,7 @@ function G.IsModuleLoaded(key)
 end
 
 local function Requested(def)
+    if def == modules.guard then return AllSetInstanceDB ~= nil and AllSetInstanceDB.enabled == true end
     local value = AllSetDB and AllSetDB[def.setting]
     if value == nil then return def.defaultOn == true end
     return value == true
@@ -124,7 +138,11 @@ function G.SetModuleEnabled(key, enabled)
         local ok, problem = G.LoadModule(key)
         if not ok then return false, problem end
     end
-    AllSetDB[def.setting] = enabled
+    if key == "guard" then
+        G.InstanceLedger().enabled = enabled
+    else
+        AllSetDB[def.setting] = enabled
+    end
     if key == "professions" or key == "classes" then
         G.Workshop:ApplyEnabled()
     elseif key == "wardrobe" then

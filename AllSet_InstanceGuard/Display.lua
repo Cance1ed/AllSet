@@ -38,6 +38,10 @@ function I.Summary(s,now)
     return "余 "..s.remaining.." 次"
 end
 
+function I.RunLabel(run)
+    return (run.kind=="raid" and "[团本] " or "")..run.name
+end
+
 function I.RunTime(run,cfg,now)
     if not run.left and not run.suspended and not cfg.fromEnter then return "等待出本" end
     local expires=I.Expires(run,cfg)
@@ -52,14 +56,15 @@ local function tooltip(s,cfg,now)
     tip:AddDoubleLine(cfg.shared and "账号共享" or "当前角色",
         ("%d / %d 次  ·  近 24 小时 %d 次"):format(s.used,s.limit,s.daily),.8,.85,.9,I.Color(s))
     tip:AddLine(cfg.fromEnter and "从进本起计算 60 分钟" or "每次出本后 60 分钟恢复",.73,.8,.87)
+    tip:AddLine("小队本和团本合计，首领进度单独记录。",.73,.8,.87)
     if s.blocked then tip:AddLine("服务器已拒绝进本，实际恢复时间以游戏为准。",1,.5,.3,true) end
     if s.nextAt then tip:AddLine("下次预计恢复  "..I.Duration(s.nextAt-now),.45,.92,1) end
     local shown=0
     for _,run in ipairs(s.history) do
         local expires=I.Expires(run,cfg)
         if not expires or expires>now then
-            local owner=cfg.shared and " · "..run.owner:match("^[^-]+") or ""
-            tip:AddDoubleLine(run.name..owner,I.RunTime(run,cfg,now),.95,.95,.95,.95,.8,.42)
+            local owner=cfg.shared and " · "..I.OwnerLabel(run) or ""
+            tip:AddDoubleLine(I.RunLabel(run)..owner,I.RunTime(run,cfg,now),.95,.95,.95,.95,.8,.42)
             shown=shown+1
             if shown==5 then break end
         end
