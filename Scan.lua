@@ -1476,6 +1476,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         prepDirty, gearDirty = true, true
         if G.InitUI then G.InitUI() end
         G.StartModules()
+        if G.ApplyBuffMinutes then G.ApplyBuffMinutes() end
         if G.ApplyVersionNotices then G.ApplyVersionNotices() end
 
         local fullEvents = Auctionator and Auctionator.FullScan and Auctionator.FullScan.Events

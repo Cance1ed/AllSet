@@ -11,6 +11,7 @@ function InCombatLockdown() return false end
 function GetLocale() return "zhCN" end
 function UnitClass() return "法师", "MAGE" end
 function UnitName() return "Player" end
+function GetRealmName() return "服务器" end
 function UnitLevel() return 60 end
 function GetRealZoneText() return "测试区域" end
 function IsInInstance() return false,"none" end
@@ -23,7 +24,7 @@ DEFAULT_CHAT_FRAME = { AddMessage=noop }
 C_TradeSkillUI = {}
 C_SpellBook = { IsSpellKnown = function() return false end }
 function wipe(t) for k in pairs(t) do t[k]=nil end end
-local keys = {"enchant", "supply", "gear", "wardrobe", "professions", "classes", "scenarios", "threat"}
+local keys = {"enchant", "supply", "gear", "wardrobe", "professions", "classes", "scenarios", "threat", "guard"}
 local chunks = {}
 local function loadToc(addon, private)
     if not chunks[addon] then
@@ -57,6 +58,8 @@ local function run(mask, coldStart)
     -- One existing character explicitly enabled alerts, another left them off.
     if mask == 129 then AllSetDB.threatEnabled=true end
     if mask == 130 then AllSetDB.threatEnabled=false end
+    AllSetInstanceDB=nil
+    if mask == 257 then AllSetDB.instanceGuardEnabled=true end
     C_AddOns = {
         DoesAddOnExist = function(name) return available[name] ~= nil end,
         GetAddOnEnableState = function(name) return available[name] and 2 or 0 end,
@@ -91,9 +94,10 @@ local function run(mask, coldStart)
         local def = G.Modules[key]
         local on = available[def.addon] == true and not (coldStart and key=="scenarios")
         if key=="threat" then on=on and mask==129 end
+        if key=="guard" then on=on and mask==257 end
         assert(G.IsModuleLoaded(key) == on and G.IsModuleEnabled(key) == on, key)
         if def.onDemand then assert((calls[def.addon] == true) == on, def.addon) end
-        if key ~= "classes" and key ~= "professions" and key ~= "threat" then
+        if key ~= "classes" and key ~= "professions" and key ~= "threat" and key ~= "guard" then
             assert(G.IsTabVisible(key) == on and (G.Tabs[key] ~= nil) == on)
             assert(G.IsTabVisible(resolve(key)) and G.Tabs[resolve(key)])
         end
@@ -116,6 +120,20 @@ local function run(mask, coldStart)
         SlashCmdList.ALLSET("")
         assert(G.GetActiveTab() == "settings")
         local switches = upvalue(G.Tabs.settings.Refresh, "switches")
+        local minutes = assert(switches.buffMinutes, "experimental buff timer switch")
+        assert(not minutes._checked and not AllSetDB.buffMinutes)
+        local icon = {auraType="Buff",timeLeft=7200,Duration=CreateFrame("FontString")}
+        function icon:UpdateDuration() self.Duration:SetText("2h") end
+        icon:UpdateDuration()
+        local oldFrame,oldHook=BuffFrame,hooksecurefunc
+        BuffFrame={auraFrames={icon}}
+        hooksecurefunc=noop
+        minutes.scripts.OnClick(minutes)
+        G.EnsureDefaults()
+        assert(minutes._checked and AllSetDB.buffMinutes and icon.Duration:GetText()=="120m")
+        minutes.scripts.OnClick(minutes)
+        assert(not minutes._checked and not AllSetDB.buffMinutes and icon.Duration:GetText()=="2h")
+        BuffFrame,hooksecurefunc=oldFrame,oldHook
         local compact = assert(switches.compactItemStats)
         assert(not compact._checked and AllSetDB.compactItemStats ~= true)
         compact.scripts.OnClick(compact)
@@ -138,12 +156,70 @@ local function run(mask, coldStart)
         for _, key in ipairs(keys) do assert(not switches[G.Modules[key].setting]:IsEnabled()) end
         assert(not G.Tabs.settings.sceneButton:IsEnabled())
         assert(not G.Tabs.settings.threatButton:IsEnabled())
+        assert(not G.Tabs.settings.guardButton:IsEnabled())
         SlashCmdList.ALLSET("cart")
         assert(G.GetActiveTab()=="cart")
         for _, cmd in ipairs({"fm","gear","raid","mog","workshop","scene"}) do
             SlashCmdList.ALLSET(cmd)
             assert(G.GetActiveTab()=="settings")
         end
+    end
+    if mask == 256 then
+        local timer,now,detail=nil,1000000
+        local oldClock,oldTicker,oldTip=GetServerTime,C_Timer.NewTicker,GameTooltip
+        function GetServerTime() return now end
+        function C_Timer.NewTicker(dt,fn)
+            assert(dt==1 and not timer)
+            timer=fn
+            return {Cancel=function() timer=nil end}
+        end
+        GameTooltip=CreateFrame("GameTooltip")
+        GameTooltip.AddLine=noop
+        GameTooltip.AddDoubleLine=function(_,label,value) detail=label..value end
+        G.UI.AnimateOpen=function(frame) AllSetWindow=frame; frame:Show(); frame.scripts.OnShow(frame) end
+        SlashCmdList.ALLSET("settings")
+        local M=G.Tabs.settings
+        assert(M.sceneButton and M.wardrobeButton and M.guardButton)
+        assert(M.guardButton:IsEnabled() and not calls.AllSet_InstanceGuard)
+        local function click(b) b.scripts.OnClick(b) end
+        click(M.guardButton)
+        local I=G.InstanceGuard
+        assert(I and not G.IsModuleEnabled("guard") and not I.hud)
+        local panel=upvalue(M.Refresh,"guard")
+        local c=panel.controls
+        assert(panel:IsShown() and not c.enabled._checked)
+        click(c.enabled)
+        assert(I.hud:IsShown() and G.IsModuleEnabled("guard"))
+        click(c.plus)
+        assert(I.Status().used==1 and I.hud.count:GetText()=="1 / 2")
+        now=now+1
+        timer()
+        assert(I.hud.time:GetText()=="59:59")
+        I.hud.scripts.OnEnter()
+        assert(detail=="手动补记59:59")
+        I.hud.scripts.OnLeave()
+        assert(M.ShowOverview())
+        panel.scripts.OnHide()
+        now=now+3599
+        timer()
+        assert(I.hud.count:GetText()=="0 / 2" and not timer,"stop ticker at recovery")
+        click(I.hud)
+        click(c.plus)
+        click(c.minus)
+        assert(I.Status().used==0)
+        click(c.fromEnter)
+        click(c.shared)
+        assert(AllSetDB.instanceGuard.fromEnter and AllSetDB.instanceGuard.shared)
+        click(c.plus)
+        assert(M.ShowOverview())
+        click(I.hud)
+        assert(panel:IsShown())
+        click(c.enabled)
+        assert(not I.hud:IsShown() and not timer and I.Status().used==1)
+        assert(M.ShowOverview())
+        SlashCmdList.ALLSET("防爆本")
+        assert(panel:IsShown() and not c.enabled._checked)
+        GetServerTime,C_Timer.NewTicker,GameTooltip=oldClock,oldTicker,oldTip
     end
     if mask == 128 then
         G.UI.AnimateOpen=function(frame) AllSetWindow=frame; frame:Show(); frame.scripts.OnShow(frame) end
@@ -709,7 +785,7 @@ local function run(mask, coldStart)
         C_Container=saved
         AllSetWindow:Hide()
     end
-    if mask==255 then
+    if mask==511 then
         for _, key in ipairs(keys) do
             assert(G.SetModuleEnabled(key, false))
             assert(not G.IsModuleEnabled(key))
@@ -722,9 +798,9 @@ local function run(mask, coldStart)
     end
 end
 
-for mask = 0, 255 do run(mask) end
+for mask = 0, 511 do run(mask) end
 run(64,true) -- first use with only the core and Scenarios installed
 local db = {workshopEnabled=true, professionsEnabled=false}
 AllSetCore.InitModuleSettings(db)
 assert(db.classesEnabled and db.professionsEnabled == false)
-print("PASS: 256 addon combinations, native disable/missing, core-only navigation, legacy settings and live switches")
+print("PASS: 512 addon combinations, native disable/missing, core-only navigation, legacy settings and live switches")

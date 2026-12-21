@@ -2244,6 +2244,8 @@ SlashCmdList.ALLSET = function(msg)
         G.PrintVersion()
     elseif cmd == "threat" or cmd == "仇恨" then
         G.Tabs.settings.OpenThreat()
+    elseif cmd == "guard" or cmd == "防爆本" or cmd == "别爆本" then
+        G.Tabs.settings.OpenGuard()
     elseif cmd == "water" or cmd == "stone" or cmd == "做糖" or cmd == "做水" then
         local w = G.Workshop
         if w and w.classesActive and w.Gifts.Role() then
@@ -2265,7 +2267,7 @@ SlashCmdList.ALLSET = function(msg)
         if not enabled then G.Tabs.settings.ShowOverview() end
         G.ToggleWindow("scenarios")
         if not enabled then
-            G.Toast(G.ModuleUnavailable("scenarios") or "请在左上角「场景配装」中点「启用并打开」。", "warn")
+            G.Toast(G.ModuleUnavailable("scenarios") or "请在「实验性功能」的自动换装一栏点「启用并打开」。", "warn")
         end
     elseif cmd == "enchant" or cmd == "ench" or cmd == "fm" then
         G.ToggleWindow("enchant")

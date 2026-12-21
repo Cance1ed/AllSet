@@ -3,7 +3,7 @@ local _, G = ...
 -- Each folder has its own private table. Export one bridge, and register a
 -- component only after the last file in its TOC has finished loading.
 AllSetCore = G
-G.VERSION = "2.5.15"
+G.VERSION = "2.5.16"
 G.Modules = {
     enchant = { addon = "AllSet_Enchants", title = "附魔体检", setting = "enchantTabEnabled", defaultOn = true },
     supply = { addon = "AllSet_Supplies", title = "打本补给", setting = "supplyTabEnabled", defaultOn = true },
@@ -13,6 +13,7 @@ G.Modules = {
     classes = { addon = "AllSet_Classes", title = "职业助手", setting = "classesEnabled", onDemand = true },
     scenarios = { addon = "AllSet_Scenarios", title = "场景配装", setting = "scenariosEnabled", onDemand = true },
     threat = { addon = "AllSet_Threat", title = "仇恨预警", setting = "threatEnabled", onDemand = true },
+    guard = { addon = "AllSet_InstanceGuard", title = "防爆本", setting = "instanceGuardEnabled", onDemand = true },
 }
 local modules = G.Modules
 
@@ -103,12 +104,13 @@ function G.LoadModule(key)
 end
 
 function G.StartModules()
-    for _, key in ipairs({"wardrobe", "professions", "classes", "scenarios", "threat"}) do
+    for _, key in ipairs({"wardrobe", "professions", "classes", "scenarios", "threat", "guard"}) do
         if Requested(modules[key]) then G.LoadModule(key) end
     end
     if G.IsModuleLoaded("wardrobe") then G.Wardrobe.ApplyEnabled() end
     if G.IsModuleLoaded("scenarios") then G.Scenarios.ApplyEnabled() end
     if G.IsModuleLoaded("threat") then G.Threat.ApplyEnabled() end
+    if G.IsModuleLoaded("guard") then G.InstanceGuard.ApplyEnabled() end
     if G.Workshop then G.Workshop:ApplyEnabled() end
 end
 
@@ -131,6 +133,8 @@ function G.SetModuleEnabled(key, enabled)
         if G.IsModuleLoaded(key) then G.Scenarios.ApplyEnabled() end
     elseif key == "threat" then
         if G.IsModuleLoaded(key) then G.Threat.ApplyEnabled() end
+    elseif key == "guard" then
+        if G.IsModuleLoaded(key) then G.InstanceGuard.ApplyEnabled() end
     elseif key == "gear" then
         if not enabled then
             G.lists, G.chosen, G.gearPairChanges = nil, {}, {}
