@@ -10,14 +10,34 @@ function I.Character()
     return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
 end
 
+-- Keep dungeon owner keys stable for running timers. Forever returns a
+-- surname separately and can leave GetRealmName() empty.
+function I.PlayerName()
+    local first,last=UnitName("player")
+    if (issecretvalue and issecretvalue(first)) or not first or first=="" then return end
+    if not (issecretvalue and issecretvalue(last)) and type(last)=="string" and last~="" then
+        return first.." "..last
+    end
+    local realm=GetRealmName()
+    if realm and realm~="" then return first.."-"..realm end
+    local full=GetUnitName and GetUnitName("player",true)
+    if not (issecretvalue and issecretvalue(full)) and type(full)=="string" and full~="" then
+        return full
+    end
+    return first
+end
+
+function I.OwnerLabel(run)
+    return run.player or (run.owner:gsub("%-$",""))
+end
+
 function I.DB()
-    -- Auction scans replace AllSetGlobalDB, so the ledger has its own account table.
-    AllSetInstanceDB = AllSetInstanceDB or {runs={}, raids={}, nextID=1}
+    -- Only the master switch and ledger are shared. Keep local counting and HUD preferences.
     AllSetDB.instanceGuard = AllSetDB.instanceGuard or {}
     local cfg = AllSetDB.instanceGuard
     if not cfg.limit then cfg.limit=2 end
     if cfg.showHUD == nil then cfg.showHUD=true end
-    return AllSetInstanceDB, AllSetDB.instanceGuard
+    return AllSetCore.InstanceLedger(), cfg
 end
 
 local families = {[189]="血色修道院",[349]="玛拉顿",[429]="厄运之槌",[229]="黑石塔",[329]="斯坦索姆"}
@@ -32,10 +52,39 @@ local function family(zone)
     return zone.name
 end
 
+-- Older entries only have the short owner key. New entries include the
+-- surname, so two characters sharing a first name cannot affect each other.
+local function mine(run,owner,player)
+    if run.player then return run.player==player end
+    return run.owner==owner
+end
+
 local function lastRun(db, cfg)
     if not cfg.lastID then return end
     for i=#db.runs,1,-1 do
-        if db.runs[i].id == cfg.lastID and db.runs[i].owner==I.Character() then return db.runs[i] end
+        if db.runs[i].id == cfg.lastID and mine(db.runs[i],I.Character(),I.PlayerName()) then return db.runs[i] end
+    end
+end
+
+local function sameDifficulty(a,b)
+    return not a.difficulty or not b.difficulty or a.difficulty==b.difficulty
+end
+
+local function raidLock(db,zone,now)
+    for _,r in ipairs(db.raids[I.PlayerName()] or {}) do
+        if r.expires>now and (r.map==zone.map or r.name==zone.name) and sameDifficulty(r,zone) then
+            return r.lockout
+        end
+    end
+end
+
+-- A new raid may acquire its lockout only after the first kill. Attach it
+-- to the visit in progress without turning a saved-instance update into an entry.
+function I.BindRaidLock()
+    local db,cfg=I.DB()
+    local run=lastRun(db,cfg)
+    if run and run.kind=="raid" and not run.left and not run.lockout then
+        run.lockout=raidLock(db,run,I.Now())
     end
 end
 
@@ -49,6 +98,7 @@ local function changedParty(previous, current)
 end
 
 local function append(db, run)
+    run.player=I.PlayerName()
     run.id, db.nextID = db.nextID, db.nextID + 1
     db.runs[#db.runs+1] = run
     if #db.runs > 500 then table.remove(db.runs,1) end
@@ -57,6 +107,8 @@ end
 
 local function start(db, cfg, zone, now, reason)
     local run = append(db, {owner=I.Character(),map=zone.map,name=zone.name,entered=now,
+        kind=zone.kind,difficulty=zone.difficulty,
+        lockout=zone.kind=="raid" and raidLock(db,zone,now) or nil,
         series=family(zone),reason=reason,wing=zone.wing})
     cfg.lastID, cfg.group = run.id, zone.group
     cfg.reset, cfg.blockedUntil, cfg.reentry, cfg.departed = nil, nil, nil, nil
@@ -69,6 +121,19 @@ function I.Suspend()
     if last and not last.left then last.suspended=I.Now() end
 end
 
+-- The same lockout can be revisited with a different roster or after
+-- visiting another instance. Only reuse a visit within its counting window.
+local function recentRaid(db,cfg,zone,now,lockout)
+    local owner,player=I.Character(),I.PlayerName()
+    for i=#db.runs,1,-1 do
+        local run=db.runs[i]
+        if run.kind=="raid" and run.map==zone.map and run.lockout==lockout and sameDifficulty(run,zone)
+            and mine(run,owner,player) and not run.ignored and run.left and (zone.ghost or I.Expires(run,cfg)>now) then
+            return run
+        end
+    end
+end
+
 function I.Visit(zone)
     local db, cfg = I.DB()
     local now, last = I.Now(), lastRun(db, cfg)
@@ -78,9 +143,12 @@ function I.Visit(zone)
             table.remove(db.runs, i)
         end
     end
-    local dungeon = zone.kind == "party" and zone.map and zone.map > 0 and not excluded[zone.name]
+    local raid=zone.kind=="raid"
+    local dungeon = (zone.kind=="party" or raid) and zone.map and zone.map>0 and not excluded[zone.name]
+    local same=last and last.map==zone.map and (last.kind or "party")==zone.kind
+        and (not raid or sameDifficulty(last,zone))
     if last and not last.left then
-        if dungeon and last.map == zone.map then
+        if dungeon and same then
             if last.suspended then last.suspended=nil; return "resume" end
             return "stay"
         end
@@ -91,16 +159,25 @@ function I.Visit(zone)
         if not dungeon and exiting then return "exit" end
     end
     if not dungeon then return "outside" end
-    if not last or last.ignored or last.map ~= zone.map then return start(db,cfg,zone,now,"进入副本") end
+    local lockout=raid and raidLock(db,zone,now)
+    local prior=lockout and recentRaid(db,cfg,zone,now,lockout)
+    if prior then
+        prior.left=nil
+        cfg.lastID,cfg.group=prior.id,zone.group
+        cfg.reentry,cfg.departed,cfg.reset,cfg.blockedUntil=nil,nil,nil,nil
+        return "return"
+    end
+    if not same or last.ignored then return start(db,cfg,zone,now,"进入副本") end
+    if lockout and last.lockout and lockout~=last.lockout then return start(db,cfg,zone,now,"新团本进度") end
     if cfg.reset then return start(db,cfg,zone,now,"重置后进入") end
-    if changedParty(cfg.group,zone.group) or (cfg.departed and zone.group and not next(zone.group)) then
+    if not (raid and zone.ghost) and (changedParty(cfg.group,zone.group) or (cfg.departed and zone.group and not next(zone.group))) then
         return start(db,cfg,zone,now,"队伍变化")
     end
     if not zone.ghost and last.wing and zone.wing and last.wing ~= zone.wing then
         return start(db,cfg,zone,now,"切换分区")
     end
-    if now-last.left >= 3600 and not zone.ghost then return start(db,cfg,zone,now,"间隔一小时") end
-    cfg.reentry = {left=last.left,entered=now}
+    if not zone.ghost and I.Expires(last,cfg)<=now then return start(db,cfg,zone,now,"间隔一小时") end
+    cfg.reentry = not (raid and zone.ghost) and {left=last.left,entered=now} or nil
     cfg.group, cfg.departed = zone.group or cfg.group, nil
     last.left = nil
     return "return"
@@ -115,7 +192,8 @@ function I.ObserveInstance(uid)
     local reentry=cfg.reentry
     if last.uid and reentry and last.uid~=uid then
         last.left = reentry.left
-        start(db,cfg,{map=last.map,name=last.name,wing=last.wing,group=cfg.group},reentry.entered,"新实例")
+        start(db,cfg,{map=last.map,name=last.name,kind=last.kind,difficulty=last.difficulty,
+            wing=last.wing,group=cfg.group},reentry.entered,"新实例")
         lastRun(db,cfg).uid=uid
         return true
     end
@@ -158,11 +236,11 @@ end
 
 function I.Correct(delta)
     local db,cfg=I.DB()
-    local owner,now=I.Character(),I.Now()
+    local owner,now,player=I.Character(),I.Now(),I.PlayerName()
     if delta==-1 then
         for i=#db.runs,1,-1 do
             local row=db.runs[i]
-            if row.owner==owner and not row.ignored and (row.left or now)>now-86400 then
+            if mine(row,owner,player) and not row.ignored and (row.left or now)>now-86400 then
                 -- Keep a tombstone for the current stay so a reload cannot undo the correction.
                 if row.id==cfg.lastID then row.ignored=true else table.remove(db.runs,i) end
                 return true
@@ -182,16 +260,17 @@ end
 
 function I.Status()
     local db, cfg = I.DB()
-    local now, owner = I.Now(), I.Character()
+    local now, owner, player = I.Now(), I.Character(), I.PlayerName()
     local s = {used=0, daily=0, limit=cfg.limit, history={}, series={}}
     s.blocked = cfg.blockedUntil and cfg.blockedUntil > now
     local recoveries = {}
     for i=#db.runs,1,-1 do
         local run = db.runs[i]
-        if not run.ignored and (cfg.shared or run.owner == owner) and (run.left or run.entered) > now-86400 then
+        local own=mine(run,owner,player)
+        if not run.ignored and (cfg.shared or own) and (run.left or run.entered) > now-86400 then
             s.history[#s.history+1] = run
             if run.entered > now-86400 then s.daily = s.daily + 1 end
-            if run.owner == owner and not run.left and not run.suspended then s.inside = run end
+            if own and not run.left and not run.suspended then s.inside = run end
             local expires = I.Expires(run, cfg)
             if not expires or expires > now then
                 s.used = s.used + 1

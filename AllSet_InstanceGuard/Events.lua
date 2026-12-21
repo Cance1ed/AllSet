@@ -2,6 +2,7 @@ local _, I = ...
 local G = AllSetCore
 local listener=CreateFrame("Frame")
 local active, generation, observing, pending = false, 0, nil, false
+local raidQueued,raidDeferred,wasRaiding,firstWorld
 local lastAlert={}
 
 local function safe(value)
@@ -47,11 +48,12 @@ local function location()
     local inside,kind=IsInInstance()
     inside,kind=safe(inside),safe(kind)
     if inside==nil or not kind then return end
-    if not inside or kind~="party" then return {kind="none"} end
-    local name,typ,_,_,_,_,_,map=GetInstanceInfo()
+    if not inside or (kind~="party" and kind~="raid") then return {kind="none"} end
+    local name,typ,difficulty,_,_,_,_,map=GetInstanceInfo()
     name,typ,map=safe(name),safe(typ),safe(map)
-    if typ~="party" or not name or name=="" or not map or map<=0 then return end
-    return {name=name,map=map,kind=kind,group=party(),wing=wing(name),ghost=read(UnitIsDeadOrGhost,"player")}
+    if typ~=kind or not name or name=="" or not map or map<=0 then return end
+    return {name=name,map=map,kind=kind,difficulty=safe(difficulty),group=party(),
+        wing=kind=="party" and wing(name) or nil,ghost=read(UnitIsDeadOrGhost,"player")}
 end
 
 function I.Raids()
@@ -70,20 +72,65 @@ function I.Raids()
     return rows
 end
 
-local function syncRaids()
+local function syncRaids(cached)
     local count=read(GetNumSavedInstances)
     if not count or not GetSavedInstanceInfo then return end
     local db=I.DB()
-    local rows,now,owner={},I.Now(),I.Character()
+    local rows,now,owner={},I.Now(),I.PlayerName()
+    if not owner then return end
     for i=1,count do
-        local ok,name,_,seconds,_,locked,extended,_,raid,_,_,total,done=pcall(GetSavedInstanceInfo,i)
+        local ok,name,id,seconds,difficulty,locked,extended,_,raid,_,_,total,done,_,map=pcall(GetSavedInstanceInfo,i)
         if not ok or not safe(name) then return end
+        if issecretvalue and (issecretvalue(raid) or issecretvalue(locked) or issecretvalue(extended)
+            or issecretvalue(seconds) or issecretvalue(total) or issecretvalue(done)) then return end
         if safe(raid) and (safe(locked) or safe(extended)) and (safe(seconds) or 0)>0 then
-            rows[#rows+1]={owner=owner,name=name,expires=now+seconds,done=safe(done) or 0,total=safe(total) or 0}
+            id=safe(id)
+            rows[#rows+1]={owner=owner,name=name,difficulty=safe(difficulty),map=safe(map),
+                lockout=id and id~=0 and id or nil,expires=now+seconds,done=done or 0,total=total or 0}
         end
     end
-    db.raids[owner]=rows
-    I.Refresh()
+    -- Login/logout can expose a partial client cache. Only a server update
+    -- should replace a complete list. Keep different difficulties separate.
+    if cached then
+        for _,previous in ipairs(db.raids[owner] or {}) do
+            if previous.expires>now then
+                local found=false
+                for i,row in ipairs(rows) do
+                    if previous.name==row.name and (not previous.difficulty or previous.difficulty==row.difficulty) then
+                        if previous.done>row.done then rows[i]=previous end
+                        found=true
+                        break
+                    end
+                end
+                if not found then rows[#rows+1]=previous end
+            end
+        end
+    end
+    db.raids[owner]=#rows>0 and rows or nil
+    I.BindRaidLock()
+    return true
+end
+
+function I.RequestRaids()
+    if not active then return end
+    raidDeferred=InCombatLockdown()
+    if not raidDeferred then read(RequestRaidInfo) end
+end
+
+local function inRaidInstance()
+    local inside,kind=IsInInstance()
+    return safe(inside)==true and safe(kind)=="raid"
+end
+
+local function afterKill()
+    if raidQueued or not inRaidInstance() then return end
+    raidQueued=true
+    local token=generation
+    C_Timer.After(1,function()
+        if not active or token~=generation then return end
+        raidQueued=false
+        I.RequestRaids()
+    end)
 end
 
 local function warn(key,message)
@@ -184,12 +231,24 @@ local function checkParty(event)
     end
 end
 
-local function onEvent(_,event,a,b)
+local function onEvent(_,event,a,b,difficulty,groupSize,success)
     if not active then return end
     if event=="PLAYER_TARGET_CHANGED" then observe()
-    elseif event=="PLAYER_ENTERING_WORLD" or event=="ZONE_CHANGED_NEW_AREA" then queueVisit()
-    elseif event=="UPDATE_INSTANCE_INFO" then syncRaids()
-    elseif event=="PLAYER_LOGOUT" then I.Suspend()
+    elseif event=="PLAYER_ENTERING_WORLD" or event=="ZONE_CHANGED_NEW_AREA" then
+        queueVisit()
+        local raiding=inRaidInstance()
+        local retry=firstWorld and event=="PLAYER_ENTERING_WORLD" and not I.lastRaidSync
+        if event=="PLAYER_ENTERING_WORLD" then firstWorld=false end
+        if (retry or raiding~=wasRaiding) and not raidQueued then I.RequestRaids() end
+        wasRaiding=raiding
+    elseif event=="UPDATE_INSTANCE_INFO" then
+        if syncRaids() then I.lastRaidSync=I.Now() end
+        I.Refresh()
+    elseif event=="BOSS_KILL" or event=="ENCOUNTER_END" then
+        if event=="BOSS_KILL" or safe(success)==1 then afterKill() end
+    elseif event=="PLAYER_REGEN_ENABLED" then
+        if raidDeferred then I.RequestRaids() end
+    elseif event=="PLAYER_LOGOUT" then syncRaids(true); I.Suspend()
     elseif event=="GROUP_LEFT" or event=="PLAYER_DEAD" or event=="PLAYER_UNGHOST" then checkParty(event)
     else
         local msg=event=="CHAT_MSG_SYSTEM" and safe(a) or safe(b)
@@ -209,15 +268,18 @@ function I.ApplyEnabled()
     local enabled=G.IsModuleEnabled("guard")
     if active and not enabled then I.Suspend() end
     active,generation,pending,observing=enabled,generation+1,false,nil
+    raidQueued,raidDeferred,wasRaiding,firstWorld=false,false,false,true
+    I.lastRaidSync=nil
     listener:UnregisterAllEvents()
     if active then
         for _,event in ipairs({"PLAYER_ENTERING_WORLD","ZONE_CHANGED_NEW_AREA","UPDATE_INSTANCE_INFO",
             "PLAYER_LOGOUT","CHAT_MSG_SYSTEM","UI_ERROR_MESSAGE","UI_INFO_MESSAGE","GROUP_LEFT",
-            "PLAYER_DEAD","PLAYER_UNGHOST"}) do
+            "PLAYER_DEAD","PLAYER_UNGHOST","BOSS_KILL","ENCOUNTER_END","PLAYER_REGEN_ENABLED"}) do
             pcall(listener.RegisterEvent,listener,event)
         end
         queueVisit()
-        if not InCombatLockdown() then read(RequestRaidInfo) end
+        syncRaids(true)
+        I.RequestRaids()
     end
     I.Refresh()
 end

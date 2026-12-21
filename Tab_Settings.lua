@@ -13,7 +13,7 @@ local wardrobeOption = {
     description = "试穿外观、收藏玩家穿搭，切换种族和性别。",
 }
 local guardOption = {
-    module = "guard", description = "估算进本次数和恢复时间，提醒重置与跑尸风险。",
+    module = "guard", name = "防爆本（全账号）", description = "估算进本次数和恢复时间，分角色记录团本进度。",
 }
 local threatOption = {
     module = "threat", name = "屏幕中央仇恨提示",
@@ -134,11 +134,11 @@ function M.Build(page)
     page:HookScript("OnHide", function() M.ShowOverview() end)
     local title = UI.MakeLabel(overview, 16, 1, 1, 1)
     title:SetPoint("TOPLEFT", 4, -12)
-    title:SetText("当前角色设置")
+    title:SetText("插件设置")
     UI.RegisterTitle(title, false)
     local note = UI.MakeLabel(overview, 12, 0.72, 0.78, 0.84)
     note:SetPoint("LEFT", title, "RIGHT", 16, 0)
-    note:SetText("更改自动保存。关闭模块会保留已有设置和购物清单。")
+    note:SetText("更改自动保存。防爆本总开关全账号生效，其他选项按角色保存。")
     for _, section in ipairs(sections) do
         local card = Section(section.right, section.y, section.height, section.title)
         local step = math.floor((section.height - 48) / #section.options)
