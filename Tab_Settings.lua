@@ -1,25 +1,34 @@
 local _, G = ...
 local UI = G.UI
 local M, switches, rows = {}, {}, {}
-local pageHost, overview, workshop, threat
+local pageHost, overview, workshop, threat, guard
 G.Tabs.settings = M
 
 local sceneOption = {
-    module = "scenarios", name = "双天赋、骑速换装与首领特攻",
-    description = "拖动悬浮图标左上角的方框定位，右键切换自动或手动。",
+    module = "scenarios", name = "自动换装 · 场景配装",
+    description = "管理天赋、骑速和特攻套装，自动挡需单独开启。",
+}
+local wardrobeOption = {
+    module = "wardrobe", name = "幻化间",
+    description = "试穿外观、收藏玩家穿搭，切换种族和性别。",
+}
+local guardOption = {
+    module = "guard", description = "估算进本次数和恢复时间，提醒重置与跑尸风险。",
 }
 local threatOption = {
     module = "threat", name = "屏幕中央仇恨提示",
-    description = "仅在小队副本和团本中提醒，不限人数。关闭时也可预览样式。",
+    description = "仅在小队副本和团本中提醒，可预览样式。",
 }
 local sections = {
-    { title = G.Modules.scenarios.title, y = 48, height = 104, launcher = "scenarios", options = {sceneOption} },
-    { title = G.Modules.threat.title, y = 162, height = 104, launcher = "threat", options = {threatOption} },
-    { title = "备战与收藏", y = 276, height = 234, options = {
+    { title = "实验性功能", y = 48, height = 226, options = {
+        sceneOption, wardrobeOption, guardOption,
+        { key = "buffMinutes", name = "Buff 小时转分钟", description = "右上角增益按剩余分钟显示（2h → 120m），秒数和变色不变。" },
+    } },
+    { title = "备战与提醒", y = 284, height = 226, options = {
         { module = "enchant", description = "检查装备附魔，汇总所需材料。" },
         { module = "supply", description = "管理团本套餐和升级补给。" },
         { module = "gear", description = "从拍卖行扫描结果中推荐装备。" },
-        { module = "wardrobe", description = "查看外观、NPC 穿搭与玩家收藏。" },
+        threatOption,
     } },
     { title = "随身工坊", right = true, y = 48, height = 226, launcher = "workshop", options = {
         { module = "professions", description = "交易附魔、缺料清单和装备分解。" },
@@ -56,6 +65,7 @@ local function SetOption(option, value)
         AllSetDB[key] = value
     end
     if key == "showPlayerModels" then UI.ApplyPlayerModelSetting() end
+    if key == "buffMinutes" then G.ApplyBuffMinutes() end
     if key == "versionNotices" then G.ApplyVersionNotices() end
     if not value and (key == "wardrobeBeta" or key == "showPlayerModels") then
         local studio = G.Tabs.wardrobe
@@ -68,6 +78,11 @@ end
 local function OpenScenarios()
     if not G.IsModuleEnabled("scenarios") and not SetOption(sceneOption, true) then return end
     G.SelectTab("scenarios", false)
+end
+
+local function OpenWardrobe()
+    if not G.IsModuleEnabled("wardrobe") and not SetOption(wardrobeOption, true) then return end
+    G.SelectTab("wardrobe", false)
 end
 
 local function Section(right, y, height, title)
@@ -92,11 +107,21 @@ local function OptionRow(parent, option, y, step)
     name:SetText(option.name)
     local desc = UI.MakeLabel(row, 12, 0.72, 0.78, 0.84)
     desc:SetPoint("TOPLEFT", 0, compact and -23 or -31)
-    desc:SetPoint("TOPRIGHT", -58, compact and -23 or -31)
+    local launch = option==sceneOption or option==wardrobeOption or option==guardOption or option==threatOption
+    desc:SetPoint("TOPRIGHT", launch and -164 or -58, compact and -23 or -31)
     desc:SetJustifyH("LEFT")
     desc:SetWordWrap(true)
     local switch = UI.MakeSwitch(row, function(value) SetOption(option, value) end)
     switch:SetPoint("RIGHT", -3, 0)
+    if launch then
+        local b=UI.MakeButton(row,100,26,"","default")
+        b:SetPoint("RIGHT", -54, 0)
+        if option==sceneOption then M.sceneButton=b; b:SetScript("OnClick", OpenScenarios)
+        elseif option==wardrobeOption then M.wardrobeButton=b; b:SetScript("OnClick", OpenWardrobe)
+        elseif option==guardOption then M.guardButton=b; b:SetScript("OnClick", M.OpenGuard)
+        else M.threatButton=b; b:SetScript("OnClick", M.OpenThreat) end
+        row.action=b
+    end
     row:SetScript("OnClick", function() switch:Click() end)
     row.desc = desc
     rows[option.key], switches[option.key] = row, switch
@@ -120,15 +145,7 @@ function M.Build(page)
         for i, option in ipairs(section.options) do
             OptionRow(card, option, 48 + (i-1)*step, step)
         end
-        if section.launcher == "scenarios" then
-            M.sceneButton = UI.MakeButton(card, 108, 26, "启用并打开", "primary")
-            M.sceneButton:SetPoint("TOPRIGHT", -14, -8)
-            M.sceneButton:SetScript("OnClick", OpenScenarios)
-        elseif section.launcher == "threat" then
-            M.threatButton = UI.MakeButton(card, 108, 26, "预警设置", "primary")
-            M.threatButton:SetPoint("TOPRIGHT", -14, -8)
-            M.threatButton:SetScript("OnClick", M.OpenThreat)
-        elseif section.launcher == "workshop" then
+        if section.launcher == "workshop" then
             M.workshopButton = UI.MakeButton(card, 108, 26, "工坊设置", "default")
             M.workshopButton:SetPoint("TOPRIGHT", -14, -8)
             M.workshopButton:SetScript("OnClick", function() G.Workshop:OpenSettings() end)
@@ -138,10 +155,27 @@ end
 
 function M.ShowOverview()
     local active = workshop and workshop:IsShown() and workshop or threat and threat:IsShown() and threat
+        or guard and guard:IsShown() and guard
     if not active then return false end
     active:Hide()
     overview:Show()
     M.Refresh()
+    return true
+end
+
+function M.OpenGuard()
+    if not pageHost or not pageHost:IsVisible() then G.ToggleWindow("settings") end
+    if not pageHost then return false end
+    local ok,problem=G.LoadModule("guard")
+    if not ok then M.ShowOverview(); G.Toast(problem,"warn"); return false end
+    if workshop then workshop:Hide() end
+    if threat then threat:Hide() end
+    if not guard then
+        guard=G.InstanceGuard.BuildSettings(pageHost,M.ShowOverview,function(on) SetOption(guardOption,on) end)
+    end
+    overview:Hide()
+    guard:Show()
+    G.InstanceGuard.Refresh()
     return true
 end
 
@@ -151,6 +185,7 @@ function M.OpenThreat()
     local ok,problem = G.LoadModule("threat")
     if not ok then G.Toast(problem, "warn"); return false end
     if workshop then workshop:Hide() end
+    if guard then guard:Hide() end
     if not threat then
         threat = G.Threat.BuildSettings(pageHost, M.ShowOverview, function(on) SetOption(threatOption, on) end)
     end
@@ -166,6 +201,7 @@ function M.OpenWorkshop()
     if not pageHost then return false end
     if not workshop then workshop = G.Workshop:BuildSettings(pageHost, M.ShowOverview) end
     if threat then threat:Hide() end
+    if guard then guard:Hide() end
     overview:Hide()
     workshop:Show()
     G.Workshop:RefreshConfigUI()
@@ -173,6 +209,7 @@ function M.OpenWorkshop()
 end
 
 function M.Refresh()
+    if guard and guard:IsShown() then G.InstanceGuard.Refresh(); return end
     if threat and threat:IsShown() then
         G.Threat.RefreshConfig()
         return
@@ -191,12 +228,11 @@ function M.Refresh()
                 blocked = "请停用独立版 QuickLock，然后重载界面。"
             end
             local enabled = module and G.IsModuleEnabled(module) or (not module and AllSetDB[key] == true)
-            if option == sceneOption then
-                M.sceneButton:SetEnabled(not blocked)
-                M.sceneButton.label:SetText(blocked and "暂不可用" or enabled and "打开配装" or "启用并打开")
-            elseif option == threatOption then
-                M.threatButton:SetEnabled(not blocked)
-                M.threatButton.label:SetText(blocked and "暂不可用" or "预警设置")
+            if row.action then
+                local text = option==guardOption and "记录与设置" or option==threatOption and "预警设置"
+                    or not enabled and "启用并打开" or option==sceneOption and "打开配装" or "打开幻化间"
+                row.action:SetEnabled(not blocked)
+                row.action.label:SetText(blocked and "暂不可用" or text)
             end
             row.desc:SetText(blocked or option.description)
             row:SetEnabled(not blocked)

@@ -1,6 +1,6 @@
 # All Set 幻化间 Beta
 
-在 `/prep settings` 中开启「幻化间 Beta」，然后输入 `/prep mog` 或点击顶部的「幻化间 Beta」。试穿模型还需开启「3D 人物预览」。
+在 `/prep settings` 的「实验性功能」中开启「幻化间」，然后输入 `/prep mog` 或点击顶部的「幻化间 Beta」。试穿模型还需开启「3D 人物预览」。
 
 ## 使用
 

@@ -1,3 +1,21 @@
+# All Set 2.5.16
+
+## 中文
+
+- 「设置 → 实验性功能」集中管理自动换装、幻化间、防爆本和 Buff 小时转分钟。后两项默认关闭，已有方案和收藏保持不变。
+- 新增防爆本悬浮条。默认按当前角色每小时 2 次估算，出本后分别倒计时 60 分钟。悬停查看详情，点击查看记录、调整规则或手动修正次数。团本进度单独显示，实际限制以游戏提示为准。
+- 右上角增益可按剩余分钟显示。整两小时显示为 120m，剩一小时四十分钟显示为 100m。保留秒数和临期变色，支持原生和 EllesmereUI 默认增益栏。
+
+首次升级请完整重启游戏，以便识别新的防爆本模块。适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Settings now groups automatic gear switching, Wardrobe, Instance Guard and Buff Minutes under Experimental Features. The two new options are off by default. Existing gear sets and favorites are preserved.
+- Instance Guard estimates two dungeon entries per character per hour by default. Each entry recovers 60 minutes after you exit. Hover for details or click to see history, adjust rules and correct the count. Raid lockouts appear separately. In-game limits take precedence.
+- Buff Minutes shows 120m for two hours and 100m for one hour and forty minutes. It keeps seconds and warning colors intact on the default Blizzard and EllesmereUI player buff bars.
+
+Restart the game after upgrading so it can discover the new Instance Guard module. For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.15
 
 ## 中文

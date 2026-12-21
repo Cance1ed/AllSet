@@ -1,14 +1,18 @@
 # 安装或升级 All Set
 
-1. 完全退出游戏，在 `Interface/AddOns` 下并排安装 `AllSet`、`AllSet_Enchants`、`AllSet_Supplies`、`AllSet_Gear`、`AllSet_Wardrobe`、`AllSet_Professions`、`AllSet_Classes`、`AllSet_Scenarios` 和 `AllSet_Threat`。请勿将子插件嵌套在 `AllSet` 内。
+1. 完全退出游戏，在 `Interface/AddOns` 下并排安装 `AllSet`、`AllSet_Enchants`、`AllSet_Supplies`、`AllSet_Gear`、`AllSet_Wardrobe`、`AllSet_Professions`、`AllSet_Classes`、`AllSet_Scenarios`、`AllSet_Threat` 和 `AllSet_InstanceGuard`。请勿将子插件嵌套在 `AllSet` 内。
 2. 重新启动游戏，在插件列表展开 All Set。保留核心，按需勾选其他模块。首次安装新目录需要重启游戏，仅重载界面可能无法识别新目录。
 3. 输入 `/prep settings` 查看当前角色设置。专业助手和职业助手在首次升级时各自继承旧工坊开关。存档仍由核心管理，无需删除 WTF 或复制已有的 AllSet 存档。
+
+自动换装、幻化间和防爆本的独立开关在「设置 → 实验性功能」。防爆本默认关闭。输入 `/prep guard` 可配置计数规则。首次启用从本机当前状态开始估算，不导入其他插件的记录。
 
 仇恨预警默认关闭，已手动选择的开关保持不变。原有字号、不透明度和动效强度会沿用到四个阶段。输入 `/prep threat` 可预览和启用，实际预警只在小队副本和团队副本内生效，不限人数。
 
 ## Installing or upgrading All Set
 
-Install all nine folders side by side under `Interface/AddOns` and restart the game completely. Keep the core enabled. Select add-ons in the game list and configure each character with `/prep settings`. The core keeps the same saved variables. Both assistants inherit the old Workshop switch on first upgrade. Scenarios starts disabled and defaults to manual mode. Use `/prep threat` to preview and position the threat warning.
+Install all ten folders side by side under `Interface/AddOns` and restart the game completely. Keep the core enabled. Select add-ons in the game list and configure each character with `/prep settings`. Both assistants inherit the old Workshop switch on first upgrade. Scenarios starts disabled and defaults to manual mode. Use `/prep threat` to preview and position the threat warning.
+
+Scenarios, Wardrobe and Instance Guard have independent switches under Experimental Features. Instance Guard is off by default. Use `/prep guard` to change its local estimates. It starts tracking when enabled and does not import other add-ons' records.
 
 Threat alerts are off by default. Explicit character preferences are preserved. All four stages inherit the existing font size, opacity and effect strength. Previewing an alert does not enable it. Combat alerts only run in dungeons and raids, regardless of group size.
 

@@ -1,0 +1,300 @@
+-- Exercise the same transitions the game events feed into the tracker.
+local name = "AllSet_InstanceGuard"
+AllSetCore, AllSetDB, AllSetInstanceDB = {}, {}, nil
+local G, I = AllSetCore, {}
+local clock = 1000000
+function GetServerTime() return clock end
+function UnitName() return "牧师" end
+function GetRealmName() return "服务器" end
+local function loadTracker()
+    I = {}
+    assert(loadfile(name .. "/Tracker.lua"))(name, I)
+end
+loadTracker()
+local brd = {map=230,name="黑石深渊",kind="party"}
+local outside = {kind="none"}
+local function visit(place, elapsed)
+    clock = clock + (elapsed or 0)
+    I.Visit(place)
+    return I.Status()
+end
+assert(visit(outside).used == 0)
+assert(visit(brd).used == 1)
+assert(visit(brd, 10).used == 1, "duplicate zone event")
+loadTracker()
+assert(visit(brd, 20).used == 1, "reload in a dungeon")
+assert(visit(outside, 600).used == 1)
+assert(visit(brd, 90).used == 1, "same dungeon, no reset")
+assert(visit({kind="raid",map=409,name="熔火之心"},15).used == 1)
+assert(visit({kind="pvp",map=489,name="战歌峡谷"}).used == 1)
+print("PASS: instance transitions, raids, repeated gates and reloads")
+
+local function reset()
+    AllSetDB,AllSetInstanceDB={},nil
+    loadTracker()
+end
+reset()
+visit(brd)
+local s=visit(brd,3700)
+assert(s.used==1 and not s.nextAt and s.inside,"a long run holds a slot until exit")
+s=visit(outside,10)
+assert(s.nextAt==clock+3600 and s.remaining==1)
+visit(outside,600)
+assert(I.Status().nextAt==clock+3000,"duplicate exit does not postpone recovery")
+local dm={map=429,name="厄运之槌：东",kind="party",group={}}
+s=visit(dm)
+assert(s.used==2 and s.remaining==0 and s.readyAt==clock+3000)
+s=visit(outside,300)
+assert(s.nextAt==clock+2700)
+assert(visit(outside,2700).used==1)
+assert(visit(outside,899).used==1)
+assert(visit(outside,1).used==0)
+local db,cfg=I.DB()
+cfg.fromEnter=true
+cfg.limit=1
+visit(brd)
+s=visit(outside,1800)
+assert(s.limit==1 and s.readyAt==clock+1800)
+assert(visit(outside,1800).used==0)
+local saved=AllSetDB
+AllSetDB={}
+function UnitName() return "德鲁伊" end
+assert(I.Status().daily==0)
+local _,other=I.DB()
+other.shared=true
+assert(I.Status().daily==3,"shared history across tracked characters")
+visit(dm)
+function UnitName() return "牧师" end
+AllSetDB=saved
+assert(I.Status().used==0)
+cfg.shared=true
+assert(I.Status().used==1)
+assert(visit(outside,86400).daily==0,"stale sessions cannot lock another character forever")
+print("PASS: rolling windows, separate characters, scope and configurable clocks")
+
+reset()
+local team = {kind="party",map=429,name="厄运之槌：东",group={A=true,B=true},wing="东"}
+local corpse={kind="party",map=429,name=team.name,group={B=true,C=true},ghost=true,wing="东"}
+local west={kind="party",map=429,name="厄运之槌：西",group=corpse.group,wing="西"}
+visit(team)
+I.ObserveInstance("402")
+visit(outside,10)
+assert(visit(corpse,120).used==1, "same team corpse run")
+assert(not I.ObserveInstance("402"))
+visit(outside,10)
+s=visit(west,20)
+assert(s.used==2 and s.series["厄运之槌"]==2,"another wing shares the family")
+visit(outside,5)
+I.Message("厄运之槌无法重置。")
+assert(visit(west,60).used==2)
+visit(outside,2)
+I.Message("你的技能已重置。")
+I.Message("黑石深渊已被重置。")
+assert(visit(west,3).used==2,"unrelated messages do not mark a reset")
+visit(outside,5)
+I.Message("厄运之槌已被重置。")
+I.Message("厄运之槌已被重置。")
+loadTracker()
+s=visit(west,10)
+assert(s.used==3 and s.readyAt==s.history[2].left+3600,"one confirmed reset; over-limit wait")
+I.ObserveInstance("525")
+visit(outside,3)
+assert(visit(west,8).used==3)
+assert(I.ObserveInstance("999"),"different instance proven by the creature identifiers after returning")
+assert(I.Status().used==4 and I.Status().history[2].left==clock-8)
+assert(not I.ObserveInstance("1000"),"only check once per visit")
+visit(outside,8)
+assert(visit(dm,4).used==5,"solo after leaving the group")
+I.Message("你最近进入的副本太多了。")
+assert(I.Status().blocked)
+visit(outside,5)
+I.Message("厄运之槌已被重置。")
+assert(not visit(dm,10).blocked,"a successful new entry ends the rejection warning")
+print("PASS: party continuity, wings, confirmed and failed resets, server refusal, instance identity")
+
+reset()
+visit(brd)
+I.Correct(1)
+assert(I.Status().used==2 and I.Status().nextAt==clock+3600)
+assert(I.Correct(-1) and I.Status().used==1)
+assert(I.Correct(-1) and I.Status().used==0)
+loadTracker()
+assert(visit(brd,2).used==0,"undo in a dungeon survives reload")
+assert(not I.Correct(-1))
+I.Correct(1)
+assert(I.Status().inside and not I.Status().nextAt,"restore an open slot")
+visit(outside,90)
+assert(I.Status().nextAt==clock+3600)
+local oldDB=AllSetDB
+function UnitName()return "猎人" end
+AllSetDB={}
+local _,options=I.DB()
+options.shared=true
+assert(not I.Correct(-1) and I.Status().used==1,"never remove another character's run")
+I.Correct(1)
+assert(I.Status().used==2)
+function UnitName()return "牧师" end
+AllSetDB=oldDB
+assert(I.Status().used==1)
+print("PASS: manual corrections and other-character isolation")
+
+reset()
+local events,enabled={},true
+local alerts={}
+function CreateFrame()
+    return {SetScript=function(self,k,fn)self[k]=fn end,RegisterEvent=function(self,e)events[e]=self end,
+        UnregisterEvent=function(self,e)events[e]=nil end,UnregisterAllEvents=function()events={}end}
+end
+function G.IsModuleEnabled(k)return k=="guard" and enabled end
+local zone=outside
+function IsInInstance()return zone.kind~="none",zone.kind end
+function GetInstanceInfo()return zone.name,zone.kind,1,"",5,nil,nil,zone.map end
+local grouped,dead=true,false
+function IsInGroup()return grouped end
+function GetNumGroupMembers()return grouped and 2 or 0 end
+function UnitIsDeadOrGhost()return dead end
+function UnitGUID(unit)
+    if unit=="party1" then return "Player-1-A" end
+    if unit=="target" then return "Creature-0-1-230-527-7850-000000" end
+end
+function InCombatLockdown()return false end
+local fakeSecret={}
+function issecretvalue(v)return v==fakeSecret end
+function GetNumSavedInstances()return 2 end
+function GetSavedInstanceInfo(index)
+    return index==1 and "熔火之心" or "通灵学院",3,7200,1,true,false,0,index==1,40,"",10,4
+end
+function RequestRaidInfo()end
+C_Timer={After=function(_,fn)fn()end}
+function I.Alert(kind,text) alerts[#alerts+1]=kind end
+function I.Refresh()end
+local function send(event,...)
+    local f=assert(events[event],event)
+    f:OnEvent(event,...)
+end
+assert(loadfile(name.."/Events.lua"))(name,I)
+I.ApplyEnabled()
+zone=brd
+send("PLAYER_ENTERING_WORLD")
+send("ZONE_CHANGED_NEW_AREA")
+assert(I.Status().used==1)
+send("PLAYER_TARGET_CHANGED")
+assert(I.Status().inside.uid=="527")
+send("CHAT_MSG_SYSTEM",fakeSecret)
+send("UI_ERROR_MESSAGE",0,fakeSecret)
+zone=outside
+clock=clock+100
+send("PLAYER_ENTERING_WORLD")
+dead=true;grouped=false
+send("GROUP_LEFT")
+assert(alerts[#alerts]=="ghost","ghost risk on leaving a group")
+send("UI_ERROR_MESSAGE",0,"你最近进入的副本太多了。")
+assert(alerts[#alerts]=="blocked")
+local n=#alerts
+send("CHAT_MSG_SYSTEM","你最近进入的副本太多了。")
+assert(#alerts==n,"do not repeat a refusal")
+send("UPDATE_INSTANCE_INFO")
+local raids=I.Raids()
+assert(#raids==1 and raids[1].name=="熔火之心" and raids[1].done==4 and raids[1].expires==clock+7200)
+enabled=false;I.ApplyEnabled()
+assert(not next(events),"disable all monitoring")
+clock=clock+7201
+assert(#I.Raids()==0)
+enabled=true;dead=false;zone=brd
+I.ApplyEnabled()
+send("PLAYER_LOGOUT")
+clock=clock+120
+send("PLAYER_ENTERING_WORLD")
+assert(I.Status().inside and not I.Status().nextAt,"reload in the same run keeps the timer open")
+send("PLAYER_LOGOUT")
+zone=outside; clock=clock+3700
+send("PLAYER_ENTERING_WORLD")
+assert(I.Status().used==0,"an offline exit must not restart a fresh hour on login")
+print("PASS: real event callbacks, secret values, ghost danger, denial dedup, raid snapshots, disable")
+
+AllSetDB,AllSetInstanceDB={},nil
+local _,cfg=I.DB()
+cfg.extraWarn=true
+cfg.limit=5
+zone=dm
+send("PLAYER_ENTERING_WORLD")
+zone=outside
+send("PLAYER_ENTERING_WORLD")
+send("CHAT_MSG_SYSTEM","厄运之槌已被重置。")
+clock=clock+10
+zone=dm
+send("PLAYER_ENTERING_WORLD")
+assert(alerts[#alerts]=="series","same-family warning")
+zone=outside
+send("PLAYER_ENTERING_WORLD")
+for i=1,27 do I.Correct(1) end
+clock=clock+4000
+zone=brd
+send("PLAYER_ENTERING_WORLD")
+assert(I.Status().daily==30 and alerts[#alerts]=="daily","optional 24h warning")
+zone=outside
+send("PLAYER_ENTERING_WORLD")
+assert(I.Message("你进入副本的次数过多。")=="blocked")
+assert(I.Correct(-1))
+clock=clock+10
+zone=brd
+send("PLAYER_ENTERING_WORLD")
+assert(I.Status().used==1 and not I.Status().blocked,"a new run after correcting an exited visit")
+print("PASS: extra warnings, manual correction of a closed run, and localized error")
+
+AllSetDB,AllSetInstanceDB={},nil
+local queue={}
+C_Timer.After=function(_,fn)queue[#queue+1]=fn end
+local function advance()
+    local fn=assert(table.remove(queue,1),"no scheduled visit")
+    fn()
+end
+zone={kind="party"}
+send("PLAYER_ENTERING_WORLD")
+send("ZONE_CHANGED_NEW_AREA")
+assert(#queue==1)
+advance()
+zone=brd
+advance()
+assert(I.Status().used==1,"retry when GetInstanceInfo has no data yet")
+zone=outside
+clock=clock+120
+send("PLAYER_ENTERING_WORLD")
+send("CHAT_MSG_SYSTEM","黑石深渊已被重置。")
+advance()
+zone=brd
+clock=clock+5
+send("PLAYER_ENTERING_WORLD")
+advance()
+assert(I.Status().used==2,"immediate reset while exit callback is pending")
+send("PLAYER_ENTERING_WORLD")
+enabled=false;I.ApplyEnabled()
+zone=dm
+advance()
+assert(I.Status().used==2 and not next(events),"cancel queued events when toggled off")
+print("PASS: delayed map info, immediate reset after leaving, cancellation")
+
+AllSetDB,AllSetInstanceDB={},nil
+enabled,grouped,dead,zone=true,true,false,brd
+I.ApplyEnabled()
+advance()
+clock=clock+60
+dead=true
+-- GROUP_LEFT can arrive while the roster still describes the previous group.
+send("GROUP_LEFT")
+assert(alerts[#alerts]=="ghost","warn a dead player even before the roster catches up")
+grouped=false
+zone=outside
+send("PLAYER_ENTERING_WORLD")
+advance()
+clock=clock+10
+zone=brd
+send("PLAYER_ENTERING_WORLD")
+advance()
+assert(I.Status().used==2)
+clock=clock+10
+zone=outside
+send("PLAYER_ENTERING_WORLD")
+advance()
+assert(alerts[#alerts]=="wait","warn on leaving at the hourly limit")
+print("PASS: early group leave event and warning before a fresh reset")
