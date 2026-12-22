@@ -16,6 +16,11 @@ local waitWatchdog = nil
 local waitTicker = nil
 local waitStartedAt = 0
 local incScanActive = false
+local incImport = 0
+
+-- Refresh work postponed until the window opens, combat ends or a scan finishes.
+local prepDirty, gearDirty, catalogDirty, specDirty, refreshScheduled
+local SchedulePrepRefresh
 
 G.scanInProgress = false
 G.scanProgress = 0
@@ -27,6 +32,31 @@ if G.locations then
     for loc in pairs(G.locations) do
         INVTYPE_TO_LOC["INVTYPE_" .. loc] = loc
     end
+end
+
+-- Visit 1..total without holding a frame. The first slice runs immediately,
+-- the rest on following frames, and work stops once alive() returns false.
+local READ_SLICE = { rows = 4000, ms = 8, check = 128 }
+local LINK_SLICE = { rows = 1000, ms = 8, check = 32 }
+local ENRICH_SLICE = { rows = 120, ms = 7, check = 16 }
+local function RunSliced(total, limit, alive, visit, onSlice, onDone)
+    local clockFn = debugprofilestop
+    local index = 1
+    local function slice()
+        if not alive() then return end
+        local startMs = clockFn and clockFn()
+        local processed = 0
+        while index <= total do
+            visit(index)
+            index = index + 1
+            processed = processed + 1
+            if processed >= limit.rows then break end
+            if startMs and processed % limit.check == 0 and (clockFn() - startMs) >= limit.ms then break end
+        end
+        if onSlice and total > 0 then onSlice((index - 1) / total) end
+        if index <= total then C_Timer.After(0, slice) else onDone() end
+    end
+    slice()
 end
 
 local lastUiRefreshAt = 0
@@ -57,6 +87,14 @@ local function SetStatus(msg, progress, force)
         if G.scanInProgress and G.RefreshScanStatus then G.RefreshScanStatus()
         elseif G.RefreshUI then G.RefreshUI() end
     end
+    -- A cancelled or failed scan never publishes, so release postponed work here.
+    if not G.scanInProgress and prepDirty then SchedulePrepRefresh() end
+end
+
+-- Rank and republish after the auction catalog itself changed.
+local function PublishCatalog()
+    prepDirty, gearDirty, catalogDirty = true, true, true
+    G.FlushPendingPrep()
 end
 
 local function CancelWaitWatchdog()
@@ -430,90 +468,64 @@ local function EnrichRawOffers(token, rawOffers, consumables, scannedAt, totalRo
     replicatePhase = "enriching"
 
     local catalog = {}
-    local queue = {}
-    for _, offer in pairs(rawOffers) do
-        queue[#queue + 1] = offer
+    local function alive() return token == generation end
+
+    local function Publish(unresolved)
+        -- Only scan results belong to a scan. The same account table also
+        -- holds the theme, custom raid packs and other player choices.
+        AllSetGlobalDB = AllSetGlobalDB or {}
+        local gdb = AllSetGlobalDB
+        gdb.version = G.catalogVersion
+        gdb.items = catalog
+        gdb.consumables = consumables
+        if browsePrices and next(browsePrices) then gdb.browsePrices = browsePrices end
+        gdb.scanned = scannedAt
+        gdb.fullGearScannedAt = scannedAt
+        gdb.gearVerifiedAt = scannedAt
+        gdb.consumablesScannedAt = scannedAt
+        gdb.browseScannedAt = scannedAt
+        gdb.lastReplicateAt = math.max(lastReplicateTime or 0, tonumber(gdb.lastReplicateAt) or 0, scannedAt)
+        gdb.missing = (baseMissing or 0) + unresolved
+        gdb.rawCount = totalRows
+
+        replicatePhase = nil
+        incScanActive = false
+        G.scanInProgress = false
+        G.scanProgress = 0
+        PublishCatalog()
+        SetStatus(nil, 0, true)
     end
 
-    local index = 1
-    local attempt = 0
-    local clockFn = debugprofilestop
-
-    local function EnrichStep()
-        if token ~= generation then return end
-        local startMs = clockFn and clockFn() or 0
-        local processed = 0
-
-        while index <= #queue do
-            local offer = queue[index]
+    local function EnrichPass(attempt)
+        if not alive() then return end
+        local queue = {}
+        for _, offer in pairs(rawOffers) do
+            queue[#queue + 1] = offer
+        end
+        RunSliced(#queue, ENRICH_SLICE, alive, function(i)
+            local offer = queue[i]
             if ResolveOffer(offer, attempt >= 4) then
                 if offer.resolved then
                     MergeIntoCatalog(catalog, offer)
                 end
                 rawOffers[offer.link] = nil
             end
-            index = index + 1
-            processed = processed + 1
-            if processed >= 120 then break end
-            if processed % 16 == 0 and startMs > 0 and (clockFn() - startMs) >= 7 then break end
-        end
-
-        if #queue > 0 then
-            local pct = 0.60 + 0.39 * math.min(1, (index - 1) / #queue)
+        end, function(done)
+            local pct = 0.60 + 0.39 * done
             SetStatus(("解析装备 %d%%"):format(math.floor(pct * 100)), pct, false)
-        end
-
-        if index <= #queue then
-            C_Timer.After(0, EnrichStep)
-            return
-        end
-
-        queue = {}
-        for _, offer in pairs(rawOffers) do
-            queue[#queue + 1] = offer
-        end
-        if #queue > 0 and attempt < 4 then
-            index = 1
-            attempt = attempt + 1
-            C_Timer.After(0.45, EnrichStep)
-            return
-        end
-
-        local persistedReplicateAt = math.max(
-            lastReplicateTime or 0,
-            AllSetGlobalDB and tonumber(AllSetGlobalDB.lastReplicateAt) or 0,
-            scannedAt
-        )
-        local prevTheme = AllSetGlobalDB and AllSetGlobalDB.uiTheme
-        local prevBrowse = AllSetGlobalDB and AllSetGlobalDB.browsePrices
-        local snapshot = {
-            version = G.catalogVersion,
-            items = catalog,
-            consumables = consumables,
-            browsePrices = (browsePrices and next(browsePrices)) and browsePrices or prevBrowse,
-            scanned = scannedAt,
-            fullGearScannedAt = scannedAt,
-            gearVerifiedAt = scannedAt,
-            consumablesScannedAt = scannedAt,
-            browseScannedAt = scannedAt,
-            lastReplicateAt = persistedReplicateAt,
-            missing = (baseMissing or 0) + #queue,
-            rawCount = totalRows,
-            uiTheme = prevTheme,
-        }
-        AllSetGlobalDB = snapshot
-
-        replicatePhase = nil
-        incScanActive = false
-        G.scanInProgress = false
-        G.scanProgress = 0
-        if G.Rank then G.Rank() end
-        if G.RefreshPrepData then G.RefreshPrepData() end
-        SetStatus(nil, 0, true)
+        end, function()
+            local unresolved = 0
+            for _ in pairs(rawOffers) do unresolved = unresolved + 1 end
+            if unresolved > 0 and attempt < 4 then
+                C_Timer.After(0.45, function() EnrichPass(attempt + 1) end)
+            else
+                Publish(unresolved)
+            end
+        end)
     end
 
     SetStatus("解析装备 60%", 0.60, true)
-    EnrichStep()
+    EnrichPass(0)
 end
 
 local function ImportScanRows(rows)
@@ -536,50 +548,33 @@ local function ImportScanRows(rows)
     local totalRows = #rows
     local missing = math.max(0, (expectedRows or totalRows) - totalRows)
     local scannedAt = time()
-    local index = 1
-    local clockFn = debugprofilestop
 
-    local function ReadStep()
-        if token ~= generation then return end
-        local startMs = clockFn and clockFn() or 0
-        local processed = 0
-        while index <= totalRows do
-            local r = rows[index]
-            if not RecordRawRow(rawOffers, consumables, r, player, fullName) then
-                missing = missing + 1
-            elseif type(r) == "table" and type(r.replicateInfo) == "table" then
-                local info = r.replicateInfo
-                local rid = tonumber(info[17])
-                local cnt = tonumber(info[3]) or 0
-                local bo = tonumber(info[10]) or 0
-                if rid and rid > 0 and cnt >= 1 and bo > 0 then
-                    local _, _, _, invType, _, cID = C_Item.GetItemInfoInstant(rid)
-                    if (cID == 2 or cID == 4) and invType and INVTYPE_TO_LOC[invType] then
-                        RecordBrowsePrice(browsePrices, rid, bo / cnt, cnt)
-                    end
+    local function ReadRow(index)
+        local r = rows[index]
+        if not RecordRawRow(rawOffers, consumables, r, player, fullName) then
+            missing = missing + 1
+        elseif type(r) == "table" and type(r.replicateInfo) == "table" then
+            local info = r.replicateInfo
+            local rid = tonumber(info[17])
+            local cnt = tonumber(info[3]) or 0
+            local bo = tonumber(info[10]) or 0
+            if rid and rid > 0 and cnt >= 1 and bo > 0 then
+                local _, _, _, invType, _, cID = C_Item.GetItemInfoInstant(rid)
+                if (cID == 2 or cID == 4) and invType and INVTYPE_TO_LOC[invType] then
+                    RecordBrowsePrice(browsePrices, rid, bo / cnt, cnt)
                 end
             end
-            index = index + 1
-            processed = processed + 1
-            if processed >= 2500 then break end
-            if processed % 128 == 0 and startMs > 0 and (clockFn() - startMs) >= 8 then break end
         end
-
-        if totalRows > 0 then
-            local pct = 0.45 + 0.15 * math.min(1, (index - 1) / totalRows)
-            SetStatus(("归并拍卖 %d%%"):format(math.floor(pct * 100)), pct, false)
-        end
-        if index <= totalRows then
-            C_Timer.After(0, ReadStep)
-            return
-        end
-
-        EnrichRawOffers(token, rawOffers, consumables, scannedAt, totalRows, missing, browsePrices)
     end
 
     G.scanInProgress = true
     SetStatus("归并拍卖 45%", 0.45, true)
-    ReadStep()
+    RunSliced(totalRows, READ_SLICE, function() return token == generation end, ReadRow, function(done)
+        local pct = 0.45 + 0.15 * done
+        SetStatus(("归并拍卖 %d%%"):format(math.floor(pct * 100)), pct, false)
+    end, function()
+        EnrichRawOffers(token, rawOffers, consumables, scannedAt, totalRows, missing, browsePrices)
+    end)
 end
 
 -- Seamlessly migrate legacy per-character AllSetDB.items into AllSetGlobalDB
@@ -675,14 +670,13 @@ local function MigrateLegacyItemsIfNeeded()
             return
         end
 
-        local snapshot = {
-            version = G.catalogVersion,
-            items = catalog,
-            scanned = migratedScanned,
-            missing = migratedMissing,
-            rawCount = #legacyList,
-        }
-        AllSetGlobalDB = snapshot
+        gdb.version = G.catalogVersion
+        gdb.items = catalog
+        gdb.scanned = migratedScanned
+        gdb.missing = migratedMissing
+        gdb.rawCount = #legacyList
+        -- These described the older account catalog that was just replaced.
+        gdb.fullGearScannedAt, gdb.gearVerifiedAt = nil, nil
         cdb.items = nil
 
         if G.Rank then G.Rank() end
@@ -783,9 +777,10 @@ local function AddBrowseGear(db, prices, live)
     end
     if #queue == 0 then return end
     local token, index, pass, added = generation, 1, 0, 0
+    local items = db.items
     local retry = {}
     local function step()
-        if token ~= generation or AllSetGlobalDB ~= db or db.browsePrices ~= prices
+        if token ~= generation or AllSetGlobalDB ~= db or db.items ~= items or db.browsePrices ~= prices
             or not G.IsModuleEnabled("gear") then return end
         local start = debugprofilestop and debugprofilestop()
         for _ = 1, 32 do
@@ -838,6 +833,9 @@ local function ImportIncrementalScan(rawScan)
         return
     end
 
+    incImport = incImport + 1
+    local import = incImport
+
     -- Cancel any stuck waiting watchdog when Auctionator's fast scan completes cleanly!
     if replicatePhase == "waiting" then
         CancelWaitWatchdog()
@@ -850,13 +848,6 @@ local function ImportIncrementalScan(rawScan)
     local prepTracked = G.prepTrackedItemIDs
     local getItemInstant = C_Item.GetItemInfoInstant
 
-    local gdb = AllSetGlobalDB
-    if type(gdb) ~= "table" then
-        gdb = { version = G.catalogVersion, items = {} }
-        AllSetGlobalDB = gdb
-    end
-    gdb.items = gdb.items or {}
-
     local consumables = {}
     local browsePrices = {}
     local liveEquipByID = {}
@@ -864,7 +855,7 @@ local function ImportIncrementalScan(rawScan)
     local consCount, equipCount = 0, 0
     local equipRowsTotal, equipRowsNamed = 0, 0
 
-    for i = 1, #rawScan do
+    local function ReadRow(i)
         local res = rawScan[i]
         local key = type(res) == "table" and res.itemKey or nil
         local itemID = key and tonumber(key.itemID) or 0
@@ -914,67 +905,79 @@ local function ImportIncrementalScan(rawScan)
         end
     end
 
-    -- Reconcile existing equipment catalog against live AH browse results:
-    -- 1) Update live prices & stock for BOTH fixed-stat and random-suffix items still on the AH.
-    -- 2) Prune sold-out / expired items whenever this was a complete browse scan with reliable item-key names.
-    local canPrune = (#rawScan >= 100 and equipRowsTotal > 0 and (equipRowsNamed / equipRowsTotal) >= 0.85)
-    local updatedGear, prunedGear = 0, 0
-    local toPrune = {}
+    local function Finish()
+        local gdb = AllSetGlobalDB
+        if type(gdb) ~= "table" then
+            gdb = { version = G.catalogVersion }
+            AllSetGlobalDB = gdb
+        end
+        gdb.items = gdb.items or {}
 
-    for k, item in pairs(gdb.items) do
-        if type(item) == "table" and item.id then
-            local idRec = liveEquipByID[item.id]
-            local exactKey = item.name and (tostring(item.id) .. ":" .. item.name) or nil
-            local exact = exactKey and liveEquipByExact[exactKey] or nil
-            if idRec and (exact or not canPrune or not idRec.allNamed) then idRec.inCatalog = true end
-            if exact then
-                item.price = exact.price
-                item.qty = exact.qty
-                if exact.qty <= 1 then
-                    item.second = nil
+        -- Reconcile existing equipment catalog against live AH browse results:
+        -- 1) Update live prices & stock for BOTH fixed-stat and random-suffix items still on the AH.
+        -- 2) Prune sold-out / expired items whenever this was a complete browse scan with reliable item-key names.
+        local canPrune = (#rawScan >= 100 and equipRowsTotal > 0 and (equipRowsNamed / equipRowsTotal) >= 0.85)
+        local updatedGear, prunedGear = 0, 0
+        local toPrune = {}
+
+        for k, item in pairs(gdb.items) do
+            if type(item) == "table" and item.id then
+                local idRec = liveEquipByID[item.id]
+                local exactKey = item.name and (tostring(item.id) .. ":" .. item.name) or nil
+                local exact = exactKey and liveEquipByExact[exactKey] or nil
+                if idRec and (exact or not canPrune or not idRec.allNamed) then idRec.inCatalog = true end
+                if exact then
+                    item.price = exact.price
+                    item.qty = exact.qty
+                    if exact.qty <= 1 then
+                        item.second = nil
+                    end
+                    updatedGear = updatedGear + 1
+                elseif canPrune then
+                    if not idRec then
+                        -- Entire itemID has zero active auctions right now
+                        toPrune[#toPrune + 1] = k
+                    elseif idRec.allNamed and idRec.namedCount > 0 then
+                        -- Every live listing for this itemID resolved its exact suffixed name, and none matched item.name
+                        toPrune[#toPrune + 1] = k
+                    end
                 end
-                updatedGear = updatedGear + 1
-            elseif canPrune then
-                if not idRec then
-                    -- Entire itemID has zero active auctions right now
-                    toPrune[#toPrune + 1] = k
-                elseif idRec.allNamed and idRec.namedCount > 0 then
-                    -- Every live listing for this itemID resolved its exact suffixed name, and none matched item.name
-                    toPrune[#toPrune + 1] = k
-                end
+            end
+        end
+
+        for i = 1, #toPrune do
+            gdb.items[toPrune[i]] = nil
+            prunedGear = prunedGear + 1
+        end
+
+        gdb.consumables = consumables
+        gdb.consumablesScannedAt = now
+        gdb.browsePrices = browsePrices
+        gdb.browseScannedAt = now
+        AddBrowseGear(gdb, browsePrices, liveEquipByID)
+        if canPrune then
+            gdb.gearVerifiedAt = now
+        end
+        gdb.scanned = math.max(gdb.scanned or 0, now)
+
+        -- Another scan may have started while these rows were being read.
+        local idle = replicatePhase == nil and not incScanActive
+        if idle then
+            G.scanInProgress = false
+            G.scanProgress = 0
+        end
+        PublishCatalog()
+        if idle then SetStatus(nil, 0, true) end
+        if G.Toast then
+            if prunedGear > 0 then
+                G.Toast(("已同步快速全扫：更新 %d 项补给，刷新 %d 件装备价，清理 %d 件已售出/下架装备"):format(consCount, updatedGear, prunedGear), "ok")
+            else
+                G.Toast(("已同步快速全扫：更新 %d 项材料补给，刷新 %d 件装备/幻化价"):format(consCount, equipCount), "ok")
             end
         end
     end
 
-    for i = 1, #toPrune do
-        gdb.items[toPrune[i]] = nil
-        prunedGear = prunedGear + 1
-    end
-
-    gdb.consumables = consumables
-    gdb.consumablesScannedAt = now
-    gdb.browsePrices = browsePrices
-    gdb.browseScannedAt = now
-    AddBrowseGear(gdb, browsePrices, liveEquipByID)
-    if canPrune then
-        gdb.gearVerifiedAt = now
-    end
-    gdb.scanned = math.max(gdb.scanned or 0, now)
-
-    if replicatePhase ~= "reading" and replicatePhase ~= "enriching" then
-        G.scanInProgress = false
-        G.scanProgress = 0
-    end
-    if G.Rank then G.Rank() end
-    if G.RefreshPrepData then G.RefreshPrepData() end
-    SetStatus(nil, 0, true)
-    if G.Toast then
-        if prunedGear > 0 then
-            G.Toast(("已同步快速全扫：更新 %d 项补给，刷新 %d 件装备价，清理 %d 件已售出/下架装备"):format(consCount, updatedGear, prunedGear), "ok")
-        else
-            G.Toast(("已同步快速全扫：更新 %d 项材料补给，刷新 %d 件装备/幻化价"):format(consCount, equipCount), "ok")
-        end
-    end
+    RunSliced(#rawScan, READ_SLICE, function() return import == incImport end, ReadRow, nil, Finish)
 end
 
 -- Native replication can refresh the gear catalog independently. Shopping
@@ -1095,7 +1098,7 @@ CaptureNativeReplicateScan = function()
     local requestLoadByID = C_Item.RequestLoadItemDataByID
     local supplyByID = G.supplyByID
     local prepTracked = G.prepTrackedItemIDs
-    local clockFn = debugprofilestop
+    local function alive() return token == generation end
 
     local player = UnitName("player")
     local fullName = player and GetNormalizedRealmName() and (player .. "-" .. GetNormalizedRealmName()) or player
@@ -1105,12 +1108,10 @@ CaptureNativeReplicateScan = function()
     local browsePrices = {}
     local deferred = {}
     local requestedIDs = {}
-    local idx = 0
 
     local function ResolveDeferredPass(passNum)
-        if token ~= generation then return end
-        local stillDeferred = {}
-        for d = 1, #deferred do
+        local stillDeferred, requested = {}, {}
+        RunSliced(#deferred, LINK_SLICE, alive, function(d)
             local rIdx = deferred[d]
             local link = getReplicateLink(rIdx)
             local _, _, count, _, _, level, levelType, _, _, buyout, _, _, _, _, _, saleStatus, itemID = getReplicateInfo(rIdx)
@@ -1123,77 +1124,68 @@ CaptureNativeReplicateScan = function()
                 end
             elseif itemID and itemID > 0 then
                 stillDeferred[#stillDeferred + 1] = rIdx
-                requestLoadByID(itemID)
+                if not requested[itemID] then
+                    requested[itemID] = true
+                    requestLoadByID(itemID)
+                end
             end
-        end
-        deferred = stillDeferred
-
-        if #deferred > 0 and passNum < 3 then
-            local pct = 0.56 + passNum * 0.01
-            SetStatus(("补全缓存 %d%%"):format(math.floor(pct * 100)), pct, false)
-            C_Timer.After(0.45, function() ResolveDeferredPass(passNum + 1) end)
-            return
-        end
-
-        EnrichRawOffers(token, rawOffers, consumables, now, total, #deferred, browsePrices)
+        end, nil, function()
+            deferred = stillDeferred
+            if #deferred > 0 and passNum < 3 then
+                local pct = 0.56 + passNum * 0.01
+                SetStatus(("补全缓存 %d%%"):format(math.floor(pct * 100)), pct, false)
+                C_Timer.After(0.45, function() ResolveDeferredPass(passNum + 1) end)
+                return
+            end
+            EnrichRawOffers(token, rawOffers, consumables, now, total, #deferred, browsePrices)
+        end)
     end
 
-    local function StepRead()
-        if token ~= generation then return end
-        local startMs = clockFn and clockFn() or 0
-        local processed = 0
-
-        while idx < total do
-            local _, _, count, _, _, level, levelType, _, _, buyout, _, _, _, owner, ownerFull, saleStatus, itemID = getReplicateInfo(idx)
-            if itemID and itemID > 0 and count and count >= 1 and buyout and buyout > 0 and saleStatus ~= 1 then
-                if owner ~= player and ownerFull ~= fullName then
-                    local unitPrice = buyout / count
-                    if (supplyByID and supplyByID[itemID]) or (prepTracked and prepTracked[itemID]) then
-                        RecordConsumablePrice(consumables, itemID, unitPrice, count)
-                    else
-                        local _, _, _, invType, icon, classID, subClassID = getItemInstant(itemID)
-                        if (classID == 2 or classID == 4) and invType then
-                            local loc = INVTYPE_TO_LOC[invType]
-                            if loc then
-                                RecordBrowsePrice(browsePrices, itemID, unitPrice, count)
-                                local link = getReplicateLink(idx)
-                                if link then
-                                    RecordEquipmentOffer(rawOffers, link, itemID, loc, icon, classID, subClassID, level, levelType, unitPrice, count)
-                                else
-                                    deferred[#deferred + 1] = idx
-                                    if not requestedIDs[itemID] then
-                                        requestedIDs[itemID] = true
-                                        requestLoadByID(itemID)
-                                    end
+    local function ReadRow(index)
+        local idx = index - 1 -- replicate rows are zero-based
+        local _, _, count, _, _, level, levelType, _, _, buyout, _, _, _, owner, ownerFull, saleStatus, itemID = getReplicateInfo(idx)
+        if itemID and itemID > 0 and count and count >= 1 and buyout and buyout > 0 and saleStatus ~= 1 then
+            if owner ~= player and ownerFull ~= fullName then
+                local unitPrice = buyout / count
+                if (supplyByID and supplyByID[itemID]) or (prepTracked and prepTracked[itemID]) then
+                    RecordConsumablePrice(consumables, itemID, unitPrice, count)
+                else
+                    local _, _, _, invType, icon, classID, subClassID = getItemInstant(itemID)
+                    if (classID == 2 or classID == 4) and invType then
+                        local loc = INVTYPE_TO_LOC[invType]
+                        if loc then
+                            RecordBrowsePrice(browsePrices, itemID, unitPrice, count)
+                            local link = getReplicateLink(idx)
+                            if link then
+                                RecordEquipmentOffer(rawOffers, link, itemID, loc, icon, classID, subClassID, level, levelType, unitPrice, count)
+                            else
+                                deferred[#deferred + 1] = idx
+                                if not requestedIDs[itemID] then
+                                    requestedIDs[itemID] = true
+                                    requestLoadByID(itemID)
                                 end
                             end
                         end
                     end
                 end
             end
-
-            idx = idx + 1
-            processed = processed + 1
-            if processed >= 4000 then break end
-            if processed % 128 == 0 and startMs > 0 and (clockFn() - startMs) >= 8 then break end
-        end
-
-        local pct = 0.08 + 0.48 * math.min(1, idx / total)
-        SetStatus(("读取拍卖行 %d%%"):format(math.floor(pct * 100)), pct, false)
-
-        if idx < total then
-            C_Timer.After(0, StepRead)
-            return
-        end
-
-        if #deferred > 0 then
-            C_Timer.After(0.45, function() ResolveDeferredPass(1) end)
-        else
-            EnrichRawOffers(token, rawOffers, consumables, now, total, 0, browsePrices)
         end
     end
 
-    C_Timer.After(0, StepRead)
+    local function StartRead()
+        RunSliced(total, READ_SLICE, alive, ReadRow, function(done)
+            local pct = 0.08 + 0.48 * done
+            SetStatus(("读取拍卖行 %d%%"):format(math.floor(pct * 100)), pct, false)
+        end, function()
+            if #deferred > 0 then
+                C_Timer.After(0.45, function() ResolveDeferredPass(1) end)
+            else
+                EnrichRawOffers(token, rawOffers, consumables, now, total, 0, browsePrices)
+            end
+        end)
+    end
+
+    C_Timer.After(0, StartRead)
     return true
 end
 
@@ -1409,13 +1401,13 @@ function G.EnsureDefaults()
     end
 end
 
-local prepDirty, gearDirty, specDirty, refreshScheduled
 function G.FlushPendingPrep(skipGear)
     local rank = gearDirty and not skipGear
     if not AllSetDB or (not prepDirty and not rank) then return end
     local syncSpec = specDirty
     prepDirty, specDirty = false, false
-    if rank then gearDirty = false end
+    local sameCatalog = not catalogDirty
+    if rank then gearDirty, catalogDirty = false, false end
     if syncSpec then
         if G.InvalidateSpecCache then G.InvalidateSpecCache() end
         if AllSetDB.autoProfile then
@@ -1427,7 +1419,7 @@ function G.FlushPendingPrep(skipGear)
     end
     if rank then
         if G.PruneEquippedCartGear then G.PruneEquippedCartGear() end
-        if G.Rank then G.Rank() end
+        if G.Rank then G.Rank(nil, sameCatalog) end
     elseif G.RankSupplies then
         G.RankSupplies()
     end
@@ -1435,7 +1427,7 @@ function G.FlushPendingPrep(skipGear)
     return true
 end
 
-local function SchedulePrepRefresh(rank, syncSpec, source)
+function SchedulePrepRefresh(rank, syncSpec, source)
     prepDirty = true
     gearDirty, specDirty = gearDirty or rank, specDirty or syncSpec
     if refreshScheduled or not (AllSetWindow and AllSetWindow:IsShown()) or InCombatLockdown() then return end
@@ -1618,7 +1610,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         tipStatsFallbackCache = {}
         SchedulePrepRefresh(true, nil, "inventory")
     elseif event == "BAG_UPDATE_DELAYED" then
-        if not G.scanInProgress then
+        if G.scanInProgress then
+            prepDirty = true
+        else
             SchedulePrepRefresh(nil, nil, "inventory")
         end
     elseif event == "GET_ITEM_INFO_RECEIVED" then
@@ -1626,10 +1620,8 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
             SchedulePrepRefresh()
         end
     else
-        if not G.scanInProgress then
-            if event ~= "PLAYER_SPECIALIZATION_CHANGED" or not arg1 or arg1 == "player" then
-                SchedulePrepRefresh(true, true)
-            end
+        if event ~= "PLAYER_SPECIALIZATION_CHANGED" or not arg1 or arg1 == "player" then
+            SchedulePrepRefresh(true, true)
         end
     end
 end)
