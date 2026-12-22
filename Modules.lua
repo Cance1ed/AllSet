@@ -69,9 +69,10 @@ end
 
 -- Scans and inventory events share these entry points. A supply-only setup
 -- still needs equipped items, but should not score the entire auction catalog.
-function G.Rank(keepCandidates)
+-- sameCatalog: only worn gear may have changed since the last ranking.
+function G.Rank(keepCandidates, sameCatalog)
     if not AllSetDB then return end
-    if G.IsModuleEnabled("gear") then return G.RankGear(keepCandidates) end
+    if G.IsModuleEnabled("gear") then return G.RankGear(keepCandidates, sameCatalog) end
     if G.IsModuleEnabled("supply") then
         G.equipped = G.ReadEquippedGear(G.GetActiveGearSpec())
         G.RankSupplies()
