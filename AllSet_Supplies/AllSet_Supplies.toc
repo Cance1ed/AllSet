@@ -5,8 +5,9 @@
 ## Group: AllSet
 ## IconTexture: Interface\Icons\INV_Chest_Chain_04
 ## Notes: 团本备战、升级补给和自定义套餐。
-## Version: 2.5.18
+## Version: 2.5.19
 ## Dependencies: AllSet
 
+LevelingAlchemy.lua
 Ranking.lua
 Tab_Supplies.lua

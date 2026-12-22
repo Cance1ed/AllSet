@@ -1,3 +1,21 @@
+# All Set 2.5.19
+
+## 中文
+
+- 「打本补给 → 升级强化」新增 147 种药水、药剂和饮剂。红药和蓝药分栏，按角色等级推荐，战士和潜行者不显示蓝药。
+- 按职业和专精推荐属性、输出、治疗和生存药剂。可叠加的效果分别列出，同类效果可在「换选」中替换，悬停查看受影响的推荐。
+- 换选按专精保存，支持搜索、限价、调整数量和加入购物清单。团本备战模式跳过升级药品的行情查询。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Added 147 potions, elixirs and draughts to Leveling Supplies. Health and mana potions have separate categories with level-appropriate recommendations. Warriors and rogues skip mana potions.
+- Buffs are tailored to class and specialization. Stackable effects appear separately. Hover over an alternative to see which recommendations it replaces.
+- Choices are saved per spec and support search, price limits, quantities and the shopping list. Raid mode skips price lookups for leveling potions.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.18
 
 ## 中文

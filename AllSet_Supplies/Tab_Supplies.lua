@@ -20,7 +20,7 @@ local NAV_W = 292
 
 local selectedRaidCat = 0 -- 0 = active pack overview, positive = supply purpose
 local showPackTools = false
-local selectedLvCat = 0    -- 0 = leveling overview, 1..5 = leveling category
+local selectedLvCat, levelFocus = 0, nil -- navigation tile, optional item being replaced
 local scrollOffset = 0
 local creatingPack = false
 local ui = {}
@@ -39,7 +39,8 @@ local focusSlot, focusKey
 local raidPlan
 
 local function ResetPurpose(index, slot, key)
-    if IsRaidMode() then selectedRaidCat, focusSlot, focusKey = index, slot, key else selectedLvCat = index end
+    if IsRaidMode() then selectedRaidCat, focusSlot, focusKey = index, slot, key
+    else selectedLvCat, levelFocus = index, slot end
     scrollOffset = 0
     if ui.search then
         ui.search:ClearFocus()
@@ -121,14 +122,7 @@ local function CheckEntry(e, checked, pick)
         G.RefreshRaidSupplies()
     elseif e.isRaidSupply then G.SetRaidItemChecked(e.id, checked)
     else
-        if pick then
-            local db, key = AllSetDB, G.GetActiveProfile().key
-            db.levelSupplyPicks = db.levelSupplyPicks or {}
-            db.levelSupplyPicks[key] = db.levelSupplyPicks[key] or {}
-            db.levelSupplyPicks[key][e.catIndex] = e.item.id
-            G.RankSupplies()
-        end
-        G.SetItemInCart(e.item, 20 + e.catIndex, checked, "supply")
+        G.CheckLevelingSupply(e, checked, selectedLvCat > 0 or (e.pickKey and not e.recommended))
     end
     G.RefreshUI()
 end
@@ -157,8 +151,8 @@ function M.CheckPlan()
         end
         G.RefreshRaidSupplies()
     else
-        for _, e in ipairs(G.GetFilteredSupplies(0, query)) do
-            G.SetItemInCart(e.item, 20 + e.catIndex, true, "supply")
+        for _, e in ipairs(G.GetFilteredSupplies(0, query, nil, true)) do
+            G.CheckLevelingSupply(e, true)
             n = n + 1
         end
     end
@@ -219,7 +213,7 @@ function M.Build(page)
     ui.resetFilterBtn:SetPoint("RIGHT", -8, 0)
     ui.resetFilterBtn.label:SetFontObject(UI.Font(11))
     ui.resetFilterBtn:SetScript("OnClick", function()
-        selectedRaidCat, focusSlot, selectedLvCat, scrollOffset = 0, nil, 0, 0
+        selectedRaidCat, focusSlot, selectedLvCat, levelFocus, scrollOffset = 0, nil, 0, nil, 0
         if IsRaidMode() then
             local db = G.EnsurePrepDB()
             db.raidPlanStrategy = nil
@@ -363,7 +357,7 @@ function M.Build(page)
     leftCard:SetWidth(NAV_W)
     ui.leftCard = leftCard
 
-    local search = UI.MakeGlassInput(leftCard, "搜索药水、合剂、食物或效果…")
+    local search = UI.MakeGlassInput(leftCard, "搜索药水、药剂、合剂、食物或效果…")
     search:SetPoint("TOPLEFT", 10, -8)
     search:SetPoint("TOPRIGHT", -10, -8)
     search:SetScript("OnTextChanged", function(self)
@@ -433,7 +427,7 @@ function M.Build(page)
     ui.catRule = catRule
 
     ui.catBtns = {}
-    for i = 1, #G.supplyPurposes do
+    for i = 1, math.max(#G.supplyPurposes, #G.supplyCategories) do
         local cb = UI.MakePlanSlot(leftCard, {short = G.supplyPurposes[i]}, 52)
         cb.stBadge.bg:SetColorTexture(0.48, 0.32, 0.08, 1)
         cb.stBadge.txt:SetText("−")
@@ -451,13 +445,15 @@ function M.Build(page)
                     for _, row in ipairs(rows) do G.CheckRaidPlanRow(raidPlan, row, not allChecked) end
                     G.RefreshRaidSupplies()
                 else
-                    local e = G.supplyChosen[i]
-                    if e then G.SetItemInCart(e.item, 20+i, not G.IsItemInCart(e.item, 20+i), "supply") end
+                    local check = cb.selectedItems ~= cb.totalItems
+                    for _, e in ipairs(G.supplyAllRecs or {}) do
+                        if (e.purpose or e.catIndex) == i then G.CheckLevelingSupply(e, check) end
+                    end
                 end
                 G.RefreshUI()
             else
                 local current = raid and selectedRaidCat or selectedLvCat
-                OpenPurpose(current == i and 0 or i)
+                OpenPurpose(current == i and (raid or not levelFocus) and 0 or i)
             end
         end)
         cb:SetScript("OnEnter", function(self)
@@ -466,7 +462,7 @@ function M.Build(page)
             if self.totalItems and self.totalItems > 0 then
                 GameTooltip:AddLine(("当前方案已勾选 %d / %d 件"):format(self.selectedItems, self.totalItems))
             end
-            GameTooltip:AddLine("左键查看候选 · 右键勾选本栏推荐", 0.75, 0.84, 0.94)
+            GameTooltip:AddLine(self.totalItems > 0 and "左键查看候选 · 右键勾选本栏推荐" or "左键查看候选", 0.75, 0.84, 0.94)
             GameTooltip:Show()
         end)
         cb:SetScript("OnLeave", G.HideAllTooltips)
@@ -804,7 +800,21 @@ function M.Build(page)
                     GameTooltip:AddLine(qty)
                 end
                 GameTooltip:Show()
-            elseif e then G.ShowSupplyTooltip(self, e) end
+            elseif e then
+                G.ShowSupplyTooltip(self, e)
+                if e.pickKey then
+                    local hint = G.GetLevelingSwapHint(e)
+                    if hint then GameTooltip:AddLine(hint, 1, 0.80, 0.40, true) end
+                    if e.purpose == 6 or e.purpose == 7 or e.catIndex == 22 or e.catIndex == 23 or e.catIndex == 24 then
+                        GameTooltip:AddLine("红药、蓝药与爆发药水共用冷却，按需使用。", 0.68, 0.84, 1, true)
+                    elseif e.catIndex == 10 or e.def.secondary == 10 then
+                        GameTooltip:AddLine("智力加成与法师的奥术智慧不叠加。", 0.68, 0.84, 1, true)
+                    elseif e.catIndex == 11 then
+                        GameTooltip:AddLine("精神加成与牧师的神圣之灵不叠加。", 0.68, 0.84, 1, true)
+                    end
+                    GameTooltip:Show()
+                end
+            end
         end)
         r:SetScript("OnLeave", function(self)
             local z = (i % 2 == 0) and UI.P.zebra or UI.P.zebraAlt
@@ -816,7 +826,9 @@ function M.Build(page)
             local e = self._entry
             if not e then return end
             if IsShiftKeyDown() and e.item and e.item.link and ChatEdit_InsertLink then
-                ChatEdit_InsertLink(e.item.link)
+                local link = e.item.link
+                if e.pickKey then link = select(2, C_Item.GetItemInfo(e.item.id)) or link end
+                ChatEdit_InsertLink(link)
                 return
             end
             local overview = (IsRaidMode() and selectedRaidCat == 0) or (not IsRaidMode() and selectedLvCat == 0)
@@ -827,7 +839,8 @@ function M.Build(page)
             local e = r._entry
             if not e then return end
             if (IsRaidMode() and selectedRaidCat == 0) or (not IsRaidMode() and selectedLvCat == 0) then
-                OpenPurpose(e.purpose or e.catIndex, e.planRow and e.planRow.slot, e.planRow and e.planRow.key)
+                OpenPurpose(e.purpose or e.catIndex, e.planRow and e.planRow.slot or (e.pickKey and e.item.id),
+                    e.planRow and e.planRow.key)
             else BuyEntry(e) end
         end)
         r:Hide()
@@ -861,20 +874,26 @@ local function DrawPurposes(raid)
         end
         for _, row in ipairs(raidPlan.candidates) do fallback[row.purpose] = fallback[row.purpose] or row.members[1] end
     else
-        for i, e in pairs(G.supplyChosen or {}) do
-            recommended[i] = e
-            totals[i], checked[i] = 1, G.IsItemInCart(e.item, 20 + i) and 1 or 0
+        for _, e in ipairs(G.supplyAllRecs or {}) do
+            local i = e.purpose or e.catIndex
+            recommended[i] = recommended[i] or e
+            totals[i] = (totals[i] or 0) + 1
+            if G.IsItemInCart(e.item, 20 + e.catIndex) then checked[i] = (checked[i] or 0) + 1 end
         end
+        for i, list in ipairs(G.supplyLists or {}) do fallback[i] = list[1] end
     end
+    local position = 0
     for i, b in ipairs(ui.catBtns) do
         local label = raid and G.supplyPurposes[i] or (G.supplyCategories[i] and G.supplyCategories[i].short)
-        if raid and not fallback[i] then label = nil end
+        if (raid or i > 5) and not fallback[i] then label = nil end
         if raid and i == 12 and raidPlan.spec and raidPlan.spec.class == "ROGUE" then label = "毒药" end
         b:SetShown(label ~= nil)
         if label then
             local e = recommended[i] or fallback[i]
             b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", 20 + ((i-1) % 4) * 65, -96 - math.floor((i-1) / 4) * 72)
+            local pos = raid and i - 1 or position
+            b:SetPoint("TOPLEFT", 20 + (pos % 4) * 65, -96 - math.floor(pos / 4) * 72)
+            position = position + 1
             b.slotLbl:SetText(label)
             b.icon:SetTexture(e and G.ItemTexture(e.item) or "Interface\\Icons\\INV_Misc_QuestionMark")
             b.icon:SetDesaturated(not recommended[i])
@@ -890,6 +909,20 @@ function M.Refresh()
     if not ui.footRight then return end
     local db = G.EnsurePrepDB()
     local raid = IsRaidMode()
+    if not raid then
+        -- Raid mode skips the alchemy price lookups. Populate them on first open.
+        if not G.supplyLists[6] then G.RankSupplies() end
+        local list = G.supplyLists[selectedLvCat]
+        if selectedLvCat > 5 and (not list or not list[1]) then
+            ResetPurpose(0)
+        elseif levelFocus then
+            local current
+            for _, e in ipairs(list or {}) do
+                if e.item.id == levelFocus then current = true; break end
+            end
+            if not current then ResetPurpose(0) end
+        end
+    end
     local ar, ag, ab = UI.Accent()
 
     ui.btnModeRaid:SetKind(raid and "primary" or "subtle")
@@ -1107,7 +1140,8 @@ function M.Refresh()
 
         local prof = G.GetActiveProfile and G.GetActiveProfile()
         local lv = G.GetTargetLevel and G.GetTargetLevel() or (UnitLevel("player") or 60)
-        ui.profBtn.label:SetText(prof and prof.name or "流派")
+        local spec = db.autoProfile and G.GetActiveGearSpec()
+        ui.profBtn.label:SetText(spec and spec.name or (prof and prof.name or "流派"))
         ui.resetFilterBtn:SetKind((selectedLvCat > 0 or query ~= "") and "default" or "subtle")
         ui.lvLabel:SetText("Lv " .. tostring(lv))
         ui.lvReset:SetShown(AllSetDB and not AllSetDB.followLevel)
@@ -1125,10 +1159,12 @@ function M.Refresh()
 
         DrawPurposes(false)
 
-        local items = G.GetFilteredSupplies and G.GetFilteredSupplies(selectedLvCat, query) or {}
+        local items = G.GetFilteredSupplies(selectedLvCat, query, levelFocus)
         local cDef = selectedLvCat > 0 and G.supplyCategories and G.supplyCategories[selectedLvCat]
-        ui.mainTitle:SetText(cDef and cDef.name or ("升级经验料理与强化 · Lv " .. tostring(lv)))
-        ui.mainSub:SetText(("%d 项可用 · %s"):format(#items, cDef and cDef.slotHint or "+5% 经验烹饪、护甲片、磨刀石与配件"))
+        local focus = levelFocus and G.supplyByID[levelFocus]
+        local title = focus and ("换选 · " .. focus.name) or (cDef and cDef.name or "升级补给与强化")
+        ui.mainTitle:SetText(title .. " · Lv " .. tostring(lv))
+        ui.mainSub:SetText(("%d 项可用 · %s"):format(#items, cDef and cDef.slotHint or "药水、药剂、经验料理与装备强化 · 同效果择一"))
 
         local visRows = VisibleRowCount()
         local maxOff = math.max(0, #items - visRows)
@@ -1156,7 +1192,8 @@ function M.Refresh()
                     end
 
                     r.icon:SetItem(e.item.id, e.item.link, e.item.icon, e.item.quality, false)
-                    r.line1:SetText(("%s  |c%s[%s]|r"):format(UI.ColoredItemName(e.item), UI.AccentHex(0.24), e.fitLabel or "适用"))
+                    local prefix = e.manual and "自选 · " or (e.recommended and "★ " or "")
+                    r.line1:SetText(("%s  |c%s[%s%s]|r"):format(UI.ColoredItemName(e.item), UI.AccentHex(0.24), prefix, e.fitLabel or "适用"))
                     r.line2:SetText(("%s  ·  需求 Lv %d · 背包 %d"):format(e.desc or "", e.reqLevel or 1, e.bagCount or 0))
 
                     r.packActBtn:Hide()
@@ -1166,7 +1203,7 @@ function M.Refresh()
                     r.price:SetText(e.hasPrice and UI.Money(e.price * qty, true) or ("|c%s暂无行情|r"):format(UI.HEX.dim))
                     r.inv:SetText(("在售 %d"):format(e.item.qty or 0))
                     r.buyBtn:SetEnabled(true)
-                    r.buyBtn:SetShown(selectedLvCat > 0 or #G.GetFilteredSupplies(e.catIndex, "") > 1)
+                    r.buyBtn:SetShown(selectedLvCat > 0 or G.HasLevelingAlternatives(e))
                     r.buyBtn.label:SetText(selectedLvCat == 0 and "换选" or "单买")
                     r.check:SetChecked(inCart)
                     r:Show()
@@ -1176,7 +1213,8 @@ function M.Refresh()
             end
 
             ui.footLeft:SetText(#items > 0 and ("第 %d-%d / %d 项"):format(scrollOffset + 1, math.min(#items, scrollOffset + visRows), #items) or "0 项")
-            ui.footRight:SetText(selectedLvCat == 0 and "点击行勾选 · 换选查看候选" or "点击行选用或取消 · 右键单买")
+            ui.footRight:SetText(selectedLvCat == 0 and "点击行勾选 · 换选查看候选"
+                or (selectedLvCat > 5 and "勾选替换同效果 · 取消自选恢复推荐 · 右键单买" or "点击行选用或取消 · 右键单买"))
         end)
     end
 end

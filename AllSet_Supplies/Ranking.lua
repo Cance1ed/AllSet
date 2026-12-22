@@ -300,21 +300,51 @@ function G.RankLevelingSupplies()
         if best then allRecs[#allRecs + 1] = best end
     end
 
+    if AllSetDB.supplySubMode ~= "raid" then
+        G.AddLevelingAlchemy(lists, chosen, allRecs, pKey, targetLv, playerClass)
+    end
     G.supplyLists = lists
     G.supplyChosen = chosen
     G.supplyAllRecs = allRecs
 end
 
-function G.GetFilteredSupplies(catIndex, searchText)
+function G.HasLevelingAlternatives(entry)
+    local cap = (tonumber(AllSetDB.maxItemGold) or 0) * 10000
+    for _, other in ipairs(G.supplyLists[entry.purpose or entry.catIndex] or {}) do
+        if other ~= entry and (cap <= 0 or other.price <= cap)
+            and (not entry.pickKey or G.LevelingEffectsOverlap(entry.def, other.def)) then
+            return true
+        end
+    end
+    return false
+end
+
+local function LevelingOrder(e)
+    if e.catIndex == 6 or e.catIndex == 7 then return e.catIndex - 8 end
+    return e.pickKey and e.catIndex or 0
+end
+
+function G.GetFilteredSupplies(catIndex, searchText, focusID, recommendationsOnly)
     local source = (catIndex == 0) and (G.supplyAllRecs or {}) or (G.supplyLists and G.supplyLists[catIndex] or {})
     local db = AllSetDB or {}
     local query = searchText and strtrim(searchText):lower() or ""
     local maxCopper = (tonumber(db.maxItemGold) or 0) * 10000
+    local focus = focusID and G.supplyByID[focusID]
+    -- Search can also find alternatives, but bulk selection only adds the plan.
+    if catIndex == 0 and query ~= "" and not recommendationsOnly then
+        source = {}
+        for _, e in ipairs(G.supplyAllRecs or {}) do
+            if not e.pickKey then source[#source + 1] = e end
+        end
+        for i = 6, #G.supplyCategories do
+            for _, entry in ipairs(G.supplyLists[i] or {}) do source[#source + 1] = entry end
+        end
+    end
 
     local out = {}
     for _, entry in ipairs(source) do
         local passCap = (maxCopper <= 0) or (not entry.hasPrice) or (entry.price <= maxCopper)
-        if passCap then
+        if passCap and (not focus or G.LevelingEffectsOverlap(focus, entry.def)) then
             local keep = true
             if query ~= "" then
                 local nm = (entry.item.name or ""):lower()
@@ -342,6 +372,11 @@ function G.GetFilteredSupplies(catIndex, searchText)
             va = (a.hasPrice and a.price > 0) and (a.score / math.max(0.05, a.price / 10000)) or 0
             vb = (b.hasPrice and b.price > 0) and (b.score / math.max(0.05, b.price / 10000)) or 0
         else
+            -- Keep red/blue visible above the fold. Group the other alchemy
+            -- alternatives by effect instead of comparing e.g. armor to MP5.
+            local sa, sb = LevelingOrder(a), LevelingOrder(b)
+            if sa ~= sb then return sa < sb end
+            if a.recommended ~= b.recommended then return a.recommended == true end
             va, vb = a.score, b.score
         end
         if math.abs(va - vb) > 0.001 then

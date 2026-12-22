@@ -1183,7 +1183,9 @@ G.RankSupplies()
 click(sup.btnModeLevel)
 assert(not sup.strategy:IsShown())
 assert(sup.mainTitle.anchors.RIGHT[1]==sup.headSubBtn and sup.mainSub.anchors.RIGHT[1]==sup.headSubBtn)
-assert(sup.headSubBtn.label.text=="查看清单" and not sup.catBtns[10].shown)
+assert(sup.headSubBtn.label.text=="查看清单" and sup.catBtns[10].shown)
+assert(sup.catBtns[6].slotLbl.text == "红药" and not sup.catBtns[7].shown, "rogue has no mana tile")
+assert(sup.catBtns[12].slotLbl.text == "功能药水")
 local level = sup.rows[1]._entry
 click(sup.rows[1]); assert(sup.headSubBtn.label.text == "查看清单")
 click(sup.rows[1].buyBtn); assert(sup.headSubBtn.label.text == "返回总览")
@@ -1200,6 +1202,34 @@ end
 assert(found)
 G.Tabs.supply.CheckPlan()
 assert(G.IsItemInCart(replacement.item, 20 + level.catIndex))
+do
+    local oldSpec, oldClass, oldProfile = G.GetActiveGearSpec, UnitClass, db.profileKey
+    local follow, preview, auto, cart = db.followLevel, db.previewLevel, db.autoProfile, db.cart
+    G.GetActiveGearSpec = function() return G.GEAR_SPEC_BY_KEY["MAGE:fire"] end
+    UnitClass = function() return "法师", "MAGE" end
+    db.profileKey, db.followLevel, db.previewLevel, db.autoProfile, db.cart = "caster_dps", false, 27, true, {}
+    G.RankSupplies()
+    G.Tabs.supply.Refresh()
+    assert(sup.profBtn.label.text == "火焰法师" and sup.catBtns[7].shown)
+    assert(sup.rows[1]._entry.item.id == 1710 and sup.rows[2]._entry.item.id == 3827)
+    click(sup.catBtns[9], "RightButton")
+    assert(db.cart["supply:32"].id == 250342 and db.cart["supply:34"].id == 6373)
+    assert(sup.catBtns[9].chkBadge.shown)
+    sup.search:SetText("次级奥法药剂")
+    G.Tabs.supply.Refresh()
+    assert(sup.rows[1]._entry.item.id == 250342)
+    click(sup.rows[1].buyBtn)
+    assert(sup.rows[1]._entry.item.id == 250342 and sup.rows[2]._entry.item.id == 247754 and not sup.rows[3].shown)
+    click(sup.rows[2])
+    assert(db.cart["supply:32"].id == 247754 and db.cart["supply:34"].id == 6373)
+    click(sup.headSubBtn)
+    click(sup.catBtns[9], "RightButton")
+    assert(not next(db.cart))
+    G.GetActiveGearSpec, UnitClass, db.profileKey = oldSpec, oldClass, oldProfile
+    db.followLevel, db.previewLevel, db.autoProfile, db.cart = follow, preview, auto, cart
+    G.RankSupplies()
+    G.Tabs.supply.Refresh()
+end
 print("PASS: actual gear and supply widgets, details, return, shopping toggles and secondary packs")
 
 do
