@@ -83,33 +83,32 @@ local function SolveBestPair(leftCandidates, rightCandidates, eqLeft, eqRight, l
     return bestA, bestB, bestScore - baseScore, bestCost
 end
 
--- Build per-slot candidate wrapper rows, compute slot-normalized scores & % upgrades, and solve optimal outfit
-function G.RankGear(keepCandidates)
-    if not AllSetDB then return end
-    local db = AllSetDB
-    local gdb = G.GetCatalogDB()
-    local spec = G.GetActiveGearSpec()
-    local targetLevel = G.GetTargetLevel()
-    local _, playerClass = UnitClass("player")
+local function ByScoreDesc(a, b)
+    if math.abs(a.score - b.score) > 0.001 then return a.score > b.score end
+    if a.price ~= b.price then return a.price < b.price end
+    return (a.item.name or "") < (b.item.name or "")
+end
+
+-- Everything besides worn gear that decides which listings qualify and how
+-- they score. A different value means the open candidate lists are outdated.
+local function CandidateKey(db, spec, targetLevel, playerClass)
+    return table.concat({ spec.key, targetLevel, playerClass, UnitLevel("player") or 0,
+        tostring(db.primaryArmorOnly and true or false), tostring(db.hideLowLevel and true or false),
+        tostring(db.blueEpicOnly and true or false), tonumber(db.maxItemGold) or 0,
+        G.GetSpecWeaponMode(spec), G.GetSpecWeaponMode(spec, targetLevel),
+        tostring(G.CanPlayerDualWield(targetLevel)) }, "/")
+end
+
+local function CollectCandidates(db, items, spec, targetLevel, playerClass)
     local primaryOnly = db.primaryArmorOnly and true or false
     local hideLow = db.hideLowLevel and true or false
     local blueEpicOnly = db.blueEpicOnly and true or false
     local maxCopper = (tonumber(db.maxItemGold) or 0) * 10000
-
-    local equipped = G.ReadEquippedGear(spec)
     local lowCutoff = math.max(1, targetLevel - 12)
-    local armorFloor = 4 * math.max(1, math.min(60, targetLevel))
 
-    -- Pass 1: Collect eligible items per slot and determine shared per-slot armorRef (identical scale for all items in slot!)
-    local eligibleBySlot = {}
-    local slotArmorRef = {}
-    for s = 1, #G.slots do
-        eligibleBySlot[s] = {}
-        local eqArmor = (equipped[s] and equipped[s].stats and equipped[s].stats.ARMOR) or 0
-        slotArmorRef[s] = math.max(eqArmor, armorFloor)
-    end
-
-    for _, item in pairs(gdb.items or {}) do
+    local lists = {}
+    for s = 1, #G.slots do lists[s] = {} end
+    for _, item in pairs(items) do
         local slots = G.locations[item.loc]
         local price = item.price
         if slots and price and price > 0 and (maxCopper <= 0 or price <= maxCopper)
@@ -123,22 +122,44 @@ function G.RankGear(keepCandidates)
                     end
                 end
                 if passLow and G.IsItemEligibleForSlot(item, slotIndex, targetLevel, playerClass, primaryOnly, spec) then
-                    local list = eligibleBySlot[slotIndex]
-                    list[#list + 1] = item
+                    local list = lists[slotIndex]
+                    list[#list + 1] = { item = item, slotIndex = slotIndex, price = price, reqLevel = item.reqLevel or 0 }
                     local arm = item.stats and item.stats.ARMOR
-                    if type(arm) == "number" and arm > slotArmorRef[slotIndex] then
-                        slotArmorRef[slotIndex] = arm
-                    end
+                    if type(arm) == "number" and arm > (list.armor or 0) then list.armor = arm end
                 end
             end
         end
     end
+    return lists
+end
 
-    -- Re-score equipped items under the finalized per-slot armorRef so base & candidates share one exact scale
+-- Build per-slot candidate rows, compute slot-normalized scores & % upgrades, and solve optimal outfit.
+-- While the window is open its candidate lists are kept, so an equipment change only has to
+-- compare them with the new gear. Scores are redone for slots whose armor scale moved.
+function G.RankGear(keepCandidates, sameCatalog)
+    if not AllSetDB then return end
+    local db = AllSetDB
+    local items = G.GetCatalogDB().items or {}
+    local spec = G.GetActiveGearSpec()
+    local targetLevel = G.GetTargetLevel()
+    local _, playerClass = UnitClass("player")
+
+    local equipped = G.ReadEquippedGear(spec)
+    local key = CandidateKey(db, spec, targetLevel, playerClass)
+    local lists = sameCatalog and G.lists or nil
+    if not lists or lists.key ~= key or lists.items ~= items then
+        lists = CollectCandidates(db, items, spec, targetLevel, playerClass)
+        lists.key, lists.items = key, items
+    end
+
+    -- Worn gear and candidates share one armor scale per slot.
+    local armorFloor = 4 * math.max(1, math.min(60, targetLevel))
+    local slotArmorRef = {}
     for s = 1, #G.slots do
-        if equipped[s] then
-            equipped[s].score = G.ScoreItemForSlot(equipped[s], spec, s, nil, slotArmorRef[s])
-        end
+        local eq = equipped[s]
+        local eqArmor = (eq and eq.stats and eq.stats.ARMOR) or 0
+        slotArmorRef[s] = math.max(eqArmor, armorFloor, lists[s].armor or 0)
+        if eq then eq.score = G.ScoreItemForSlot(eq, spec, s, nil, slotArmorRef[s]) end
     end
     G.equipped = equipped
     G.slotArmorRef = slotArmorRef
@@ -153,76 +174,66 @@ function G.RankGear(keepCandidates)
         return equipped[slotIndex] and equipped[slotIndex].score or 0
     end
 
-    local rawSlotLists = {}
     local scoreFl = G.ScoreFloor(targetLevel)
     local browsing = keepCandidates or (AllSetWindow and AllSetWindow:IsShown())
     local picks = db.gearPicks and db.gearPicks[spec.key]
 
     for slotIndex = 1, #G.slots do
-        local outList = {}
+        local list = lists[slotIndex]
         local aref = slotArmorRef[slotIndex]
-        for _, item in ipairs(eligibleBySlot[slotIndex]) do
-            local sc = G.ScoreItemForSlot(item, spec, slotIndex, nil, aref)
-            -- A zero score means the weights cannot establish an upgrade.
-            -- It does not disqualify a listing from manual selection.
-            if sc > 0 or browsing or (picks and picks[slotIndex] == item.key) then
-                local base = SlotBaseline(slotIndex, item)
-                local delta = sc - base
-                local isEmpty = (base <= 0)
-                local pct = isEmpty and nil or G.ScorePct(delta, base, targetLevel)
-                local sortPct = pct or G.ScorePct(sc, scoreFl, targetLevel) or 0
-                local gold = math.max(0.01, item.price / 10000)
-                local value = delta > 0 and (delta / gold) or 0
+        if list.armorRef ~= aref then
+            local kept = { armor = list.armor, armorRef = aref }
+            for _, cand in ipairs(list) do
+                local sc = G.ScoreItemForSlot(cand.item, spec, slotIndex, nil, aref)
+                -- A zero score means the weights cannot establish an upgrade.
+                -- It does not disqualify a listing from manual selection.
+                if sc > 0 or browsing or (picks and picks[slotIndex] == cand.item.key) then
+                    cand.score, cand.unscored = sc, sc <= 0
+                    kept[#kept + 1] = cand
+                end
+            end
+            table.sort(kept, ByScoreDesc)
+            list, lists[slotIndex] = kept, kept
+        end
 
-                local alreadyUnique = false
-                if item.group then
-                    for eqSlot, eqItem in pairs(equipped) do
-                        if eqSlot ~= slotIndex and eqItem.group == item.group then
-                            alreadyUnique = true
-                            break
-                        end
+        for _, cand in ipairs(list) do
+            local item, sc = cand.item, cand.score
+            local base = SlotBaseline(slotIndex, item)
+            local delta = sc - base
+            local isEmpty = (base <= 0)
+            local pct = nil
+            if not isEmpty then pct = G.ScorePct(delta, base, targetLevel) end
+
+            local alreadyUnique = false
+            if item.group then
+                for eqSlot, eqItem in pairs(equipped) do
+                    if eqSlot ~= slotIndex and eqItem.group == item.group then
+                        alreadyUnique = true
+                        break
                     end
                 end
-
-                outList[#outList + 1] = {
-                    item = item,
-                    slotIndex = slotIndex,
-                    score = sc,
-                    unscored = sc <= 0,
-                    baseScore = base,
-                    delta = delta,
-                    pct = pct,
-                    sortPct = sortPct,
-                    isEmptySlot = isEmpty,
-                    value = value,
-                    price = item.price,
-                    reqLevel = item.reqLevel or 0,
-                    alreadyUnique = alreadyUnique,
-                }
             end
+
+            cand.baseScore = base
+            cand.delta = delta
+            cand.pct = pct
+            cand.sortPct = pct or G.ScorePct(sc, scoreFl, targetLevel) or 0
+            cand.isEmptySlot = isEmpty
+            cand.value = delta > 0 and (delta / math.max(0.01, cand.price / 10000)) or 0
+            cand.alreadyUnique = alreadyUnique
+            cand.needsMainHand = nil
         end
-        rawSlotLists[slotIndex] = outList
-    end
-
-    local function ByScoreDesc(a, b)
-        if math.abs(a.score - b.score) > 0.001 then return a.score > b.score end
-        if a.price ~= b.price then return a.price < b.price end
-        return (a.item.name or "") < (b.item.name or "")
-    end
-
-    for s = 1, #G.slots do
-        table.sort(rawSlotLists[s], ByScoreDesc)
     end
 
     -- A missing main hand prevents a complete upgrade, not a separate purchase.
     if equipped[15] and equipped[15].twoHand then
         local oneHand = {}
-        for _, main in ipairs(rawSlotLists[15]) do
+        for _, main in ipairs(lists[15]) do
             if not main.item.twoHand and not main.alreadyUnique and not main.unscored then
                 oneHand[#oneHand + 1] = main
             end
         end
-        for _, cand in ipairs(rawSlotLists[16]) do
+        for _, cand in ipairs(lists[16]) do
             cand.needsMainHand = true
             for _, main in ipairs(oneHand) do
                 if CompatiblePair(main.item, cand.item) then
@@ -239,7 +250,7 @@ function G.RankGear(keepCandidates)
         end
     end
 
-    G.lists = rawSlotLists
+    G.lists = lists
     G.RefreshGearPlan()
     if not browsing then
         G.lists = nil

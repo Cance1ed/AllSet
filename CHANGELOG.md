@@ -1,3 +1,21 @@
+# All Set 2.5.18
+
+## 中文
+
+- 全量扫描及旧目录迁移不再清空自定义团本套餐、套餐修改和分组选项。
+- 分帧读取快速扫描及补全物品链接，减少同一轮重复请求；旧快速扫描不再覆盖较新的完整扫描结果。
+- 扫描中响应天赋变化，扫描结束或中断后补刷背包状态。换装时复用候选，仅重算需要调整护甲基准的部位。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Full scans and legacy catalog migration preserve custom raid packs, edits, and choices.
+- Slice fast-scan processing and link recovery across frames, avoid duplicate requests per pass, and prevent an obsolete fast scan from overwriting a newer full scan.
+- Handle talent changes during scans and refresh inventory after completion or cancellation. Reuse gear candidates and rescore slots whose armor reference changes.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.17
 
 ## 中文
