@@ -1,0 +1,24 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Lua 5.1
+        run: sudo apt-get update && sudo apt-get install -y lua5.1
+      - name: Lua specs
+        # xargs runs every spec and fails if any of them did.
+        run: printf '%s\n' tools/*_spec.lua | xargs -P 4 -I{} sh -c 'lua5.1 "{}" || { echo "FAIL {}"; exit 1; }'
+      - name: Name data
+        run: python3 tools/test_scenario_names.py
+      - name: Package preflight
+        run: python3 tools/package_release.py --check
