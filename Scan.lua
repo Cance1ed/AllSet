@@ -18,6 +18,16 @@ local waitStartedAt = 0
 local incScanActive = false
 local incImport = 0
 
+-- Scans can overlap. Order their results by when each one read the market,
+-- not by which happens to finish or fail first.
+local readOrder, publishedOrder = 0, 0
+local fullOrder = nil
+local lateQuick = nil -- quick result published while an older full scan is still resolving
+local function NextRead()
+    readOrder = readOrder + 1
+    return readOrder
+end
+
 -- Refresh work postponed until the window opens, combat ends or a scan finishes.
 local prepDirty, gearDirty, catalogDirty, specDirty, refreshScheduled
 local SchedulePrepRefresh
@@ -463,7 +473,7 @@ local function MergeIntoCatalog(catalog, entry)
 end
 
 -- Shared time-budgeted enrichment & snapshot persistence (safe even if AH closes mid-enrichment)
-local function EnrichRawOffers(token, rawOffers, consumables, scannedAt, totalRows, baseMissing, browsePrices)
+local function EnrichRawOffers(token, order, rawOffers, consumables, scannedAt, totalRows, baseMissing, browsePrices)
     if token ~= generation then return end
     replicatePhase = "enriching"
 
@@ -487,6 +497,10 @@ local function EnrichRawOffers(token, rawOffers, consumables, scannedAt, totalRo
         gdb.lastReplicateAt = math.max(lastReplicateTime or 0, tonumber(gdb.lastReplicateAt) or 0, scannedAt)
         gdb.missing = (baseMissing or 0) + unresolved
         gdb.rawCount = totalRows
+        publishedOrder = math.max(publishedOrder, order)
+        -- Keep the complete gear catalog, but put newer quick prices back on top.
+        if lateQuick and lateQuick.order > order then lateQuick.apply() end
+        lateQuick = nil
 
         replicatePhase = nil
         incScanActive = false
@@ -539,6 +553,8 @@ local function ImportScanRows(rows)
     CancelWaitWatchdog()
     generation = generation + 1
     local token = generation
+    local order = fullOrder or NextRead()
+    fullOrder = nil
     replicatePhase = "reading"
     lastCapturedBufferAt = time()
 
@@ -573,7 +589,7 @@ local function ImportScanRows(rows)
         local pct = 0.45 + 0.15 * done
         SetStatus(("归并拍卖 %d%%"):format(math.floor(pct * 100)), pct, false)
     end, function()
-        EnrichRawOffers(token, rawOffers, consumables, scannedAt, totalRows, missing, browsePrices)
+        EnrichRawOffers(token, order, rawOffers, consumables, scannedAt, totalRows, missing, browsePrices)
     end)
 end
 
@@ -776,11 +792,11 @@ local function AddBrowseGear(db, prices, live)
         end
     end
     if #queue == 0 then return end
-    local token, index, pass, added = generation, 1, 0, 0
+    local index, pass, added = 1, 0, 0
     local items = db.items
     local retry = {}
     local function step()
-        if token ~= generation or AllSetGlobalDB ~= db or db.items ~= items or db.browsePrices ~= prices
+        if AllSetGlobalDB ~= db or db.items ~= items or db.browsePrices ~= prices
             or not G.IsModuleEnabled("gear") then return end
         local start = debugprofilestop and debugprofilestop()
         for _ = 1, 32 do
@@ -834,7 +850,7 @@ local function ImportIncrementalScan(rawScan)
     end
 
     incImport = incImport + 1
-    local import, token = incImport, generation
+    local import, order = incImport, NextRead()
 
     -- Cancel any stuck waiting watchdog when Auctionator's fast scan completes cleanly!
     if replicatePhase == "waiting" then
@@ -905,7 +921,9 @@ local function ImportIncrementalScan(rawScan)
         end
     end
 
-    local function Finish()
+    local canPrune
+    local updatedGear, prunedGear = 0, 0
+    local function Apply()
         local gdb = AllSetGlobalDB
         if type(gdb) ~= "table" then
             gdb = { version = G.catalogVersion }
@@ -916,10 +934,11 @@ local function ImportIncrementalScan(rawScan)
         -- Reconcile existing equipment catalog against live AH browse results:
         -- 1) Update live prices & stock for BOTH fixed-stat and random-suffix items still on the AH.
         -- 2) Prune sold-out / expired items whenever this was a complete browse scan with reliable item-key names.
-        local canPrune = (#rawScan >= 100 and equipRowsTotal > 0 and (equipRowsNamed / equipRowsTotal) >= 0.85)
-        local updatedGear, prunedGear = 0, 0
+        canPrune = (#rawScan >= 100 and equipRowsTotal > 0 and (equipRowsNamed / equipRowsTotal) >= 0.85)
+        updatedGear, prunedGear = 0, 0
         local toPrune = {}
 
+        for _, idRec in pairs(liveEquipByID) do idRec.inCatalog = nil end
         for k, item in pairs(gdb.items) do
             if type(item) == "table" and item.id then
                 local idRec = liveEquipByID[item.id]
@@ -959,7 +978,14 @@ local function ImportIncrementalScan(rawScan)
             gdb.gearVerifiedAt = now
         end
         gdb.scanned = math.max(gdb.scanned or 0, now)
+        publishedOrder = math.max(publishedOrder, order)
+    end
 
+    local function Finish()
+        Apply()
+        if replicatePhase == "reading" or replicatePhase == "enriching" then
+            lateQuick = { order = order, apply = Apply }
+        end
         -- Another scan may have started while these rows were being read.
         local idle = replicatePhase == nil and not incScanActive
         if idle then
@@ -977,7 +1003,7 @@ local function ImportIncrementalScan(rawScan)
         end
     end
 
-    RunSliced(#rawScan, READ_SLICE, function() return import == incImport and token == generation end, ReadRow, nil, Finish)
+    RunSliced(#rawScan, READ_SLICE, function() return import == incImport and order > publishedOrder end, ReadRow, nil, Finish)
 end
 
 -- Native replication can refresh the gear catalog independently. Shopping
@@ -1086,6 +1112,8 @@ CaptureNativeReplicateScan = function()
 
     generation = generation + 1
     local token = generation
+    local order = NextRead()
+    lateQuick = nil
     expectedRows = total
     replicatePhase = "reading"
     G.scanInProgress = true
@@ -1137,7 +1165,7 @@ CaptureNativeReplicateScan = function()
                 C_Timer.After(0.45, function() ResolveDeferredPass(passNum + 1) end)
                 return
             end
-            EnrichRawOffers(token, rawOffers, consumables, now, total, #deferred, browsePrices)
+            EnrichRawOffers(token, order, rawOffers, consumables, now, total, #deferred, browsePrices)
         end)
     end
 
@@ -1180,7 +1208,7 @@ CaptureNativeReplicateScan = function()
             if #deferred > 0 then
                 C_Timer.After(0.45, function() ResolveDeferredPass(1) end)
             else
-                EnrichRawOffers(token, rawOffers, consumables, now, total, 0, browsePrices)
+                EnrichRawOffers(token, order, rawOffers, consumables, now, total, 0, browsePrices)
             end
         end)
     end
@@ -1482,6 +1510,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
             if fullEvents and ev == fullEvents.ScanStart then
                 CancelWaitWatchdog()
                 generation = generation + 1
+                fullOrder, lateQuick = NextRead(), nil
                 expectedRows = nil
                 replicatePhase = "reading"
                 incScanActive = false
@@ -1503,6 +1532,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
             elseif fullEvents and ev == fullEvents.ScanFailed then
                 CancelWaitWatchdog()
                 generation = generation + 1
+                fullOrder, lateQuick = nil, nil
                 replicatePhase = nil
                 G.scanInProgress = false
                 G.scanProgress = 0
@@ -1578,6 +1608,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         if replicatePhase == "waiting" or replicatePhase == "reading" then
             CancelWaitWatchdog()
             generation = generation + 1
+            fullOrder, lateQuick = nil, nil
             replicatePhase = nil
             G.scanInProgress = false
             G.scanProgress = 0
