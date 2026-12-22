@@ -81,7 +81,7 @@ def collect(root):
             raise ValueError(f"{addon}.toc: only AllSet may declare saved variables")
         files.update(entries)
 
-    for doc in ("CHANGELOG.md", "WARDROBE.md", "MIGRATION.md"):
+    for doc in ("LICENSE", "CHANGELOG.md", "WARDROBE.md", "MIGRATION.md"):
         files[f"{CORE}/{doc}"] = read_file(root, doc)
     return version, files
 
