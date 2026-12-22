@@ -3,7 +3,7 @@ local _, G = ...
 -- Each folder has its own private table. Export one bridge, and register a
 -- component only after the last file in its TOC has finished loading.
 AllSetCore = G
-G.VERSION = "2.5.17"
+G.VERSION = "2.5.18"
 G.Modules = {
     enchant = { addon = "AllSet_Enchants", title = "附魔体检", setting = "enchantTabEnabled", defaultOn = true },
     supply = { addon = "AllSet_Supplies", title = "打本补给", setting = "supplyTabEnabled", defaultOn = true },
@@ -69,9 +69,10 @@ end
 
 -- Scans and inventory events share these entry points. A supply-only setup
 -- still needs equipped items, but should not score the entire auction catalog.
-function G.Rank(keepCandidates)
+-- sameCatalog: only worn gear may have changed since the last ranking.
+function G.Rank(keepCandidates, sameCatalog)
     if not AllSetDB then return end
-    if G.IsModuleEnabled("gear") then return G.RankGear(keepCandidates) end
+    if G.IsModuleEnabled("gear") then return G.RankGear(keepCandidates, sameCatalog) end
     if G.IsModuleEnabled("supply") then
         G.equipped = G.ReadEquippedGear(G.GetActiveGearSpec())
         G.RankSupplies()

@@ -140,3 +140,7 @@ All Set 是《魔兽世界》无限服（Forever）的备战插件，提供附�
 - Git 仓库从 `v2.3.0` 开始记录版本。游戏内版本号见 [AllSet.toc](AllSet.toc)。
 - 插件已在 CurseForge 发布，项目名为 **All Set**，项目 ID 为 `1855608`。
 - 每次正式发布同步到 GitHub Releases、CurseForge 和新手盒子，更新日志使用中英双语。详见 [项目发版约定](AGENTS.md)。
+
+## 许可
+
+All Set 的原创代码使用 [MIT License](LICENSE)。游戏数据、名称和图标的权利归暴雪娱乐及各自权利人所有，不在此许可范围内。
