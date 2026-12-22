@@ -834,7 +834,7 @@ local function ImportIncrementalScan(rawScan)
     end
 
     incImport = incImport + 1
-    local import = incImport
+    local import, token = incImport, generation
 
     -- Cancel any stuck waiting watchdog when Auctionator's fast scan completes cleanly!
     if replicatePhase == "waiting" then
@@ -977,7 +977,7 @@ local function ImportIncrementalScan(rawScan)
         end
     end
 
-    RunSliced(#rawScan, READ_SLICE, function() return import == incImport end, ReadRow, nil, Finish)
+    RunSliced(#rawScan, READ_SLICE, function() return import == incImport and token == generation end, ReadRow, nil, Finish)
 end
 
 -- Native replication can refresh the gear catalog independently. Shopping
