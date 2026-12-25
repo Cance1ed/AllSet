@@ -1,0 +1,128 @@
+name: All Set release
+run-name: All Set ${{ inputs.publish && 'publish' || 'preflight' }} ${{ inputs.version }} • ${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full 40-character reviewed main commit
+        required: true
+        type: string
+      version:
+        description: Expected addon version, for example 2.5.7
+        required: true
+        type: string
+      publish:
+        description: Publish to all three platforms (leave off for a dry run)
+        required: true
+        default: false
+        type: boolean
+      request_id:
+        description: Correlation ID for the requesting task
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: allset-release-${{ inputs.version }}
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.repository == 'Cance1ed/AllSet' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate requested revision and package
+        env:
+          REQUESTED_SHA: ${{ inputs.commit }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: bash tools/release_preflight.sh "$REQUESTED_SHA" "$REQUESTED_VERSION" "$RUNNER_TEMP/allset"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: allset-upload-preview
+          path: ${{ runner.temp }}/allset/
+          if-no-files-found: error
+          retention-days: 3
+  publish:
+    if: github.repository == 'Cance1ed/AllSet' && github.ref == 'refs/heads/main' && inputs.publish
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: allset-upload-preview
+          path: ${{ runner.temp }}/allset
+      - name: Validate artifact and install pinned publisher
+        env:
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_SHA" = "$SHA"
+          dir="$RUNNER_TEMP/allset"
+          grep -Fx "Commit: $SHA" "$dir/manifest.txt"
+          grep -Fx "Version: $VERSION" "$dir/manifest.txt"
+          test "$(sha256sum "$dir/AllSet-$VERSION.zip" | cut -d ' ' -f1)" = "$(sed -n 's/^SHA256: //p' "$dir/manifest.txt")"
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/allset-ncc" @newbeebox/newbeebox-creator-center-cli@0.1.29
+          unzip -q "$dir/AllSet-$VERSION.zip" -d "$RUNNER_TEMP/nbb"
+          "$RUNNER_TEMP/allset-ncc/node_modules/.bin/ncc" wow addons pack "$RUNNER_TEMP/nbb" --version "All Set v$VERSION" --out "$RUNNER_TEMP/nbb.zip"
+          python3 tools/release_publish.py compare "$dir/AllSet-$VERSION.zip" "$RUNNER_TEMP/nbb.zip"
+      - name: Check publish access without uploading
+        env:
+          CF_TOKEN: ${{ secrets.ALLSET_CURSEFORGE_UPLOAD_TOKEN }}
+          NCC_TOKEN: ${{ secrets.ALLSET_NEWBEEBOX_CLI_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test -n "$CF_TOKEN" && test -n "$NCC_TOKEN"
+          python3 tools/release_publish.py cf-check
+          export NCC_TOKEN="$(printf %s "$NCC_TOKEN" | tr -d '\r\n')"
+          "$RUNNER_TEMP/allset-ncc/node_modules/.bin/ncc" -o json wow addons versions --id 44338 --pagesize 10 | python3 tools/release_publish.py nbb-absent "$VERSION"
+          gh api repos/Cance1ed/AllSet/releases --paginate --jq '.[].tag_name' > "$RUNNER_TEMP/current-releases"
+          gh api repos/Cance1ed/AllSet/tags --paginate --jq '.[].name' > "$RUNNER_TEMP/current-tags"
+          if grep -Fx "v$VERSION" "$RUNNER_TEMP/current-releases" "$RUNNER_TEMP/current-tags"; then
+            echo "Release exists. Reconcile any partial uploads; do not republish." >&2
+            exit 1
+          fi
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ inputs.commit }}
+        run: |
+          gh release create "v$VERSION" "$RUNNER_TEMP/allset/AllSet-$VERSION.zip"             --repo Cance1ed/AllSet --target "$SHA" --title "All Set v$VERSION"             --notes-file "$RUNNER_TEMP/allset/release-notes.md"
+      - name: Submit exact ZIP to CurseForge
+        env:
+          CF_TOKEN: ${{ secrets.ALLSET_CURSEFORGE_UPLOAD_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: python3 tools/release_publish.py cf-upload "$VERSION" "$RUNNER_TEMP/allset"
+      - name: Verify or publish NewBeeBox
+        env:
+          NCC_TOKEN: ${{ secrets.ALLSET_NEWBEEBOX_CLI_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          export NCC_TOKEN="$(printf %s "$NCC_TOKEN" | tr -d '\r\n')"
+          ncc="$RUNNER_TEMP/allset-ncc/node_modules/.bin/ncc"
+          set +e
+          "$ncc" -o json wow addons versions --id 44338 --pagesize 10 | python3 tools/release_publish.py nbb-absent "$VERSION"
+          result=$?
+          set -e
+          if [ "$result" = 36 ]; then
+            echo "NewBeeBox version appeared after CurseForge upload; verify that synced file instead of uploading again."
+            exit 0
+          fi
+          test "$result" = 0
+          "$ncc" -o json wow addons push "$RUNNER_TEMP/nbb" --id 44338 --version "All Set v$VERSION" --game-versions 1.60.1 --changelog "@$RUNNER_TEMP/allset/release-notes.md" --dry-run
+          "$ncc" -o json wow addons push "$RUNNER_TEMP/nbb" --id 44338 --version "All Set v$VERSION" --game-versions 1.60.1 --changelog "@$RUNNER_TEMP/allset/release-notes.md"
