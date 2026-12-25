@@ -727,14 +727,19 @@ function G.IsPlayerEngineer()
     return false
 end
 
+function G.MeleeWeaponKind(class, subclass)
+    if class ~= 2 then return end
+    if BLADED_WEAPONS[subclass] then return "sharp" end
+    if BLUNT_WEAPONS[subclass] then return "blunt" end
+end
+
 local function WeaponKind(slot)
     local id = GetInventoryItemID and GetInventoryItemID("player", slot)
     local info = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
     if not (id and info) then return end
     local _, _, _, loc, _, class, subclass = info(id)
     if class ~= 2 or loc == "INVTYPE_RANGED" or loc == "INVTYPE_RANGEDRIGHT" then return end
-    if BLADED_WEAPONS[subclass] then return "sharp" end
-    if BLUNT_WEAPONS[subclass] then return "blunt" end
+    return G.MeleeWeaponKind(class, subclass)
 end
 
 function G.RaidWeaponHands()
@@ -756,9 +761,64 @@ function G.DetectPlayerMeleeWeaponKinds(spec)
     return main == "sharp" or off == "sharp", main == "blunt" or off == "blunt"
 end
 
+-- Budget mode uses the appropriate dense stone. Tanks and feral druids
+-- retain that recommendation even when optimizing other supplies.
+local elementalSpecs = {
+    ["WARRIOR:arms"] = true, ["WARRIOR:fury"] = true,
+    ["ROGUE:combat"] = true, ["ROGUE:assassination"] = true, ["ROGUE:subtlety"] = true,
+    ["HUNTER:survival"] = true, ["SHAMAN:enhancement"] = true, ["PALADIN:retribution"] = true,
+}
+local function PhysicalRetribution()
+    -- Never use another class's equipment to score a shopping preview. Reuse
+    -- the equipped-gear snapshot and Ret weights, ignoring temporary buffs.
+    if select(2, UnitClass("player")) ~= "PALADIN" then return false end
+    local weights = G.GEAR_SPEC_BY_KEY["PALADIN:retribution"].weights
+    local physical, spell = 0, 0
+    for _, item in pairs(G.equipped or {}) do
+        local stats = item.stats or {}
+        physical = physical + (stats.STRENGTH or 0) * weights.STRENGTH
+            + (stats.AGILITY or 0) * weights.AGILITY + (stats.ATTACK_POWER or 0) * weights.ATTACK_POWER
+        spell = spell + math.max(stats.SPELL_POWER or 0, stats.SPELL_DAMAGE_DONE or 0) * weights.SPELL_POWER
+            + (stats.HOLY_DAMAGE_DONE or 0) * weights.HOLY_DAMAGE_DONE
+    end
+    return physical > spell
+end
+
+function G.WeaponEnhancementStyle(spec)
+    local key = spec and spec.key
+    if key == "PALADIN:protection" or (key == "PALADIN:retribution" and not PhysicalRetribution()) then
+        return "wizard"
+    end
+    if elementalSpecs[key] and AllSetDB.raidPlanStrategy ~= "price" then return "elemental" end
+    return "dense"
+end
+
+-- Physical Ret shares the normal Ret pack's food, buffs and overrides.
+-- Derive a separate template so switching gear never mutates a saved pack.
+local physicalRetPreset
+function G.RaidSupplyPreset(spec)
+    local preset = spec and G.SPEC_CONSUMABLES and G.SPEC_CONSUMABLES[spec.key]
+    if not preset or spec.key ~= "PALADIN:retribution" or G.WeaponEnhancementStyle(spec) == "wizard" then
+        return preset
+    end
+    if not physicalRetPreset then
+        physicalRetPreset = {extra = preset.extra}
+        for _, field in ipairs({"core", "dungeon", "raidGroups", "dungeonGroups"}) do
+            local list = {}
+            for _, value in ipairs(preset[field]) do
+                if value ~= 20750 then list[#list+1] = value end
+            end
+            if field == "raidGroups" or field == "dungeonGroups" then list[#list+1] = "weapon_melee" end
+            physicalRetPreset[field] = list
+        end
+    end
+    return physicalRetPreset
+end
+
 local stones = { [12404]="sharp", [12643]="blunt", [18262]="any", [23122]="any" }
 local function WeaponKindFor(def)
-    return stones[def.id] or (def.tags and def.tags.weapon_oil and "oil")
+    return stones[def.id] or (def.cat == "stone" and def.tag)
+        or ((def.cat == "oil" or (def.tags and def.tags.weapon_oil)) and "oil")
 end
 
 function G.RaidWeaponSlots(def, main, off)
@@ -766,6 +826,13 @@ function G.RaidWeaponSlots(def, main, off)
     if not kind then return end
     return main ~= nil and (kind == "oil" or kind == "any" or main == kind or main == "unknown"),
         off ~= nil and kind ~= "oil" and (kind == "any" or off == kind or off == "unknown")
+end
+
+-- Two coatings can coexist only if they can be assigned to different hands.
+function G.WeaponPairFits(a, b, main, off)
+    local am, ao = G.RaidWeaponSlots(a, main, off)
+    local bm, bo = G.RaidWeaponSlots(b, main, off)
+    return (am and bo) or (bm and ao)
 end
 
 function G.RaidClassAllowed(def, class)
@@ -780,7 +847,7 @@ end
 -- contribute the maximum of each stat. Drop a bottle only if every effect is covered.
 function G.ResolveRaidItems(order, main, off)
     local keep, effects, claimed = {}, {}, {}
-    local firstMain, firstOff, numWeapons = false, false, 0
+    local firstWeapon, numWeapons = nil, 0
     for _, id in ipairs(order) do
         local def = G.RAID_CONSUMABLES[id]
         if def and not keep[id] then
@@ -788,14 +855,14 @@ function G.ResolveRaidItems(order, main, off)
             local ok = true
             if mh ~= nil then
                 ok = (numWeapons == 0 and (mh or oh)) or
-                    (numWeapons == 1 and ((mh and firstOff) or (oh and firstMain)))
+                    (numWeapons == 1 and G.WeaponPairFits(def, firstWeapon, main, off))
             end
             for tag in pairs(def.tags or {}) do if claimed[tag] then ok = false end end
             if ok then
                 keep[id] = true
                 for tag in pairs(def.tags or {}) do claimed[tag] = true end
                 if mh ~= nil then
-                    if numWeapons == 0 then firstMain, firstOff = mh, oh end
+                    if numWeapons == 0 then firstWeapon = def end
                     numWeapons = numWeapons + 1
                 end
                 if def.effects then effects[#effects+1] = def end
@@ -947,16 +1014,15 @@ function G.ResolveRaidChoiceGroup(groupKey, overrideKey, spec)
 
     if group.matchWeapon then
         local hasBladed, hasBlunt = G.DetectPlayerMeleeWeaponKinds(spec)
+        local elemental = G.WeaponEnhancementStyle(spec) == "elemental"
         local winnerItems, winnerSet, winnerLabels = {}, {}, {}
         local optByItem = {}
         local isManual = (manualOpt ~= nil)
         for _, ev in ipairs(evaluated) do
-            local match
-            if isManual then
-                match = (ev == manualOpt)
-            else
-                match = (ev.key == "sharp" and hasBladed) or (ev.key == "blunt" and hasBlunt)
-            end
+            ev.fitsWeapon = (ev.key == "sharp" and hasBladed) or (ev.key == "blunt" and hasBlunt)
+                or (ev.key == "elemental" and (hasBladed or hasBlunt))
+            local match = ev.fitsWeapon and ((ev.key == "elemental") == elemental)
+            if isManual then match = (ev == manualOpt) end
             ev.isWinner = match
             for _, iid in ipairs(ev.items) do
                 optByItem[iid] = ev
@@ -1069,12 +1135,11 @@ end
 
 function G.RefreshRaidSupplies()
     local db = G.EnsurePrepDB()
-    local specKey = G.GetActivePrepSpecKey()
     local spec = G.GetActivePrepSpec()
     local activePackKey = G.GetActiveRaidPackKey()
     local customPack = G.GetRaidPackMeta(activePackKey)
     local specClass = spec and spec.class or nil
-    local preset = G.SPEC_CONSUMABLES and G.SPEC_CONSUMABLES[specKey]
+    local preset = G.RaidSupplyPreset(spec)
     local includeP2 = db.prepIncludeP2 and true or false
     local showOptional = db.prepShowOptional and true or false
     local isEng = G.IsPlayerEngineer()
@@ -1160,7 +1225,7 @@ function G.RefreshRaidSupplies()
             if grpInfo then
                 local res = grpInfo.res
                 if res.matchWeapon then
-                    fitLabel = grpInfo.isWinner and (res.isManual and "★ 自选武器石" or "★ 匹配武器") or "另一武器类型"
+                    fitLabel = grpInfo.isWinner and (res.isManual and "★ 自选武器石" or "★ 匹配武器") or "备选武器石"
                     choiceKind = grpInfo.isWinner and "win" or "alt"
                 elseif grpInfo.isWinner then
                     fitLabel = "★ 团本核心"
@@ -1780,8 +1845,7 @@ end
 function G.ApplyRaidPreset(presetMode)
     local db = G.EnsurePrepDB()
     local spec = G.GetActivePrepSpec()
-    local specKey = G.GetActivePrepSpecKey()
-    local preset = G.SPEC_CONSUMABLES and G.SPEC_CONSUMABLES[specKey]
+    local preset = G.RaidSupplyPreset(spec)
     if not preset then return 0, 0, 0 end
 
     local includeP2 = db.prepIncludeP2 and true or false

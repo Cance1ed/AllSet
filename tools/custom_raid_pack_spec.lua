@@ -124,4 +124,21 @@ selectPack(b)
 assertQty(12)
 selectPack(defaultKey)
 assertQty(6)
+-- Existing manual-only oils and chili retain their original quantities across
+-- strategy changes and re-selection. No equipment defaults enter custom packs.
+for _, oil in ipairs({3824, 3829}) do
+    local saved = {key="custom_oil_"..oil, name="自备武器油", items={[oil]=true,[12217]=true},
+        qty={[oil]=7,[12217]=11}}
+    table.insert(AllSetGlobalDB.customRaidPacks, saved)
+    for _, strategy in ipairs({"recommended", "price"}) do
+        AllSetDB.raidPlanStrategy = strategy
+        selectPack(saved.key)
+        assert(shopping(oil).totalQty == 7 and shopping(12217).totalQty == 11)
+        local pack = G.ResolveRaidPack(saved.key)
+        assert(pack.totalCount == 2 and pack.itemSet[oil] and pack.itemSet[12217])
+        selectPack(defaultKey)
+        assert(saved.items[oil] and saved.items[12217] and saved.qty[oil] == 7 and saved.qty[12217] == 11)
+        assert(not saved.items[18262] and not saved.items[12404])
+    end
+end
 print("PASS: custom raid packs save and restore items & quantities, isolate edits, preserve legacy/default behavior and update stock-aware cart")

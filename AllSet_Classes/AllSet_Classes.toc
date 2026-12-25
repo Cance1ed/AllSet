@@ -5,7 +5,7 @@
 ## Group: AllSet
 ## IconTexture: Interface\Icons\INV_Chest_Chain_04
 ## Notes: 盗贼开锁与制毒、法师理解卷轴与发水、术士发糖、交易放箱。
-## Version: 2.5.19
+## Version: 2.5.20
 ## Dependencies: AllSet
 ## LoadOnDemand: 1
 

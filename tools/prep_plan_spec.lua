@@ -296,6 +296,10 @@ for _, spec in ipairs(G.PREP_SPECS) do
     for _, scene in ipairs({"raid", "dungeon"}) do
         local p = plan(spec.key, scene)
         local ids = included(p)
+        assert(not ids[3824] and not ids[3829], spec.key .. "/" .. scene .. " proc oils are manual only")
+        if spec.key == "PALADIN:protection" or spec.key == "PALADIN:retribution" then
+            assert(ids[20750], "paladin spell setup uses Wizard Oil")
+        end
         local preset = G.SPEC_CONSUMABLES[spec.key]
         for _, id in ipairs(scene == "raid" and preset.core or preset.dungeon) do
             assert(ids[id], spec.key .. "/" .. scene .. " missing core item " .. id)
@@ -337,7 +341,7 @@ do
     assert(p.bySlot.firewater[1].members[1].id == 246948 and p.bySlot.firewater[1].current)
     equippedOff = "blunt"
     local stones = plan(spec, "raid").bySlot.stone
-    assert(#stones == 3 and #stones[1].members == 2 and #stones[2].members == 1 and #stones[3].members == 1)
+    assert(#stones == 4 and #stones[1].members == 2 and #stones[2].members == 1 and #stones[3].members == 1 and #stones[4].members == 1)
     equippedOff = nil
     prices[12820], prices[246948], picks.firewater, db.raidPlanStrategy = nil, nil, nil, nil
 end
@@ -442,6 +446,8 @@ do
                         for _, row in ipairs(overview.overview) do
                             if row.slot == "drink" then drinkCount = drinkCount + 1 end
                             for _, e in ipairs(row.members) do
+                                assert(e.id ~= 12217, sp.key .. "/" .. scene .. " should not recommend Dragonbreath Chili")
+                                assert(e.id ~= 3824 and e.id ~= 3829, sp.key .. "/" .. scene .. " proc oil leaked into plan")
                                 assert(not want[e.id])
                                 want[e.id] = G.RaidPlanQty(e)
                                 owned[e.id] = e.id % 4
@@ -462,20 +468,58 @@ do
         end
     end
     -- Reference fixtures are independent of the generated presets.
+    do
+        local previousClass, gear = UnitClass, G.equipped
+        UnitClass = function() return "圣骑士", "PALADIN" end
+        reset()
+        G.equipped = { [15]={stats={STRENGTH=32,ATTACK_POWER=30}} }
+        local ret = included(plan("PALADIN:retribution", "raid"))
+        assert(ret[18262] and not ret[20750], "physical retribution uses a stone")
+        db.raidPlanStrategy = "price"
+        assert(included(plan("PALADIN:retribution", "dungeon"))[12404])
+        G.ApplyRaidPreset("dungeon")
+        assert(db.prepRaidChecked[12404] and not db.prepRaidChecked[20750])
+        G.equipped = { [15]={stats={SPELL_POWER=26, SPELL_DAMAGE_DONE=26}}, [1]={stats={HOLY_DAMAGE_DONE=20}} }
+        assert(included(plan("PALADIN:retribution", "raid"))[20750])
+        G.equipped = { [15]={stats={STRENGTH=48}} }
+        assert(included(plan("PALADIN:protection", "raid"))[20750])
+        UnitClass, G.equipped = previousClass, gear
+        reset()
+    end
+    for _, scene in ipairs({"dungeon", "raid"}) do
+        for _, key in ipairs({"WARRIOR:arms","WARRIOR:fury","ROGUE:subtlety","ROGUE:assassination","ROGUE:combat","HUNTER:survival","SHAMAN:enhancement"}) do
+            reset()
+            equippedMain = "blunt"
+            local high = included(plan(key, scene))
+            assert(high[18262] and not high[12643], key .. " should recommend elemental stones without P2")
+            db.raidPlanStrategy = "price"
+            local low = included(plan(key, scene))
+            assert(low[12643] and not low[18262], key .. " should use the matching dense stone")
+            equippedMain, equippedOff = "sharp", "blunt"
+            local pair = included(plan(key, scene))
+            assert(pair[12404] and pair[12643] and not pair[18262])
+        end
+        for _, key in ipairs({"DRUID:feralcat","DRUID:feralbear","WARRIOR:protection"}) do
+            reset()
+            equippedMain = "blunt"
+            local stable = included(plan(key, scene))
+            assert(stable[12643] and not stable[18262])
+        end
+    end
     local guideItems = {
-        ["PALADIN:holy"]={13511,250337,20747,249870}, ["PALADIN:protection"]={3829,12217,21546},
-        ["PALADIN:retribution"]={3824,13512,250937}, ["PRIEST:discipline"]={250348,18284},
+        ["PALADIN:holy"]={13511,250337,20747,249870}, ["PALADIN:protection"]={20750,9088,21546},
+        ["PALADIN:retribution"]={20750,13512,250937}, ["PRIEST:discipline"]={250348,18284},
         ["PRIEST:holy"]={250348,18284}, ["PRIEST:shadow"]={9264,13446,20520},
         ["DRUID:balance"]={250343,250337}, ["DRUID:feralcat"]={7676,250341},
-        ["DRUID:feralbear"]={13510,12217,9088}, ["DRUID:restoration"]={8424,250338,3826},
-        ["SHAMAN:elemental"]={250343,6373,8423}, ["SHAMAN:enhancement"]={3824,13928,12217},
+        ["DRUID:feralbear"]={13510,13455,9088}, ["DRUID:restoration"]={8424,250338,3826},
+        ["SHAMAN:elemental"]={250343,6373,8423}, ["SHAMAN:enhancement"]={18262,13928,250351},
         ["SHAMAN:restoration"]={8424,18284,3826}, ["MAGE:frost"]={17708,277502,8008},
         ["MAGE:fire"]={6373,277500,8008}, ["MAGE:arcane"]={277502,8423,8008},
         ["WARLOCK:affliction"]={13603,20750,9421}, ["WARLOCK:demonology"]={13603,6373,9264},
-        ["WARLOCK:destruction"]={13701,20750,6373}, ["HUNTER:beastmastery"]={274387,20747,12217},
-        ["HUNTER:marksmanship"]={274387,20747,250341}, ["HUNTER:survival"]={9206,12404,250072},
-        ["ROGUE:combat"]={8928,8985,7676}, ["ROGUE:assassination"]={8928,8985,12217},
-        ["ROGUE:subtlety"]={8928,8985,8412}, ["WARRIOR:arms"]={247755,13510,12217},
+        ["WARLOCK:destruction"]={13701,20750,6373}, ["HUNTER:beastmastery"]={274387,20747,250072},
+        ["HUNTER:marksmanship"]={274387,20747,250341}, ["HUNTER:survival"]={9206,18262,250072},
+        ["ROGUE:combat"]={8928,8985,7676}, ["ROGUE:assassination"]={8928,8985,7676},
+        ["ROGUE:subtlety"]={8928,8985,8412}, ["WARRIOR:arms"]={247755,13510,11951},
         ["WARRIOR:fury"]={247755,11951,8410}, ["WARRIOR:protection"]={9088,8411,247755},
     }
     reset()
@@ -623,7 +667,7 @@ do
     assert(G.RaidRowHint(rowByKey(rogue,"blunt"),rogue):find("主副手各可用一份",1,true))
     equippedOff = "sharp"
     rogue = plan("ROGUE:combat","raid")
-    local mixedHint = G.RaidRowHint(rogue.bySlot.stone[1],rogue)
+    local mixedHint = G.RaidRowHint(rowByKey(rogue,"mixed"),rogue)
     assert(mixedHint:find("主手：致密平衡石",1,true) and mixedHint:find("副手：致密磨刀石",1,true))
     assert(mixedHint:find("同时涂毒",1,true))
     equippedOff = nil
@@ -632,8 +676,9 @@ do
     print("PASS: rogue hand-specific coating hints, real dual wield, and cross-class shopping preview")
     reset()
     local ret = plan("PALADIN:retribution","raid")
+    assert(ret.bySlot.chili[1].members[1].id == 12217, "keep chili available for manual selection")
     local ids = included(ret)
-    assert(ids[3824] and ids[13512] and ids[250937] and ids[12217] and (ids[13933] or ids[13935]))
+    assert(ids[20750] and ids[13512] and ids[250937] and not ids[12217] and (ids[13933] or ids[13935]))
     ret = selectID(ret,3824)
     ret = selectID(ret,12404)
     assertCart({[12404]=5})
@@ -678,14 +723,14 @@ do
     local oldPack = db.activeRaidPackKey
     G.SetRaidItemChecked(13452,true)
     local key = assert(G.CreateCustomRaidPack("回归测试",true))
-    for _,id in ipairs({12820,12460,8410,8423,13452,250351}) do
+    for _,id in ipairs({12820,12460,8410,8423,13452,250351,12217}) do
         assert(G.AddItemToActiveRaidPack(id,false))
     end
     local pack = G.ResolveRaidPack(key)
-    assert(pack.totalCount==4 and pack.itemSet[12460] and pack.itemSet[8423])
+    assert(pack.totalCount==5 and pack.itemSet[12217] and pack.itemSet[12460] and pack.itemSet[8423])
     assert(not pack.itemSet[12820] and not pack.itemSet[8410])
     G.ApplyActiveRaidPack()
-    assertCart({[12460]=5,[8423]=1,[13452]=5,[250351]=5})
+    assertCart({[12460]=5,[8423]=1,[13452]=5,[250351]=5,[12217]=10})
     G.ResetOrDeleteActiveRaidPack()
     db.activeRaidPackKey=oldPack
     reset()
@@ -964,6 +1009,17 @@ plan("ROGUE:combat","raid")
 local sup,spage=build(G.Tabs.supply)
 assert(sup.rows[1]._entry.planRow and not sup.packBar.shown and not next(db.prepRaidChecked))
 do
+    for id, name in pairs({[3824]="暗影之油",[3829]="冰霜之油",[12217]="龙息红椒"}) do
+        sup.search:SetText(name)
+        G.Tabs.supply.Refresh()
+        assert(sup.rows[1].shown and sup.rows[1]._entry.id == id, name .. " should be searchable")
+        G.Tabs.supply.CheckPlan()
+        assert(not db.prepRaidChecked[id], name .. " should not be auto-checked by search")
+    end
+    sup.search:SetText("")
+    G.Tabs.supply.Refresh()
+end
+do
     -- Hover the actual button repeatedly. Bank stock and purchase settings cannot satisfy attunement.
     local count, inventory, addLine = C_Item.GetItemCount, GetInventoryItemID, GameTooltip.AddLine
     local lines, carried, neck = {}, 0, 16888 -- unfinished amulet
@@ -1181,8 +1237,21 @@ C_Item.GetItemInfo, C_Item.GetItemInfoInstant, C_Item.RequestLoadItemDataByID = 
 G.RankSupplies = rankLevel
 G.RankSupplies()
 click(sup.btnModeLevel)
-assert(not sup.strategy:IsShown())
-assert(sup.mainTitle.anchors.RIGHT[1]==sup.headSubBtn and sup.mainSub.anchors.RIGHT[1]==sup.headSubBtn)
+assert(sup.strategy:IsShown() and sup.mainTitle.anchors.RIGHT[1]==sup.strategy and sup.mainSub.anchors.RIGHT[1]==sup.strategy)
+do
+    local previousSpec, previousGear, previousProfile = G.GetActiveGearSpec, G.equipped, db.profileKey
+    G.GetActiveGearSpec = function() return G.GEAR_SPEC_BY_KEY["ROGUE:combat"] end
+    G.equipped, db.profileKey = {[15]={classID=2,subClassID=7}}, "agi_dw"
+    click(sup.strategy)
+    click(upvalue(G.UI.ShowDropdown, "activeDropdown").rows[2])
+    assert(sup.strategy.label.text == "按价格" and G.supplyChosen[3].item.id == 12404)
+    click(sup.strategy)
+    click(upvalue(G.UI.ShowDropdown, "activeDropdown").rows[1])
+    assert(sup.strategy.label.text == "按推荐" and G.supplyChosen[3].item.id == 18262)
+    G.GetActiveGearSpec, G.equipped, db.profileKey = previousSpec, previousGear, previousProfile
+    G.RankSupplies()
+    G.Tabs.supply.Refresh()
+end
 assert(sup.headSubBtn.label.text=="查看清单" and sup.catBtns[10].shown)
 assert(sup.catBtns[6].slotLbl.text == "红药" and not sup.catBtns[7].shown, "rogue has no mana tile")
 assert(sup.catBtns[12].slotLbl.text == "功能药水")

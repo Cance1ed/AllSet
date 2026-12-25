@@ -35,6 +35,57 @@ local function rank(key, lv)
     return byID
 end
 
+do
+    G.equipped = {[15]={classID=2,subClassID=8,twoHand=true,ilvl=60}}
+    local arms = rank("WARRIOR:arms", 35)
+    assert(arms[12404] and not G.supplyChosen[4], "one two-handed weapon cannot take both a stone and an oil")
+    assert(#G.GetFilteredSupplies(0, "暗影之油") == 1 and #G.GetFilteredSupplies(0, "冰霜之油") == 1)
+    assert(#G.GetFilteredSupplies(0, "暗影之油", nil, true) == 0)
+    local function choose(cat, id)
+        for _, entry in ipairs(G.GetFilteredSupplies(cat, "")) do
+            if entry.item.id == id then
+                G.CheckLevelingSupply(entry, true, true)
+                return
+            end
+        end
+        error("missing candidate " .. id)
+    end
+    G.CheckLevelingSupply(arms[12404], true)
+    choose(4, 3824)
+    assert(G.supplyChosen[4].item.id == 3824 and not G.supplyChosen[3], "manual oil must displace the stone")
+    assert(AllSetDB.cart["supply:24"].id == 3824 and not AllSetDB.cart["supply:23"])
+    choose(3, 12404)
+    assert(not G.supplyChosen[4] and not AllSetDB.cart["supply:24"])
+    AllSetDB.levelSupplyPicks, AllSetDB.cart = nil, {}
+    G.equipped = {[15]={classID=2,subClassID=7},[16]={classID=2,subClassID=4}}
+    rank("ROGUE:combat", 40)
+    choose(4, 3829)
+    assert(G.supplyChosen[4].item.id == 3829 and G.supplyChosen[3].item.id == 12643, "oil leaves the off-hand free")
+    AllSetDB.levelSupplyPicks, AllSetDB.cart = nil, {}
+    G.equipped = {}
+end
+do
+    G.equipped = {[15]={classID=2,subClassID=5,twoHand=true,stats={STRENGTH=28}}}
+    prices[12643], prices[3824], prices[3829] = 500, 1, 1
+    for _, key in ipairs({"PALADIN:retribution","ROGUE:combat","SHAMAN:enhancement","WARRIOR:arms","HUNTER:survival"}) do
+        AllSetDB.raidPlanStrategy = nil
+        assert(rank(key,49)[12643] and not G.supplyChosen[4])
+        assert(rank(key,50)[18262] and not G.supplyChosen[4], key .. " should prefer elemental on a mace from Lv50")
+        AllSetDB.raidPlanStrategy = "price"
+        assert(rank(key,60)[12643] and not G.supplyChosen[4], key .. " should prefer weightstone on a budget")
+    end
+    AllSetDB.raidPlanStrategy = nil
+    for _, key in ipairs({"WARRIOR:protection","DRUID:feralcat","DRUID:feralbear"}) do
+        assert(rank(key,60)[12643] and not G.supplyChosen[4], key)
+    end
+    for _, key in ipairs({"HUNTER:marksmanship","HUNTER:beastmastery"}) do
+        assert(rank(key,60)[20747] and not G.supplyChosen[3], key)
+    end
+    assert(rank("PALADIN:protection",60)[20750] and not G.supplyChosen[3])
+    G.equipped[15].stats = {SPELL_POWER=48}
+    assert(rank("PALADIN:retribution",60)[20750] and not G.supplyChosen[3])
+    G.equipped, prices = {}, {}
+end
 local rec = rank("MAGE:fire", 27)
 assert(rec[1710] and rec[3827], "Lv27 needs Greater Healing and Mana Potion even without cached item data")
 assert(rec[1710].catIndex ~= rec[3827].catIndex)
@@ -133,6 +184,8 @@ for _, sp in ipairs(G.GEAR_SPECS) do
     for lv = 1, 60 do
         local items = rank(sp.key, lv)
         local reason = sp.key .. " Lv " .. lv
+        assert(not items[3824] and not items[3829], reason .. " triggered oil must be manual")
+        assert(not (G.supplyChosen[3] and G.supplyChosen[4]), reason .. " only one weapon in the preview")
         local expectedMana = mana and tier(lv, mp)
         assert(items[tier(lv, hp)], reason)
         if expectedMana then

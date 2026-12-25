@@ -103,6 +103,16 @@ local function FilterRaidEntries(query, overview)
             if match then out[#out + 1] = DescribeRow(row) end
         end
     end
+    -- Manual items remain searchable without entering the list used by CheckPlan.
+    if home and not overview and q ~= "" then
+        for _, row in ipairs(raidPlan.candidates) do
+            local entry = row.members[1]
+            if not row.current and (entry.id == 12217 or entry.id == 3824 or entry.id == 3829)
+                and entry.item.name:lower():find(q, 1, true) then
+                out[#out + 1] = DescribeRow(row)
+            end
+        end
+    end
     if not home then
         local byPrice = raidPlan.strategy == "price"
         table.sort(out, function(a, b)
@@ -122,7 +132,7 @@ local function CheckEntry(e, checked, pick)
         G.RefreshRaidSupplies()
     elseif e.isRaidSupply then G.SetRaidItemChecked(e.id, checked)
     else
-        G.CheckLevelingSupply(e, checked, selectedLvCat > 0 or (e.pickKey and not e.recommended))
+        G.CheckLevelingSupply(e, checked, selectedLvCat > 0 or e.def.tag == "proc_oil" or (e.pickKey and not e.recommended))
     end
     G.RefreshUI()
 end
@@ -214,14 +224,17 @@ function M.Build(page)
     ui.resetFilterBtn.label:SetFontObject(UI.Font(11))
     ui.resetFilterBtn:SetScript("OnClick", function()
         selectedRaidCat, focusSlot, selectedLvCat, levelFocus, scrollOffset = 0, nil, 0, nil, 0
+        local db = G.EnsurePrepDB()
+        db.raidPlanStrategy = nil
         if IsRaidMode() then
-            local db = G.EnsurePrepDB()
-            db.raidPlanStrategy = nil
             db.prepIncludeP2, db.prepShowOptional = false, false
             db.prepDeductOwned, db.prepIncludeBank = true, false
             G.RefreshPrepData()
+        else
+            G.RefreshRaidSupplies()
         end
         if ui.search then ui.search:SetText(""); ui.search:ClearFocus() end
+        G.RefreshUI()
         G.Toast("已清空补给分类与搜索筛选", "ok")
     end)
 
@@ -295,7 +308,7 @@ function M.Build(page)
     end)
     ui.swP2:SetPoint("RIGHT", lblOpt, "LEFT", -10, 0)
     ui.swP2._tipTitle = "显示 P2+ 未开放物资"
-    ui.swP2._tipBody = "默认隐藏标为 P2+ 的物资；开启后会显示奇美拉肉片、元素/神圣磨刀石、卓越巫师/法力之油和赞扎等内容。"
+    ui.swP2._tipBody = "默认隐藏标为 P2+ 的物资；开启后会显示奇美拉肉片、神圣磨刀石、卓越巫师/法力之油和赞扎等内容。"
     local lblP2 = UI.MakeLabel(ui.raidBar, 11, 0.78, 0.85, 0.94, 0.90)
     lblP2:SetPoint("RIGHT", ui.swP2, "LEFT", -4, 0)
     lblP2:SetText("含P2+")
@@ -532,11 +545,11 @@ function M.Build(page)
             OpenPurpose(0)
         end
         UI.ShowDropdown(self, {
-            {text = "按推荐", sub = "优先选用当前专精的推荐补给", checked = db.raidPlanStrategy ~= "price",
+            {text = "按推荐", sub = "按专精强化，适用时优先元素磨刀石", checked = db.raidPlanStrategy ~= "price",
                 onClick = function() selectMode(nil) end},
-            {text = "按价格", sub = "按补齐小计比较，缺价沿用推荐", checked = db.raidPlanStrategy == "price",
+            {text = "按价格", sub = IsRaidMode() and "组合按补齐小计比价，近战用致密石" or "按等级和武器选经济用石，保留手选", checked = db.raidPlanStrategy == "price",
                 onClick = function() selectMode("price") end},
-        }, 260)
+        }, 302)
     end)
 
     for _, label in ipairs({ui.mainSub, ui.mainTitle}) do
@@ -911,7 +924,7 @@ function M.Refresh()
     local raid = IsRaidMode()
     if not raid then
         -- Raid mode skips the alchemy price lookups. Populate them on first open.
-        if not G.supplyLists[6] then G.RankSupplies() end
+        if not G.supplyLists[6] or G.levelWeaponStrategy ~= db.raidPlanStrategy then G.RankSupplies() end
         local list = G.supplyLists[selectedLvCat]
         if selectedLvCat > 5 and (not list or not list[1]) then
             ResetPurpose(0)
@@ -929,10 +942,9 @@ function M.Refresh()
     ui.btnModeLevel:SetKind((not raid) and "primary" or "subtle")
     ui.raidBar:SetShown(raid)
     ui.levelBar:SetShown(not raid)
-    ui.strategy:SetShown(raid)
-    local firstHeaderButton = raid and ui.strategy or ui.headSubBtn
-    ui.mainTitle:SetPoint("RIGHT", firstHeaderButton, "LEFT", -8, 0)
-    ui.mainSub:SetPoint("RIGHT", firstHeaderButton, "LEFT", -8, 0)
+    ui.strategy.label:SetText(db.raidPlanStrategy == "price" and "按价格" or "按推荐")
+    ui.mainTitle:SetPoint("RIGHT", ui.strategy, "LEFT", -8, 0)
+    ui.mainSub:SetPoint("RIGHT", ui.strategy, "LEFT", -8, 0)
 
     local query = ui.search:GetText() or ""
 
@@ -941,7 +953,6 @@ function M.Refresh()
     ui.headSubBtn:SetKind(onHome and "subtle" or "primary")
     if raid then
         raidPlan = G.BuildRaidPlan()
-        ui.strategy.label:SetText(db.raidPlanStrategy == "price" and "按价格" or "按推荐")
         ui.sceneFilter.label:SetText(db.raidScene == "dungeon" and "日常五人本" or "★ 团本满配")
         local spec = G.GetActivePrepSpec()
         local pack = G.prepActivePack or G.RefreshActiveRaidPackState()
@@ -1142,7 +1153,7 @@ function M.Refresh()
         local lv = G.GetTargetLevel and G.GetTargetLevel() or (UnitLevel("player") or 60)
         local spec = db.autoProfile and G.GetActiveGearSpec()
         ui.profBtn.label:SetText(spec and spec.name or (prof and prof.name or "流派"))
-        ui.resetFilterBtn:SetKind((selectedLvCat > 0 or query ~= "") and "default" or "subtle")
+        ui.resetFilterBtn:SetKind((selectedLvCat > 0 or query ~= "" or db.raidPlanStrategy == "price") and "default" or "subtle")
         ui.lvLabel:SetText("Lv " .. tostring(lv))
         ui.lvReset:SetShown(AllSetDB and not AllSetDB.followLevel)
 

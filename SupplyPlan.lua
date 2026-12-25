@@ -108,7 +108,7 @@ function G.BuildRaidPlan(packKey, ignoreMods)
     local meta = G.GetRaidPackMeta(packKey)
     if not meta then return plan end
     local dungeon = db.raidScene == "dungeon"
-    local preset = (G.SPEC_CONSUMABLES or {})[spec.key] or {}
+    local preset = G.RaidSupplyPreset(spec) or {}
     local fixed, groups, extra = {}, {}, {}
     if packKey == G.GetDefaultRaidPackKey() then
         fixed = dungeon and preset.dungeon or preset.core or {}
@@ -174,14 +174,14 @@ function G.BuildRaidPlan(packKey, ignoreMods)
                 end
                 local winner = Add(slot, purpose, winnerKey, res.winnerItems, true, res, res.winnerLabel)
                 if winner then winner.automatic = winnerKey == "auto" or picks[slot] ~= winnerKey end
-                if previewWeapons and res.matchWeapon then
+                if res.matchWeapon and (previewWeapons or (main and off and main ~= off and #res.winnerItems ~= 2)) then
                     Add(slot, purpose, "mixed", {12404, 12643}, false, res, "一把利刃、一把钝器")
                 end
                 for _, opt in ipairs(res.options) do
                     for _, id in ipairs(opt.items) do grouped[id] = true end
                     -- Mixed weapons can recommend two stones together. Both
                     -- single-stone choices remain distinct from that pair.
-                    if opt.key ~= winnerKey and (not res.matchWeapon or opt.isWinner or previewWeapons) then
+                    if opt.key ~= winnerKey and (not res.matchWeapon or opt.fitsWeapon or previewWeapons) then
                         Add(slot, purpose, opt.key, opt.items, false, res, opt.label)
                     end
                 end
@@ -459,7 +459,7 @@ end
 function G.RaidUsageHint(def)
     if def.regional then return "额外属性仅在海加尔山、海加尔峰和深穴生效" end
     if families[def.id] and families[def.id][2] == 9 then return "爆炸物组共享1分钟冷却" end
-    if def.id == 12217 then return "可与饱食和酒类同时生效" end
+    if def.id == 12217 then return "可与饱食和酒类叠加，喷火不受法强加成" end
     if def.tags and def.tags.food then return "饱食限一种，可与酒类和龙息红椒叠加" end
     if def.tags and def.tags.flask then return "合剂限一种，可与药剂叠加，死亡后保留" end
     if def.tags and def.tags.rum then return "酒类限一种，可与饱食同时生效" end

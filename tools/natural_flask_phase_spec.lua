@@ -14,7 +14,7 @@ for _, file in ipairs({"Modules", "Gear", "Data_Prep", "Prep", "SupplyPlan", "Sc
 end
 
 local naturalIDs = {274273, 274274, 274275, 274276}
-local item, future = naturalIDs[1], 18262 -- Elemental Sharpening Stone, still P2+.
+local item, future = naturalIDs[1], 23122 -- Consecrated Sharpening Stone, still P2+.
 G.RaidWeaponHands = function() return "sharp" end
 G.GetPrepEffectiveOwned = function(id)
     local n = id == item and 2 or 0
@@ -42,6 +42,7 @@ local function refresh(optional, later)
 end
 
 local plan = refresh(false, false)
+assert(candidate(plan, 18262), "Elemental Sharpening Stone must not require P2+")
 for _, id in ipairs(naturalIDs) do
     assert(not visible(id), "unchecked flask must remain optional: " .. id)
     assert(not AllSetDB.prepRaidChecked[id])
@@ -56,7 +57,7 @@ end
 assert(G.RAID_CONSUMABLES[future].phase > 1)
 assert(not visible(future) and not candidate(plan, future))
 plan = refresh(true, true)
-assert(visible(future) and candidate(plan, future), "the phase control must work both ways")
+assert(G.prepRaidByID[future] and candidate(plan, future), "the phase control must work both ways")
 
 -- Saved flask quantities and stock-aware export are independent of the phase switch.
 plan = refresh(true, false)

@@ -1,3 +1,23 @@
+# All Set 2.5.20
+
+## 中文
+
+- 龙息红椒、暗影之油和冰霜之油改为手选，仍可搜索和购买。已有自定义套餐及保存数量保持不变。
+- 元素磨刀石不再受 P2 筛选限制。「按推荐」为适用的近战输出专精优先选择元素磨刀石，「按价格」为利刃和钝器匹配致密磨刀石或致密平衡石。
+- 防骑优先使用巫师之油，惩戒骑根据当前装备的物理和法伤属性选择武器强化。
+- 升级强化和团本备战共用武器油石互斥规则。每把武器只选一种强化，双持时主手用油仍可给副手选石。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Dragonbreath Chili, Shadow Oil and Frost Oil are now manual choices. They remain searchable and available for purchase. Existing custom packs and saved quantities are preserved.
+- Elemental Sharpening Stones now appear without the P2 filter. Recommended mode favors them for eligible melee DPS specs. Price mode matches Dense Sharpening Stones or Dense Weightstones to the weapon.
+- Protection Paladins favor Wizard Oil. Retribution Paladins choose between oil and stones based on the physical and spell damage stats of their equipped gear.
+- Leveling and raid supplies now apply the same limit of one oil or stone per weapon. Dual wielders can pair a main-hand oil with an off-hand stone.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.19
 
 ## 中文

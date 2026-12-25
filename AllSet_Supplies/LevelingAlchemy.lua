@@ -402,6 +402,17 @@ end
 -- Removing a pick in the alternatives view restores the automatic recommendation.
 function G.CheckLevelingSupply(e, checked, detail)
     local db, slot = AllSetDB, 20 + e.catIndex
+    local otherCategory = (e.catIndex == 3 and 4) or (e.catIndex == 4 and 3)
+    local function conflicts(id)
+        local other = G.supplyByID[id]
+        return other and not G.WeaponPairFits(e.def, other, G.levelMainHand, G.levelOffHand)
+    end
+    if otherCategory and checked then
+        local otherSlot = 20 + otherCategory
+        for k, m in pairs(db.cart or {}) do
+            if m.kind == "supply" and m.slot == otherSlot and conflicts(m.id) then db.cart[k] = nil end
+        end
+    end
     if e.pickKey then
         if detail then
             db.levelAlchemyPicks = db.levelAlchemyPicks or {}
@@ -423,11 +434,17 @@ function G.CheckLevelingSupply(e, checked, detail)
                     and meta.slot == 20 + old.slot then db.cart[key] = nil end
             end
         end
-    elseif detail and checked then
+    elseif detail and (checked or otherCategory) then
         local key = G.GetActiveProfile().key
         db.levelSupplyPicks = db.levelSupplyPicks or {}
         db.levelSupplyPicks[key] = db.levelSupplyPicks[key] or {}
-        db.levelSupplyPicks[key][e.catIndex] = e.item.id
+        local picks = db.levelSupplyPicks[key]
+        if checked then
+            if otherCategory and conflicts(picks[otherCategory]) then picks[otherCategory] = nil end
+            picks[e.catIndex] = e.item.id
+        elseif picks[e.catIndex] == e.item.id then
+            picks[e.catIndex] = nil
+        end
     end
     G.SetItemInCart(e.item, slot, checked, "supply")
     if detail then G.RankSupplies() end

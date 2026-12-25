@@ -89,38 +89,21 @@ local function InspectSupplyItem(def)
     return info
 end
 
-local BLADED_SUBCLASSES = { [0] = true, [1] = true, [6] = true, [7] = true, [8] = true, [15] = true }
-local BLUNT_SUBCLASSES  = { [4] = true, [5] = true, [10] = true, [13] = true }
 local RANGED_SUBCLASSES = { [2] = true, [3] = true, [18] = true }
 
 local function DetectPlayerWeaponShapes()
-    local hasBladed, hasBlunt, hasTwoHand, hasRanged, hasShield = false, false, false, false, false
     local eq = G.equipped or {}
     local ch = G.chosen or {}
-
-    for _, s in ipairs({ 15, 16 }) do
-        local w = ch[s] or eq[s]
-        if w then
-            if w.classID == 2 and w.subClassID then
-                if BLADED_SUBCLASSES[w.subClassID] then hasBladed = true end
-                if BLUNT_SUBCLASSES[w.subClassID] then hasBlunt = true end
-                if w.twoHand then hasTwoHand = true end
-            elseif w.classID == 4 and (w.subClassID == 6 or w.loc == "SHIELD") then
-                hasShield = true
-            end
-        end
-    end
-
+    -- Do not mistake an auction recommendation for a second equipped weapon.
+    local mh, oh = eq[15] or ch[15], eq[16] or (not eq[15] and ch[16])
+    local main = mh and G.MeleeWeaponKind(mh.classID, mh.subClassID)
+    local off = oh and G.MeleeWeaponKind(oh.classID, oh.subClassID)
+    local twoHand = mh and (mh.twoHand or mh.loc == "2HWEAPON")
+    local shield = oh and oh.classID == 4 and (oh.subClassID == 6 or oh.loc == "SHIELD")
+    if not main then main, off = G.RaidWeaponHands() end
+    if twoHand or shield then off = nil end
     local rw = ch[17] or eq[17]
-    if rw and rw.classID == 2 and rw.subClassID and RANGED_SUBCLASSES[rw.subClassID] then
-        hasRanged = true
-    end
-
-    -- Sensible fallback if character has no weapon equipped yet
-    if not hasBladed and not hasBlunt then
-        hasBladed = true
-    end
-    return hasBladed, hasBlunt, hasTwoHand, hasRanged, hasShield
+    return main or "unknown", off, twoHand, rw and rw.classID == 2 and RANGED_SUBCLASSES[rw.subClassID], shield
 end
 
 -- Score how suitable a supply/enhancement item is for `profile` at `targetLevel`
@@ -142,7 +125,12 @@ function G.RankLevelingSupplies()
     local mode = profile and profile.weaponMode or "melee_2h"
     local targetLv = G.GetTargetLevel()
     local _, playerClass = UnitClass("player")
-    local hasBladed, hasBlunt, hasTwoHand, hasRanged, hasShield = DetectPlayerWeaponShapes()
+    local main, off, hasTwoHand, hasRanged, hasShield = DetectPlayerWeaponShapes()
+    G.levelMainHand, G.levelOffHand = main, off
+    local spec = G.GetActiveGearSpec()
+    local style = G.WeaponEnhancementStyle(spec)
+    local wantsMana = mode == "healer" or (mode == "ranged" and spec.key ~= "HUNTER:survival")
+    local wantsWizard = mode == "caster" or (style == "wizard" and not wantsMana)
 
     -- Highest ilvl among Chest(5), Hands(7), Legs(9), Feet(10) to validate Armor Kit target ilvl
     local maxArmorIlvl = targetLv + 5
@@ -184,28 +172,30 @@ function G.RankLevelingSupplies()
                 if affinity < 0.30 then affinity = 0 end -- Hide SP kits for pure melee & AP kits for pure casters
                 fitLabel = affinity >= 0.95 and "★ 本命贴片" or "耐力通用"
             elseif def.cat == "stone" then
-                if mode == "caster" or mode == "healer" then
-                    affinity = 0
-                elseif def.tag == "sharp" then
-                    affinity = hasBladed and 1.0 or 0.35
-                    fitLabel = hasBladed and "★ 匹配利刃" or "需利刃武器"
-                elseif def.tag == "blunt" then
-                    affinity = hasBlunt and 1.0 or 0.35
-                    fitLabel = hasBlunt and "★ 匹配钝器" or "需钝器武器"
-                end
-                if affinity >= 0.9 and (playerClass == "ROGUE" or playerClass == "SHAMAN") then
-                    fitLabel = fitLabel .. "(与毒/灌注同位)"
+                local mh, oh = G.RaidWeaponSlots(def, main, off)
+                if (mh or oh) and mode ~= "caster" and mode ~= "healer" then
+                    local elemental = def.id == 18262
+                    local manual = wantsWizard or wantsMana or (elemental and style ~= "elemental")
+                    affinity = manual and 0.35 or 1
+                    local match = elemental and "近战暴击" or (def.tag == "sharp" and "利刃" or "钝器")
+                    fitLabel = (manual and "手选 · " or "★ ") .. match
+                    if playerClass == "ROGUE" then fitLabel = fitLabel .. " · 可同时涂毒" end
                 end
             elseif def.cat == "oil" then
                 if def.tag == "wiz_oil" then
-                    affinity = (mode == "caster" and 1.0) or (mode == "healer" and 0.82) or 0
-                    fitLabel = "★ 法伤涂油"
+                    affinity = wantsWizard and 1 or (mode == "healer" and 0.82) or (playerClass == "PALADIN" and 0.35) or 0
+                    fitLabel = affinity >= 0.65 and "★ 法伤涂油" or "手选 · 法伤"
                 elseif def.tag == "mana_oil" then
-                    affinity = (mode == "healer" and 1.0) or (mode == "caster" and 0.72) or (playerClass == "PALADIN" and 0.65) or 0
-                    fitLabel = "★ 回蓝涂油"
+                    affinity = wantsMana and 1 or (mode == "caster" and 0.72) or (playerClass == "PALADIN" and 0.35) or 0
+                    fitLabel = affinity >= 0.65 and "★ 回蓝涂油" or "手选 · 回蓝"
                 elseif def.tag == "proc_oil" then
-                    affinity = (mode == "melee_2h" or mode == "melee_dw" or mode == "melee_1h") and 0.78 or 0
-                    fitLabel = "特效涂油"
+                    affinity = 0.35
+                    fitLabel = "手选 · 不受法强加成"
+                end
+                local raidDef = G.RAID_CONSUMABLES[def.id]
+                if raidDef and (raidDef.phase or 1) > 1 and not AllSetDB.prepIncludeP2 then
+                    affinity = math.min(affinity, 0.35)
+                    fitLabel = "手选 · P2+"
                 end
             elseif def.cat == "gadget" then
                 if def.tag == "scope" then
@@ -268,11 +258,14 @@ function G.RankLevelingSupplies()
     local allRecs = {}
     local levelPicks = (AllSetDB.levelSupplyPicks or {})[pKey] or {}
 
-    for cIdx = 1, 5 do
+    -- Pick the explicitly requested coating first, then fit the remaining hand.
+    local oilFirst = levelPicks[4] and not levelPicks[3]
+    for _, cIdx in ipairs(oilFirst and {1,2,4,3,5} or {1,2,3,4,5}) do
         local list = lists[cIdx]
+        local other = (cIdx == 3 and chosen[4]) or (cIdx == 4 and chosen[3])
         table.sort(list, function(a, b)
             -- Prefer items actually available on AH when scores are close, otherwise highest suitability score
-            if a.hasPrice ~= b.hasPrice and math.abs(a.score - b.score) < 12 then
+            if cIdx ~= 3 and cIdx ~= 4 and a.hasPrice ~= b.hasPrice and math.abs(a.score - b.score) < 12 then
                 return a.hasPrice
             end
             if math.abs(a.score - b.score) > 0.05 then
@@ -287,11 +280,12 @@ function G.RankLevelingSupplies()
         local cap = (tonumber(AllSetDB.maxItemGold) or 0) * 10000
         local best, fallback
         for _, entry in ipairs(list) do
-            if not entry.hasPrice or cap <= 0 or entry.price <= cap then
+            if (not entry.hasPrice or cap <= 0 or entry.price <= cap)
+                and (not other or G.WeaponPairFits(entry.def, other.def, main, off)) then
                 if entry.item.id == levelPicks[cIdx] then best = entry; break end
                 if entry.affinity >= 0.65 then
                     fallback = fallback or entry
-                    if entry.hasPrice and not best then best = entry end
+                    if (entry.hasPrice or cIdx == 3) and not best then best = entry end
                 end
             end
         end
@@ -301,6 +295,7 @@ function G.RankLevelingSupplies()
     end
 
     if AllSetDB.supplySubMode ~= "raid" then
+        G.levelWeaponStrategy = AllSetDB.raidPlanStrategy
         G.AddLevelingAlchemy(lists, chosen, allRecs, pKey, targetLv, playerClass)
     end
     G.supplyLists = lists
@@ -335,6 +330,9 @@ function G.GetFilteredSupplies(catIndex, searchText, focusID, recommendationsOnl
         source = {}
         for _, e in ipairs(G.supplyAllRecs or {}) do
             if not e.pickKey then source[#source + 1] = e end
+        end
+        for _, entry in ipairs(G.supplyLists[4] or {}) do
+            if entry.def.tag == "proc_oil" and entry ~= G.supplyChosen[4] then source[#source + 1] = entry end
         end
         for i = 6, #G.supplyCategories do
             for _, entry in ipairs(G.supplyLists[i] or {}) do source[#source + 1] = entry end
