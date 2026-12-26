@@ -7,7 +7,12 @@ G.Buffs = B
 B.groups, B.byKey, B.items = {}, {}, {}
 -- The use spell unrolls the bag. The separate Well-Rested aura carries XP stacks.
 B.sleepingBag={key="sleepingBag",label="舒适的睡袋",category="消耗品",id=211527,
-    auras={429959},noCombat=true}
+    auras={429959},tracking={1331671,429960},unroll=429961,noCombatAction=true}
+-- The CN toy fills the rested XP pool. Boosted Rest is a lockout, not an
+-- XP multiplier or an indication that the character still has rested XP.
+B.tent={key="tent",label="帐篷",name="资深冒险者的探险帐篷",category="消耗品",
+    id=288185,icon=4624631,spell=1325145,lockout=1229451,nearby=1283391,
+    resting={1229739,1289723},noCombatAction=true}
 local function register(g)
     B.groups[#B.groups+1] = g
     B.byKey[g.key] = g
@@ -149,12 +154,16 @@ for _,id in ipairs({13446,13444,241650,18253,11951,11952,15723,9421,7676,8008,80
     register{key="quick"..id,items={id},quick=true,label="战斗",category="战斗"}
 end
 
-B.eating={}
+-- Seconds on the eating aura when duration isn't provided by the client.
+-- The Well Fed trigger is ten seconds after sitting, including on longer meals.
+B.eating={[5004]=18,[5005]=21,[5006]=24,[5007]=27,[10256]=30,[10257]=30,
+    [21149]=18,[24800]=30,[24869]=24,[25660]=30,[25703]=21,[25889]=21,
+    [1225769]=30,[1225771]=30,[1225772]=30}
 for _,span in ipairs({{1248377,1248384},{1248386,1248401},{1249500,1249517},{1249914,1249925}}) do
-    for id=span[1],span[2] do B.eating[id]=true end
+    for id=span[1],span[2] do B.eating[id]=10 end
 end
-for _,id in ipairs({1248687,1249522,1249906,1294006,1319311,5004,5006,10256,18124,21149,24869,25660,1225769,1225771,1225772}) do
-    B.eating[id]=true
+for _,id in ipairs({1244245,1248687,1249522,1249906,1294006,1319311}) do
+    B.eating[id]=10
 end
 
 -- Build the leveling catalog separately, so lower ranks never become raid

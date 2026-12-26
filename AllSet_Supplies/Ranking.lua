@@ -119,8 +119,8 @@ local FOOD_AFFINITY = {
     tank_bear  = { sta = 1.00, agi = 0.92, str = 0.82, ap = 0.78, meal = 0.62, int = 0.20, sp = 0.10 },
 }
 
--- A carried-only pass reuses the same priorities without publishing shopping
--- state, querying prices, or using the level/spec selected for a preview.
+-- Both personal reminders and AH suggestions use the actual player, without
+-- changing the supply preview. Only the former requires an item in the bag.
 local function rank(bag)
     local profile = bag and G.profiles[G.profileByKey[bag.profile]] or G.GetActiveProfile()
     local pKey = profile and profile.key or "str_2h"
@@ -147,12 +147,13 @@ local function rank(bag)
     local catIndexByKey = { food = 1, kit = 2, stone = 3, oil = 4, gadget = 5 }
     local lists = { {}, {}, {}, {}, {} }
     local getCount = bag and bag.count or (C_Container and C_Container.GetItemCount) or GetItemCount
+    if bag and bag.shopping then getCount = nil end -- only count the final suggestions
 
     for _, def in ipairs(G.supplyCatalog) do
         local meta
         if not bag then
             meta = InspectSupplyItem(def)
-        elseif (def.cat=="food" or def.cat=="stone" or def.cat=="oil") and bag.count(def.id)>0 then
+        elseif (def.cat=="food" or def.cat=="stone" or def.cat=="oil") and (bag.shopping or bag.count(def.id)>0) then
             meta={name=def.name,reqLevel=bag.minLevel(def),minTargetIlvl=0}
         end
         local reqLv = (meta and meta.reqLevel) or def.estLv or 1
@@ -305,6 +306,7 @@ local function rank(bag)
 
     if bag then
         G.AddLevelingAlchemy(lists,chosen,allRecs,pKey,targetLv,playerClass,bag)
+        if bag.shopping then return allRecs end
         local selected={}
         for _,e in pairs(chosen) do selected[e.item.id]=true end
         return selected
@@ -325,6 +327,13 @@ end
 function G.CarriedLevelingSupplies(level,count,minLevel)
     local spec=G.GEAR_SPEC_BY_KEY[G.DetectBestGearSpecKey()]
     return rank({level=level,count=count,minLevel=minLevel,spec=spec,profile=G.DetectBestProfileKey()})
+end
+
+function G.SuggestLevelingSupplies(level)
+    return rank({
+        shopping=true, level=level, spec=G.GEAR_SPEC_BY_KEY[G.DetectBestGearSpecKey()],
+        profile=G.DetectBestProfileKey(), minLevel=function(def) return def.estLv or 1 end,
+    })
 end
 
 function G.HasLevelingAlternatives(entry)

@@ -313,7 +313,8 @@ local function run(mask, coldStart)
             assert(alerts:IsShown() and gold(alerts.cells[1]))
             pressed=true
             B.Render(B.rows,{B.rows[1]},true,false)
-            assert(not alerts:IsShown())
+            assert(alerts:IsShown() and not alerts.cells[1].attrs and deck.anchorY<(alerts.anchorY or 145),
+                "Alt actions must not replace or cover read-only alerts")
             B.Render(B.rows,{B.rows[1]},true,true)
             assert(alerts:IsShown())
             combat=false
@@ -338,7 +339,7 @@ local function run(mask, coldStart)
                 assert(thorn.alpha==1 and drink.alpha==1)
                 pressed=true
                 B.Render({spell,flask},{},true,false,{flask=true})
-                assert(thorn.alpha==0 and drink.alpha==0)
+                assert(thorn.alpha==1 and drink.alpha==1)
                 pressed=false;spell.state="missing"
                 B.Render({spell,flask},{spell},true,false,{})
                 assert(alerts:IsShown() and thorn.alpha==0 and writes==before)
@@ -412,6 +413,126 @@ local function run(mask, coldStart)
             assert(controls.preview.cells[2].timer.text=="2m","preview matches the leveling threshold")
             assert(controls.title.text:find("练级") and main.cells[1].attrs.item1=="item:211527")
             assert(main.cells[1].stock.text=="0/3" and not deck.cells[1].attrs.item1)
+            do
+                local oldRegion,oldXP,oldRest,oldHas=GetCurrentRegion,UnitXPMax,GetXPExhaustion,PlayerHasToy
+                local rested,owner=1200,false
+                function GetCurrentRegion() return 5 end
+                function UnitXPMax() return 10000 end
+                function GetXPExhaustion() return rested end
+                function PlayerHasToy(id) return owner and id==288185 end
+                B.Invalidate()
+                local tent=assert(main.cells[2])
+                assert(tent.row.key=="tent" and not tent.attrs.type1 and tent.stock.text=="12%")
+                local option=controls.rows[2]
+                assert(option.name.text=="资深冒险者的探险帐篷" and option.state.text:find("小队"))
+                assert(option.desc.text:find("12%%") and option.desc.text:find("20%%"))
+                local oldTip=GameTooltip
+                local lines={}
+                GameTooltip={SetOwner=noop,SetText=noop,Show=noop,
+                    AddLine=function(_,line) lines[#lines+1]=line end}
+                B.Tip(tent,tent.row)
+                assert(table.concat(lines):find("小队") and not table.concat(lines):find("左键使用"))
+                owner=true;B.Invalidate()
+                assert(tent.attrs.toy1==288185 and tent.attrs.type1=="toy" and not deck.cells[1].attrs.toy1)
+                B.Tip(tent,tent.row)
+                assert(table.concat(lines):find("左键使用帐篷玩具"))
+                do
+                    local oldTimer,oldClock,oldAura=C_Timer.NewTimer,GetTime,C_UnitAuras.GetAuraDataByIndex
+                    local clock,labels=100,B.DB().labels
+                    B.DB().labels=true
+                    GetTime=function()return clock end
+                    C_Timer.NewTimer=function(delay,fn)
+                        return {run=fn,Cancel=function(self) self.stopped=true end}
+                    end
+                    C_UnitAuras.GetAuraDataByIndex=function(unit,i,filter)
+                        if unit=="player" and filter=="HELPFUL" and i==1 then
+                            return {spellId=1229739,expirationTime=150,duration=60}
+                        end
+                    end
+                    rested=0;B.Invalidate()
+                    assert(tent.timer.text=="50s" and tent.stock.text=="0%" and tent.lift)
+                    assert(not tent.missing and not tent.attrs.type1 and tent.caption.text=="休息中")
+                    assert(option.state.text:find("休息中"))
+                    lines={};B.Tip(tent,tent.row)
+                    assert(table.concat(lines):find("50s") and not table.concat(lines):find("左键使用"))
+                    local before=writes
+                    clock=101;tent.tick.run()
+                    assert(tent.timer.text=="49s" and writes==before)
+                    local tick=tent.tick
+                    C_UnitAuras.GetAuraDataByIndex=oldAura
+                    B.Invalidate()
+                    assert(tick.stopped and tent.timer.text=="" and tent.attrs.toy1==288185 and not tent.lift)
+                    C_Timer.NewTimer,GetTime=oldTimer,oldClock
+                    B.DB().labels,rested=labels,1200
+                    B.Invalidate()
+                end
+                GameTooltip=oldTip
+                local before=writes
+                combat=true;B.Invalidate()
+                assert(alerts.cells[2].stock.text=="12%" and not alerts.cells[2].attrs and writes==before)
+                combat=false;B.Invalidate()
+                rested=2000;B.Invalidate()
+                assert(not tent:IsShown() and not tent.attrs.toy1 and option.state.text:find("已达标"))
+                rested=0
+                option.toggle.scripts.OnClick(option.toggle)
+                assert(not tent:IsShown() and B.Profile().tent==false)
+                B.SetChoice("tent",nil)
+                GetCurrentRegion,UnitXPMax,GetXPExhaustion,PlayerHasToy=oldRegion,oldXP,oldRest,oldHas
+                B.Invalidate()
+            end
+            local bound=writes
+            local oldSecrets=C_Secrets
+            C_Secrets={ShouldAurasBeSecret=function()return true end}
+            local nativeSupport=AuraContainerInbound
+            AuraContainerInbound=nil
+            combat=true
+            B.Invalidate()
+            assert(alerts:IsShown() and alerts.cells[1].timer.text=="?" and not alerts.cells[1].missing,
+                "retain a neutral reminder when the client temporarily hides auras")
+            C_Secrets,AuraContainerInbound=oldSecrets,nativeSupport
+            B.Invalidate()
+            assert(alerts:IsShown() and alerts.cells[1].stock.text=="0/3" and not alerts.cells[1].attrs)
+            pressed=true
+            B.Invalidate()
+            assert(alerts:IsShown() and alerts.cells[1].stock.text=="0/3" and writes==bound)
+            assert(not alerts.note.text:find("Alt") and not deck.cells[1].attrs.item1)
+            pressed,combat=false,false
+            B.Invalidate()
+            assert(not alerts:IsShown() and main.cells[1].attrs.item1=="item:211527")
+            B.DB().combatAlerts=false
+            combat=true;B.Invalidate()
+            assert(not alerts:IsShown(),"respect the combat reminder switch")
+            B.DB().combatAlerts=true
+            combat=false;B.Invalidate()
+            do
+                local clock,oldTime,oldTimer=100,GetTime,C_Timer.NewTimer
+                local tick
+                GetTime=function() return clock end
+                C_Timer.NewTimer=function(delay,fn)
+                    tick={delay=delay,run=fn,Cancel=function(self)self.stopped=true end}
+                    return tick
+                end
+                local bag={key="sleepingBag",label="睡袋",item=211527,count=1,stacks=1,
+                    group=B.sleepingBag,state="sleeping",progressEnd=153,remaining=7200}
+                B.Render({bag},{bag},false,false)
+                local cell=main.cells[1]
+                assert(cell.timer.text=="53s" and cell.stock.text=="1/3" and not cell.attrs.type1,
+                    "show seconds to next stack even during the one-hour cooldown")
+                local last=writes
+                assert(tick and tick.delay<=1.1)
+                clock=101;tick.run()
+                assert(cell.timer.text=="52s" and writes==last,"only update the countdown text")
+                local food={key="food",label="饱食",item=13928,count=1,group=B.byKey.food,
+                    state="eating",progressEnd=107}
+                B.Render({food},{food},false,false)
+                assert(cell.timer.text=="6s" and not cell.attrs.type1)
+                local pending=tick
+                food={key="food",label="饱食",item=13928,count=1,group=B.byKey.food,state="missing"}
+                B.Render({food},{food},false,false)
+                assert(pending.stopped and cell.timer.text=="" and cell.attrs.item1=="item:13928")
+                GetTime,C_Timer.NewTimer=oldTime,oldTimer
+                B.Invalidate()
+            end
             controls.always.scripts.OnClick(controls.always)
             assert(B.Options().always)
             C_Container.GetItemCooldown=function() return GetTime(),600,1 end

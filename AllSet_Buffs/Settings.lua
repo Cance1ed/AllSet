@@ -105,7 +105,7 @@ end
 
 local switches={
     {"bar","显示可点击的增益条",true},
-    {"combatAlerts","战斗提醒 · 职业和团队缺失",true},
+    {"combatAlerts","战斗中保留增益提醒（只读）",true},
     {"buffMinutes","右上角小时转分钟  ·  2h → 120m",false},
     {"always","平时也显示已生效的增益",false},
     {"stockOnly","只提醒背包中有的物品",false},
@@ -132,10 +132,22 @@ end
 local function status(r)
     if B.Mutes()[r.key] then return "|cff9aabbc已忽略|r" end
     if not r.enabled then return "|cff9aabbc未追踪|r" end
+    if r.key=="tent" then
+        if r.state=="camping" then return "|cff60e4b4休息中|r" end
+        if r.state=="rested" then return "|cff60e4b4已达标|r" end
+        if r.state=="locked" then return r.recheck and B.Time(r.recheck).." 后可领" or "已领取" end
+        if r.state=="unavailable" then return "暂不适用" end
+        if r.state=="missing" then
+            if r.toyRemaining then return "玩具冷却" end
+            if not r.toy then return "用小队帐篷" end
+            return r.nearFire and "|cff60e4b4可搭建|r" or "需营火"
+        end
+    end
     if r.state=="cooldown" then return "冷却 "..B.Time(r.cooldown) end
     if r.state=="partial" then return "|cffffcf64待叠层|r" end
     if r.state=="unavailable" then return r.count==0 and "未携带" or "仅野外" end
     if r.state=="quick" then return r.count>0 and "Alt 快捷" or "|cffec967b缺货|r" end
+    if r.state=="sleeping" then return "睡眠中" end
     if r.state=="eating" then return "进食中" end
     if r.state=="unknown" then return "暂不可读" end
     if r.state=="soon" then return "|cffffb343"..B.Time(r.remaining).." 到期|r" end
@@ -417,7 +429,7 @@ function B.RefreshSettings()
     c.custom:SetShown(tab=="自定义")
     c.hint:SetText(tab=="战斗" and "有库存时加入战斗 Alt 栏，实际可用性和冷却以游戏为准。"
         or tab=="团队" and "悬停查看队友覆盖情况，左键仅为自己施放已学技能。"
-        or levelMode and ("睡袋仅在野外提醒，未满 3 层或剩余 %d 分钟内显示。"):format(c.threshold.current)
+        or levelMode and ("野外睡袋未满 3 层或剩余 %d 分钟时提醒。睡觉、进食时显示倒计时。"):format(c.threshold.current)
         or "修改只影响本套餐的提醒，背包缺货时优先使用同类替代品。")
     c.foot:SetText(tab=="自定义" and "填写生效后的增益 ID，物品 ID 留空可仅追踪。" or "左键使用 · 右键换选 · 中键暂时忽略至重载")
     for i,b in ipairs(c.tabs) do b:SetKind(tab==tabs[i] and "primary" or "subtle") end
@@ -435,7 +447,9 @@ function B.RefreshSettings()
             row.icon:SetDesaturated(not r.enabled)
             row.name:SetText(B.Name(r))
             local detail=r.item and (" · 背包 "..r.count) or ""
-            if r.key=="sleepingBag" then
+            if r.key=="tent" and r.restedPercent then
+                detail=(" · 休息经验 %d%% / 20%%"):format(r.restedPercent)
+            elseif r.key=="sleepingBag" then
                 detail=(" · %d/3 层"):format(r.stacks)..(r.remaining and (" · "..B.Time(r.remaining)) or "")
             end
             if tab=="团队" and not InCombatLockdown() then
@@ -444,7 +458,7 @@ function B.RefreshSettings()
             end
             row.desc:SetText((r.custom and ("增益 #"..r.custom) or r.label)..detail..(r.manual and " · 自选" or ""))
             row.state:SetText(status(r))
-            row.change.label:SetText(r.custom and "删除" or r.key=="sleepingBag" and "设置" or "换选")
+            row.change.label:SetText(r.custom and "删除" or (r.key=="sleepingBag" or r.key=="tent") and "设置" or "换选")
             row.toggle:SetChecked(r.enabled,false)
             row.toggle:SetShown(not r.custom and not muted[r.key])
             row.restore:SetShown(muted[r.key]==true)

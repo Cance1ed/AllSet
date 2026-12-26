@@ -453,6 +453,7 @@ end
 
 function G.AddLevelingAlchemy(lists, chosen, overview, profile, level, class, bag)
     local getCount = bag and bag.count or (C_Item and C_Item.GetItemCount) or (C_Container and C_Container.GetItemCount) or GetItemCount
+    if bag and bag.shopping then getCount = nil end
     local spec = bag and bag.spec or G.GetActiveGearSpec()
     local allowed, alternatives = Audience(profile, class, spec)
     local pickKey = (spec and spec.class == class and spec.key or class or "?") .. "/" .. profile
@@ -467,7 +468,7 @@ function G.AddLevelingAlchemy(lists, chosen, overview, profile, level, class, ba
         if auto or alternatives[group.audience] or group.audience == "armor" then
             local list = lists[group.purpose]
             for _, def in ipairs(group.items) do
-                if def.estLv <= level and (not bag or bag.count(def.id)>0) then
+                if def.estLv <= level and (not bag or bag.shopping or bag.count(def.id)>0) then
                     local entry = Candidate(group, def, getCount,bag)
                     if cap <= 0 or entry.price <= cap then
                         list[#list + 1] = entry

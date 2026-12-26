@@ -187,7 +187,13 @@ function B.Roster()
 end
 
 local function bagAvailable()
-    return B.Level()<60 and B.Zone()=="none" and not (IsResting and IsResting())
+    return B.Level()<60 and B.Zone()=="none"
+end
+
+function B.TentRegion()
+    local region=GetCurrentRegion and GetCurrentRegion()
+    if region and region~=0 then return region==5 end
+    return GetLocale and GetLocale()=="zhCN"
 end
 
 function B.Plan()
@@ -206,6 +212,12 @@ function B.Plan()
             manual=choices[bag.key]~=nil,enabled=choices[bag.key]~=false}
         catalog[#catalog+1]=r
         if r.enabled and n>0 and bagAvailable() then out[#out+1]=r end
+        if B.TentRegion() then
+            local tent=B.tent
+            local reminder={key=tent.key,label=tent.label,group=tent,default=true,enabled=choices[tent.key]~=false}
+            catalog[#catalog+1]=reminder
+            if reminder.enabled then out[#out+1]=reminder end
+        end
     end
     local function spellRow(g)
         if g.key=="blessing" and class=="PALADIN" and B.Blessings then return end
@@ -289,9 +301,109 @@ local function accessible(v)
     return type(v)~="table" or not canaccesstable or canaccesstable(v)
 end
 
+-- Boosted Rest is normally a debuff on CN. Do not mix other debuffs into
+-- the helpful aura map, or infer eligibility from a restricted scan.
+local function tentLockout(scan)
+    local id=B.tent.lockout
+    if scan[id]~=nil then return scan[id] end
+    if scan.restricted then return nil,true end
+    if not scan.checked then return nil,scan.unknown end
+    local get=C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+    if not get and not UnitDebuff then return nil,true end
+    local unknown=scan.unknown
+    for i=1,40 do
+        local spell,expires
+        if get then
+            local ok,a=pcall(get,"player",i,"HARMFUL")
+            if not ok or not accessible(a) then return nil,true end
+            if not a then break end
+            spell,expires=a.spellId,a.expirationTime
+        else
+            local ok,name,_,_,_,_,t,_,_,_,sid=pcall(UnitDebuff,"player",i)
+            if not ok or not accessible(name) then return nil,true end
+            if not name then break end
+            spell,expires=sid,t
+        end
+        if not accessible(spell) then unknown=true
+        elseif spell==id then return accessible(expires) and type(expires)=="number" and expires or 0 end
+    end
+    return nil,unknown
+end
+
+local function tentCooldown(now)
+    local read=(C_Container and C_Container.GetItemCooldown) or (C_Item and C_Item.GetItemCooldown) or GetItemCooldown
+    local function remaining(ok,start,duration)
+        if not ok or not accessible(start) then return end
+        if type(start)=="table" then start,duration=start.startTime,start.duration end
+        if accessible(start) and accessible(duration) and type(start)=="number" and type(duration)=="number" then
+            return math.max(0,start+duration-now)
+        end
+    end
+    local itemCD,spellCD
+    if read then itemCD=remaining(pcall(read,B.tent.id)) end
+    if C_Spell and C_Spell.GetSpellCooldown then
+        spellCD=remaining(pcall(C_Spell.GetSpellCooldown,B.tent.spell))
+    end
+    return math.max(itemCD or 0,spellCD or 0)
+end
+
+local byID
+local function evaluateTent(row,auras,now)
+    local zone=B.Zone()
+    if B.Level()>=60 or B.Mode()~="level" or zone=="raid" or zone=="arena" or zone=="pvp"
+        or (IsInRaid and IsInRaid()) then
+        row.state="unavailable"
+        return
+    end
+    row.state="unknown"
+    if not UnitXPMax or not GetXPExhaustion then return end
+    local maxXP,rested=UnitXPMax("player"),GetXPExhaustion()
+    if not accessible(maxXP) or type(maxXP)~="number" or maxXP<=0 or not accessible(rested) then return end
+    if rested==nil then rested=0 end -- the client returns nil for an empty pool
+    if type(rested)~="number" or rested<0 then return end
+    row.restedPercent=math.floor(100*rested/maxXP)
+    if rested*5>=maxXP then row.state="rested";return end
+    local expires,unknown=tentLockout(auras)
+    if unknown then return end
+    if expires and (expires==0 or expires>now) then
+        row.state="locked"
+        row.recheck=expires>now and expires-now or nil
+        row.readyAt=expires>now and expires or nil
+        return
+    end
+    row.state="missing"
+    row.nearFire=auras[B.tent.nearby]~=nil
+    if InCombatLockdown() then return end
+    -- The normal and crafting variants of Welcoming Campfire are timed.
+    -- Nearby smoke, the toy cooldown and Camp Benefits are not rest timers.
+    for _,id in ipairs(B.tent.resting) do
+        if not auras[id] and auras.checked then byID(auras,id) end
+        local finish=auras[id]
+        if finish and finish>now then
+            row.nearFire,row.state,row.progressEnd=true,"camping",finish
+            return
+        end
+    end
+    local has=PlayerHasToy or (C_ToyBox and C_ToyBox.PlayerHasToy)
+    if has and has(B.tent.id) then
+        local left=tentCooldown(now)
+        if left>0 then
+            -- A party member can still provide the tent during our toy cooldown.
+            row.toyRemaining,row.recheck,row.readyAt=left,left,now+left
+        else
+            row.toy=B.tent.id
+        end
+    end
+end
+
 local function evaluateBag(row,auras,now)
     row.stacks=math.min(3,auras.bagStacks or (row.expires and 1 or 0))
-    if row.count==0 or not bagAvailable() then row.state="unavailable";return end
+    if not bagAvailable() then row.state="unavailable";return end
+    if auras.sleepEnd and row.stacks<3 then
+        row.state,row.progressEnd="sleeping",auras.sleepEnd
+        return
+    end
+    if row.count==0 or (IsResting and IsResting()) then row.state="unavailable";return end
     if row.state=="unknown" or auras.bagUnknown then row.state="unknown";return end
     local read=(C_Container and C_Container.GetItemCooldown) or GetItemCooldown
     if not read then row.state="unknown";return end
@@ -302,7 +414,7 @@ local function evaluateBag(row,auras,now)
     if duration>0 and left>0 then
         row.cooldown=left
         row.state="cooldown"
-    elseif enabled==0 or enabled==false then row.state="unavailable"
+    elseif (enabled==0 or enabled==false) and not InCombatLockdown() then row.state="unavailable"
     elseif not row.expires then row.state="missing"
     elseif row.stacks<3 then row.state="partial" end
     -- At three stacks keep the same expiry state as other leveling buffs.
@@ -322,9 +434,26 @@ function B.AuraIDs(r)
     return (r.manual and B.selectedEffects[r.spell]) or r.group.auras
 end
 
+local function rememberAura(scan,id,t,stacks,instance,duration,icon)
+    scan[id]=accessible(t) and type(t)=="number" and t or 0
+    if id==B.sleepingBag.auras[1] then
+        if accessible(stacks) then scan.bagStacks=math.max(1,tonumber(stacks) or 1)
+        else scan.bagUnknown=true end
+    elseif id==B.sleepingBag.tracking[1] or id==B.sleepingBag.tracking[2] then
+        if accessible(instance) then scan.sleepInstance=instance end
+    elseif B.eating[id] and scan[id]>0 then
+        local length=accessible(duration) and type(duration)=="number" and duration>0 and duration or B.eating[id]
+        local finish=scan[id]-math.max(0,length-10)
+        if not scan.mealEnd or finish>scan.mealEnd then
+            scan.mealID,scan.mealEnd=id,finish
+            scan.mealIcon=accessible(icon) and icon or nil
+        end
+    end
+end
+
 -- An unrelated hidden aura can make an indexed scan incomplete. Ask the
 -- client only for the public spell IDs in the affected reminder family.
-local function byID(scan, id)
+byID=function(scan, id)
     if scan[id]~=nil then return true end
     if scan.checked[id]~=nil then return scan.checked[id] end
     scan.checked[id]=false
@@ -343,8 +472,7 @@ local function byID(scan, id)
     if not ok or not accessible(a) then return false end
     if a then
         if type(a)~="table" then return false end
-        local t=a.expirationTime
-        scan[id]=accessible(t) and type(t)=="number" and t or 0
+        rememberAura(scan,id,a.expirationTime,a.applications,a.auraInstanceID,a.duration,a.icon)
     end
     scan.checked[id]=true
     return true
@@ -354,7 +482,7 @@ local function playerExpiration(r,scan,now)
     local ids=B.AuraIDs(r)
     local t=expires(ids,scan,now)
     if t or not scan.unknown then return t,false end
-    if not scan.checked or not ids or r.group.quick or r.group.noCombat then return nil,true end
+    if not scan.checked or not ids or r.group.quick then return nil,true end
     local uncertain=false
     for _,id in ipairs(ids) do
         if not byID(scan,id) then uncertain=true end
@@ -362,8 +490,30 @@ local function playerExpiration(r,scan,now)
     return expires(ids,scan,now),uncertain
 end
 
+local function mealProgress(rows,food,scan,now)
+    local id,finish=scan.mealID,scan.mealEnd
+    if not id and not scan.checked then
+        -- Compact, ID-only aura snapshots.
+        for spell,t in pairs(scan) do
+            if B.eating[spell] and t>now then
+                id,finish=spell,t-B.eating[spell]+10
+                break
+            end
+        end
+    end
+    if not finish or finish<=now or InCombatLockdown() or UnitIsDeadOrGhost("player") then return end
+    if not food then
+        -- Consuming the last serving can remove it from the new bag plan.
+        if B.Profile().food==false or (B.Mutes() or {}).food then return end
+        food={key="food",label="进食",iconSpell=id,enabled=true,
+            group={category="消耗品",noCombatAction=true}}
+        rows[#rows+1]=food
+    end
+    food.state,food.progressEnd,food.progressIcon="eating",finish,scan.mealIcon
+end
+
 function B.Evaluate(plan, auras, enchants, now)
-    local rows, threshold = {}, B.Threshold()
+    local rows, threshold, food = {}, B.Threshold()
     for _,entry in ipairs(plan) do
         local row = {}
         for k,v in pairs(entry) do row[k] = v end
@@ -384,14 +534,12 @@ function B.Evaluate(plan, auras, enchants, now)
         if not untilTime and ((row.slot and enchants[row.slot] and enchants[row.slot].unknown)
             or uncertain) then row.state="unknown" end
         if row.group.quick then row.state="quick" end
-        if row.key=="sleepingBag" then evaluateBag(row,auras,now) end
-        if row.key=="food" then
-            for id,t in pairs(auras) do
-                if B.eating[id] and t>now then row.state="eating";row.remaining=t-now;break end
-            end
-        end
+        if row.key=="sleepingBag" then evaluateBag(row,auras,now)
+        elseif row.key=="tent" then evaluateTent(row,auras,now) end
+        if row.key=="food" then food=row end
         rows[#rows+1] = row
     end
+    mealProgress(rows,food,auras,now)
     return rows
 end
 
@@ -402,15 +550,18 @@ end
 function B.Visible(rows, combat, dead, watched)
     local c, visible=B.Options(),{}
     for _,r in ipairs(rows) do
-        -- Class and raid buffs must also warn if already missing at pull.
-        -- A consumable that was never used is not a combat warning.
+        -- Track the pre-pull list plus any effects seen during combat.
+        local tracked=watched and watched[r.key]
         local show = r.state=="soon" or (r.state=="missing" and
-            (not combat or dead or B.CombatBuff(r) or (watched and watched[r.key])))
+            (not combat or dead or B.CombatBuff(r) or tracked))
+        if c.always and r.state=="active" and (not combat or tracked) and not dead then show=true end
         if r.key=="sleepingBag" then
-            show=not combat and not dead and (show or r.state=="partial" or (c.always and r.state=="cooldown"))
+            show=not dead and (show or r.state=="partial" or (c.always and r.state=="cooldown"))
+        elseif r.key=="tent" then
+            show=not dead and show
         end
-        if (show or (c.always and r.state=="active" and not combat and not dead))
-            and not (c.stockOnly and r.item and r.count==0) then
+        local outOfStock=c.stockOnly and r.item and r.count==0
+        if (r.progressEnd and not dead) or (show and not outOfStock) then
             visible[#visible+1]=r
         end
     end
@@ -431,28 +582,63 @@ function B.ReadAuras(unit)
     end
     local get=C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
     for i=1,128 do
-        local id,expiration,name,stacks
+        local id,expiration,name,stacks,instance,duration,icon
         if get then
             local ok,a=pcall(get,unit,i,"HELPFUL")
             if not ok or not accessible(a) then found.unknown=true; break end
             if not a then break end
             id,expiration,stacks=a.spellId,a.expirationTime,a.applications
+            instance,duration,icon=a.auraInstanceID,a.duration,a.icon
         elseif UnitBuff then
             local _
-            name,_,stacks,_,_,expiration,_,_,_,id=UnitBuff(unit,i)
+            name,icon,stacks,_,duration,expiration,_,_,_,id=UnitBuff(unit,i)
             if not accessible(name) then found.unknown=true; break end
             if not name then break end
         else found.unknown=true; break end
         if accessible(id) and type(id)=="number" then
             -- The ID itself confirms presence even if its timer is private.
-            found[id]=accessible(expiration) and type(expiration)=="number" and expiration or 0
-            if id==B.sleepingBag.auras[1] then
-                if accessible(stacks) then found.bagStacks=math.max(1,tonumber(stacks) or 1)
-                else found.bagUnknown=true end
-            end
+            rememberAura(found,id,expiration,stacks,instance,duration,icon)
         else found.unknown=true end
     end
     return found
+end
+
+-- Resting in a city is not sleeping. The tracking aura is indefinite, so
+-- time each minute from entry or an observed change in Well-Rested stacks.
+local sleep,unrolled
+function B.ResetSleep(castTime)
+    sleep,unrolled=nil,castTime
+end
+local function trackSleep(scan,now)
+    if B.Mode()~="level" or not bagAvailable() or InCombatLockdown() or UnitIsDeadOrGhost("player") then
+        B.ResetSleep()
+        return
+    end
+    local tracking=B.sleepingBag.tracking
+    if not scan[tracking[1]] and not scan[tracking[2]] and not scan.restricted then
+        -- Some clients omit passive tracking auras from the indexed list.
+        if not byID(scan,tracking[1]) or not scan[tracking[1]] then byID(scan,tracking[2]) end
+    end
+    local tracked=scan[tracking[1]] or scan[tracking[2]]
+    if not tracked then
+        -- If the passive aura is not exposed, only accept rest immediately
+        -- after our own successful unroll. Never time an ordinary inn visit.
+        local fallback=sleep and sleep.fallback
+        if not (IsResting and IsResting()) or not (fallback or (unrolled and now-unrolled<=5)) then
+            sleep=nil
+            return
+        end
+    end
+    byID(scan,B.sleepingBag.auras[1])
+    local stacks=scan.bagStacks or 0
+    if stacks>=3 or scan.bagUnknown then B.ResetSleep();return end
+    if not sleep or sleep.stacks~=stacks or (sleep.instance and scan.sleepInstance and sleep.instance~=scan.sleepInstance) then
+        sleep={stacks=stacks,ends=now+60}
+    end
+    unrolled=nil
+    sleep.instance=scan.sleepInstance or sleep.instance
+    sleep.fallback=not tracked
+    scan.sleepEnd=sleep.ends
 end
 
 local function storeEnchant(hand,active,id,ms,now)
@@ -480,7 +666,9 @@ function B.Snapshot(now)
         storeEnchant(hands[16],m,mi,mt,now)
         storeEnchant(hands[17],o,oi,ot,now)
     else hands[16].unknown=true; hands[17].unknown=true end
-    return B.ReadAuras("player"),hands
+    local scan=B.ReadAuras("player")
+    trackSleep(scan,now)
+    return scan,hands
 end
 
 -- Read teammates only on the team page or a tooltip. Reuse one roster

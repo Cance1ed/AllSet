@@ -55,7 +55,7 @@ fight=true
 trigger("PLAYER_REGEN_DISABLED")
 assert(find("thorns") and find("thorns").state=="missing","missing Thorns must survive combat entry")
 assert(find("fort") and not find("fort").spell,"missing teammate-provided Fortitude")
-assert(not find("agi") and not find("food") and not find("quick13446"),"no pre-pull consumables or instant items")
+assert(find("agi") and find("food") and not find("quick13446"),"retain visible consumables, not Alt-only actions")
 current={aura(467,now+700),aura(21564,now+700),aura(17538,now+600),aura(1250948,now+25)}
 trigger("UNIT_AURA","player")
 assert(not find("thorns") and not find("fort") and not find("agi") and find("mp5").state=="soon")
@@ -64,7 +64,7 @@ trigger("UNIT_AURA","player")
 assert(find("thorns").state=="soon" and find("agi") and find("mp5"))
 now=now+6
 trigger("UNIT_AURA","player")
-assert(find("thorns").state=="missing" and not find("food"))
+assert(find("thorns").state=="missing" and find("food"))
 dead=true;trigger("PLAYER_DEAD")
 assert(find("food") and not find("quick13446"))
 dead,fight=false,false;trigger("PLAYER_REGEN_ENABLED")
@@ -129,6 +129,25 @@ B.SetChoice("thorns",false)
 fight=true;trigger("PLAYER_REGEN_DISABLED")
 assert(not find("thorns") and find("fort"),"disabled spells must remain disabled")
 fight=false;trigger("PLAYER_REGEN_ENABLED")
+
+-- The first combat event can precede the lockdown flag. Keep the read-only
+-- monitor through the next aura event and let the next real buff clear it.
+B.DB().bar=true
+B.ApplyEnabled()
+local wasCombat
+local render=B.Render
+function B.Render(rows,visible,combat,...) wasCombat=combat;render(rows,visible,combat,...) end
+trigger("PLAYER_REGEN_DISABLED")
+assert(wasCombat and find("food") and find("agi"))
+fight=true;alt=true
+trigger("MODIFIER_STATE_CHANGED","LALT")
+assert(find("food") and find("agi") and not find("quick13446"))
+current={aura(1249523,now+900)}
+trigger("UNIT_AURA","player")
+assert(not find("food") and find("agi"))
+current={};fight=false;alt=false;trigger("PLAYER_REGEN_ENABLED")
+assert(not wasCombat and find("food"))
+B.Render=render
 B.SetChoice("thorns",nil)
 B.Options().team=false
 B.Invalidate()

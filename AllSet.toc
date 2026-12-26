@@ -4,7 +4,7 @@
 ## Category: All Set
 ## IconTexture: Interface\Icons\INV_Chest_Chain_04
 ## Notes: 核心、购物清单与模块管理。输入 /prep settings 设置当前角色。
-## Version: 2.5.21
+## Version: 2.5.22
 ## X-Curse-Project-ID: 1855608
 ## OptionalDeps: Auctionator, EllesmereUI, Syndicator, HandyNotes
 ## SavedVariables: AllSetGlobalDB, AllSetWardrobeDB, AllSetInstanceDB
@@ -20,6 +20,7 @@ SupplyPlan.lua
 Scan.lua
 UIKit.lua
 Window.lua
+AuctionSuggestions.lua
 Tab_Settings.lua
 Tab_Cart.lua
 Modules\Workshop\Core.lua

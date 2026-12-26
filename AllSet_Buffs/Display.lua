@@ -6,6 +6,7 @@ local question="Interface\\Icons\\INV_Misc_QuestionMark"
 -- Secure actions never run from an event or timer. Clear every old target
 -- before reusing the cell for another item, spell or information-only icon.
 local function blocked(r)
+    if r.progressEnd then return true end
     return r.key=="sleepingBag" and (r.state=="cooldown" or r.state=="active" or r.state=="unavailable" or r.state=="unknown")
 end
 function B.Bind(button,r)
@@ -14,13 +15,16 @@ function B.Bind(button,r)
     button:SetAttribute("type1",nil)
     button:SetAttribute("unit",r.unit or ((r.spell or (r.item and not r.slot)) and "player" or nil))
     button:SetAttribute("spell1",r.spell)
+    button:SetAttribute("toy1",r.toy)
     button:SetAttribute("item1",r.item and ("item:"..r.item) or nil)
     button:SetAttribute("target-slot1",r.item and r.slot or nil)
-    button:SetAttribute("type1",r.spell and "spell" or (r.item and "item" or nil))
+    button:SetAttribute("type1",r.toy and "toy" or r.spell and "spell" or r.item and "item" or nil)
     return true
 end
 
 function B.Icon(r)
+    if r.key=="tent" then return B.tent.icon end
+    if r.progressIcon and not r.item then return r.progressIcon end
     if r.item then
         if C_Item.GetItemIconByID then return C_Item.GetItemIconByID(r.item) or question end
         return select(5,C_Item.GetItemInfoInstant(r.item)) or question
@@ -31,6 +35,7 @@ function B.Icon(r)
 end
 
 function B.Name(r)
+    if r.key=="tent" then return B.tent.name end
     if r.key=="sleepingBag" then return r.label end
     local def=r.item and B.ItemDef(r.item)
     if def then return def.name end
@@ -44,6 +49,29 @@ function B.Time(seconds)
     if not seconds then return "" end
     if seconds>=60 then return math.ceil(seconds/60).."m" end
     return math.max(1,math.ceil(seconds)).."s"
+end
+local function progressText(finish)
+    local left=math.ceil(finish-GetTime())
+    return left>0 and left.."s" or "…"
+end
+
+-- Refresh the label only. Aura changes and completion go through Events.lua.
+local function stopProgress(cell)
+    if cell.tick then cell.tick:Cancel();cell.tick=nil end
+end
+local function tickProgress(cell)
+    stopProgress(cell)
+    local finish=cell.row and cell.row.progressEnd
+    if not finish or not C_Timer or not C_Timer.NewTimer then return end
+    local left=finish-GetTime()
+    if left<=0 then return end
+    local delay=math.max(.05,left-math.ceil(left)+1+.01)
+    cell.tick=C_Timer.NewTimer(delay,function()
+        cell.tick=nil
+        if not cell.row or cell.row.progressEnd~=finish or InCombatLockdown() then return end
+        cell.timer:SetText(progressText(finish))
+        tickProgress(cell)
+    end)
 end
 local function itemName(id)
     local def=B.ItemDef(id)
@@ -80,6 +108,37 @@ function B.Tip(cell,r,settings)
     if not r then return end
     local t=GameTooltip
     t:SetOwner(cell,"ANCHOR_RIGHT")
+    if r.key=="tent" then
+        t:SetText(B.tent.name,1,.85,.46)
+        if r.restedPercent then
+            t:AddLine(("休息经验占本级所需经验的 %d%% · 目标 20%%"):format(r.restedPercent),.64,.9,1)
+        end
+        if r.state=="camping" then
+            t:AddLine("营火旁休息中 · 剩余 "..progressText(r.progressEnd),.54,1,.84)
+            t:AddLine("请确认附近有你或小队成员搭建的探险帐篷。休息结束后会检查实际领取情况。",.85,.9,1,true)
+            if not settings then t:AddLine("休息期间暂停使用玩具。",.7,.83,.94) end
+        elseif r.state=="rested" then
+            t:AddLine("休息经验已足够，暂时无需补充。",.5,1,.77)
+        elseif r.state=="locked" then
+            t:AddLine(r.readyAt and ("强化休息 · "..B.Time(r.readyAt-GetTime()).." 后可再次领取") or "强化休息期间无法重复领取。",1,.8,.4)
+        elseif r.state=="unavailable" then
+            t:AddLine("仅限未满级的单人或小队角色，团队中无法领取。",1,.8,.4,true)
+        elseif r.state=="unknown" then
+            t:AddLine("暂时无法确认休息经验或领取限制。",.8,.85,.9)
+        else
+            if r.toyRemaining then t:AddLine("帐篷玩具冷却 "..B.Time(r.readyAt-GetTime()),1,.8,.4) end
+            if r.toy then
+                t:AddLine(r.nearFire and "附近有营火，可搭建帐篷。" or "请先靠近营火。",.52,1,.8)
+                if not settings then t:AddLine("左键使用帐篷玩具",.52,1,.8) end
+            else
+                t:AddLine("可加入帐篷主人的小队，借用队友的探险帐篷。",.85,.9,1,true)
+            end
+            t:AddLine("在附近坐下休息 1 分钟，最多补至 20%。与普通帐篷不叠加。",.85,.9,1,true)
+        end
+        if not settings then t:AddLine("右键设置 · 中键暂时忽略至重载",.64,.72,.85) end
+        t:Show()
+        return
+    end
     if r.bless then
         t:SetText(r.label.."祝福",1,.84,.32)
         t:AddLine(("已覆盖 %d / %d · 待补 %d"):format(r.ready,r.total,r.count),.72,.89,1)
@@ -116,7 +175,9 @@ function B.Tip(cell,r,settings)
             if #alternatives>0 then t:AddLine("背包可选 "..table.concat(alternatives,"、"),.66,.86,1,true) end
         end
     end
-    if r.state=="missing" then t:AddLine("尚未获得此增益",1,.65,.32)
+    if r.progressEnd then
+        t:AddLine((r.state=="sleeping" and "距离下一层 " or "距离饱食 ")..progressText(r.progressEnd),.54,1,.84)
+    elseif r.state=="missing" then t:AddLine("尚未获得此增益",1,.65,.32)
     elseif r.remaining then t:AddLine("剩余 "..B.Time(r.remaining),1,.83,.4) end
     if r.group.team and not InCombatLockdown() then
         local total,missing=B.Coverage(r.group)
@@ -126,7 +187,8 @@ function B.Tip(cell,r,settings)
         end
     end
     if not settings then
-        if r.spell then t:AddLine("左键为自己施放",.6,1,.8)
+        if r.progressEnd then t:AddLine("计时中，已暂停使用。",.7,.83,.94)
+        elseif r.spell then t:AddLine("左键为自己施放",.6,1,.8)
         elseif r.item and r.count>0 and not blocked(r) then t:AddLine("左键使用"..(r.slot==17 and "到副手" or r.slot==16 and "到主手" or ""),.6,1,.8)
         elseif not r.item then t:AddLine(r.custom and "仅追踪" or "需队友施放",.88,.8,.6) end
         if not InCombatLockdown() then t:AddLine("右键换选 · 中键暂时忽略至重载",.64,.72,.85) end
@@ -248,24 +310,36 @@ local function cellFor(holder,index,secure)
 end
 
 local function paint(cell,r,cfg)
-    local empty=r.cooldown~=nil or (r.item and r.count==0)
+    local empty=not r.progressEnd and (r.cooldown~=nil or (r.item and r.count==0))
     local soon=r.state=="soon" or r.state=="partial"
     local a,b,c
-    if soon then a,b,c=1,.57,.14
+    if r.progressEnd then a,b,c=.28,.94,.81
+    elseif soon then a,b,c=1,.57,.14
     elseif empty then a,b,c=.47,.47,.52
     elseif r.state=="active" then a,b,c=.24,.76,.52
     elseif r.state~="missing" then a,b,c=UI.Accent() end
     cell.missing=r.state=="missing"
     B.PaintEdge(cell,cfg,cell.missing,false,a,b,c)
     cell.icon:SetTexture(B.Icon(r))
-    cell.icon:SetDesaturated(empty or (r.state=="missing" and not r.item and not r.spell) or false)
-    cell.shade:SetColorTexture(0,0,0,empty and .48 or r.remaining and .28 or .04)
-    cell.stock:SetText(r.stacks and (r.stacks.."/3") or r.item and tostring(r.count) or "")
+    cell.icon:SetDesaturated(empty or (r.state=="missing" and not r.item and not r.spell and not r.toy) or false)
+    cell.shade:SetColorTexture(0,0,0,empty and .48 or (r.progressEnd or r.remaining) and .28 or .04)
+    local stock=""
+    if r.restedPercent then stock=r.restedPercent.."%"
+    elseif r.stacks and r.state~="unknown" then stock=r.stacks.."/3"
+    elseif not r.stacks and not r.progressEnd and r.item then stock=tostring(r.count) end
+    cell.stock:SetText(stock)
     cell.stock:SetTextColor(1,empty and .42 or 1,empty and .33 or 1)
-    cell.timer:SetText(B.Time(r.cooldown or r.remaining))
+    local lift=r.progressEnd and (r.stacks or r.restedPercent) and true or false
+    if lift~=cell.lift and (lift or cell.lift) then
+        cell.timer:SetPoint("CENTER",0,lift and 6 or 2)
+        cell.stock:SetPoint("BOTTOMRIGHT",-3,lift and 1 or 3)
+        cell.lift=lift
+    end
+    cell.timer:SetText(r.state=="unknown" and "?" or r.progressEnd and progressText(r.progressEnd) or B.Time(r.cooldown or r.remaining))
     cell.timer:SetTextColor(1,soon and .78 or 1,soon and .23 or 1)
     cell.hand:SetText(r.slot==16 and "主" or r.slot==17 and "副" or "")
-    cell.caption:SetText(cfg.labels and (r.key=="sleepingBag" and "睡袋" or r.label) or "")
+    local caption=r.state=="camping" and "休息中" or r.key=="sleepingBag" and "睡袋" or r.state=="eating" and "进食" or r.label
+    cell.caption:SetText(cfg.labels and caption or "")
     if r.bless then
         cell.icon:SetDesaturated(not r.unit)
         cell.stock:SetText(r.count)
@@ -319,18 +393,20 @@ local function layout(h,rows,secure)
             cell.caption:SetWidth(step)
             cell:SetPoint("CENTER",h,"CENTER",dx,offset)
         end
-        if secure and (cell.invalid or not previous or previous.item~=r.item or previous.spell~=r.spell or previous.slot~=r.slot
+        if secure and (cell.invalid or not previous or previous.item~=r.item or previous.toy~=r.toy or previous.spell~=r.spell or previous.slot~=r.slot
             or previous.unit~=r.unit or previous.guid~=r.guid
             or blocked(previous)~=blocked(r)) then
             B.Bind(cell,r)
             cell.invalid=nil
         end
         paint(cell,r,cfg)
+        if h==normal and (cell.tick or r.progressEnd) then tickProgress(cell) end
         if not previous then cell:Show() end
     end
     for index=#rows+1,#h.cells do
         local cell=h.cells[index]
         if cell.row then
+            stopProgress(cell)
             cell:Hide()
             if secure then B.Bind(cell,{}) end
             cell.row=nil
@@ -431,7 +507,7 @@ local function prepareNative(rows,cfg)
     for _,classFirst in ipairs({true,false}) do
         for _,r in ipairs(rows) do
             local ids=B.AuraIDs(r)
-            if ids and not r.slot and not r.group.noCombat and not r.group.quick and B.CombatBuff(r)==classFirst then
+            if ids and not r.slot and not r.group.quick and B.CombatBuff(r)==classFirst then
                 count=count+1
                 local ok=pcall(configure,count,r,ids,cfg)
                 if not ok and native[count] then native[count].key=nil end
@@ -462,14 +538,16 @@ local function nativeVisibility(rows,watched)
         for _,r in ipairs(rows) do
             if r.state=="unknown" and (B.CombatBuff(r) or (watched and watched[r.key])) then
                 pending=pending or {}
-                pending[r.key]=true
+                pending[r.key]=r
             end
         end
     end
     for _,v in pairs(native) do
-        local on=pending and pending[v.key] or false
+        local on=AuraContainerInbound and pending and pending[v.key]~=nil or false
+        if on then pending[v.key]=nil end
         if v.on~=on then v.view:SetAlpha(on and 1 or 0);v.on=on end
     end
+    return pending
 end
 
 function B.Render(rows,visible,combat,dead,watched)
@@ -480,12 +558,19 @@ function B.Render(rows,visible,combat,dead,watched)
     local cfg=B.DB()
     if not combat then
         prepareNative(rows,cfg)
-        place(normal,cfg);place(deck,cfg);place(alerts,cfg)
+        place(normal,cfg);place(alerts,cfg)
         layout(normal,(dead or cfg.bar==false) and {} or visible,true)
-        local actions={}
+        local actions,monitorCount={},0
         for _,r in ipairs(rows) do
-            if cfg.bar~=false and not r.group.noCombat then actions[#actions+1]=r end
+            if not r.group.quick then monitorCount=monitorCount+1 end
+            if cfg.bar~=false and not r.group.noCombatAction then actions[#actions+1]=r end
         end
+        -- Reserve the maximum height of the monitor before lockdown. The
+        -- separate Alt deck then never needs moving when effects expire.
+        local step=(cfg.size or 36)+(cfg.gap or 2)+(cfg.labels and 14 or 0)
+        local reserve=cfg.combatAlerts~=false and math.ceil(monitorCount/(cfg.columns or 8))*step or 0
+        place(deck,{x=cfg.x,y=(cfg.y or 145)-reserve})
+        deck.hasActions=#actions>0
         layout(deck,actions,true)
         local choices=P and P.Actions(P.last) or {}
         if #choices>0 then
@@ -501,22 +586,31 @@ function B.Render(rows,visible,combat,dead,watched)
         -- Timers and counts may change, never the item's identity or binding.
         local i=0
         for _,r in ipairs(rows) do
-            if not r.group.noCombat then
+            if not r.group.noCombatAction then
                 i=i+1
                 local cell=deck.cells[i]
                 if cell and cell.row and cell.row.key==r.key then
+                    if blocked(cell.row)~=blocked(r) then cell.invalid=true end
                     cell.row=r
                     paint(cell,r,cfg)
                 end
             end
         end
     end
-    local urgent=dead or (combat and cfg.combatAlerts~=false
-        and (cfg.bar==false or not (IsAltKeyDown and IsAltKeyDown())))
-    nativeVisibility(urgent and cfg.combatAlerts~=false and rows,watched)
+    local urgent=dead or (combat and cfg.combatAlerts~=false)
+    local pending=nativeVisibility(urgent and cfg.combatAlerts~=false and rows,watched)
+    if pending and next(pending) and not dead then
+        -- When neither API can report a status, keep the previously shown
+        -- icon neutral. Never treat an unreadable effect as missing.
+        for _,cell in ipairs(normal.cells) do
+            local r=cell.row and pending[cell.row.key]
+            if r then visible[#visible+1]=r end
+        end
+    end
     if urgent and #visible>0 then
         layout(alerts,visible,false)
-        alerts.note:SetText(dead and "复活后补增益" or cfg.bar==false and "增益提醒" or "增益提醒 · 按住 Alt 展开")
+        local hint=deck.hasActions and not (IsAltKeyDown and IsAltKeyDown())
+        alerts.note:SetText(dead and "复活后补增益" or hint and "增益提醒 · 按住 Alt 展开" or "")
         alerts:Show()
     else alerts:Hide() end
     if cfg.unlocked and not combat and not dead and not mover.moving then

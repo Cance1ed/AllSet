@@ -698,7 +698,7 @@ function G.SearchSingleItem(item, qty)
     local isPrepOrSupply = id and ((G.prepTrackedItemIDs and G.prepTrackedItemIDs[id]) or (G.supplyByID and G.supplyByID[id]))
     local isGear = not isPrepOrSupply and (qty == nil or item.kind == "gear" or item.kind == "wardrobe"
         or item.loc ~= nil or item.classID == 2 or item.classID == 4)
-    G.RunAuctionatorSearch({
+    return G.RunAuctionatorSearch({
         [item.name] = {
             id = id,
             baseName = locName,
@@ -1231,6 +1231,7 @@ local function RelayoutBesideAH()
         dockState.besideAH = false
         PlaceFree()
     end
+    if G.AuctionSuggestions then G.AuctionSuggestions.Place() end
 end
 
 local function FinishWindowScale(grip)
@@ -2029,6 +2030,9 @@ function G.UpdateSideButton()
     local badge = cnt > 0 and (" |c%s%d|r"):format(miss > 0 and UI.HEX.bad or UI.HEX.up, cnt) or ""
     sideBtn.label:SetText("备战" .. badge)
     sideBtn:SetKind(isOpen and "gold" or "primary")
+    if G.AuctionSuggestions and sideBtn:IsShown() then
+        G.AuctionSuggestions.Update(OpenAuctionHouse(), sideBtn, win)
+    end
 end
 
 local function EnsureSideButton()
@@ -2078,20 +2082,27 @@ end
 
 local function OnAuctionHouseHide()
     if sideBtn then sideBtn:Hide() end
+    if G.AuctionSuggestions then G.AuctionSuggestions.Hide() end
     if win and win:IsShown() and dockState.besideAH then win:Hide() end
 end
 
-local ahHooked = false
+local ahHooked = {}
 local function AttachToAuctionHouse()
-    local ah = _G.AuctionHouseFrame
+    local ah = OpenAuctionHouse() or _G.AuctionHouseFrame or _G.AuctionFrame
     if not ah then return end
-    if not ahHooked then
-        ahHooked = true
+    if not ahHooked[ah] then
+        ahHooked[ah] = true
         ah:HookScript("OnShow", OnAuctionHouseShow)
         ah:HookScript("OnHide", OnAuctionHouseHide)
         -- Re-place only when the AH or a known side neighbour moves, resizes or toggles.
         ah:HookScript("OnSizeChanged", RelayoutBesideAH)
         hooksecurefunc(ah, "SetPoint", RelayoutBesideAH)
+        hooksecurefunc(ah, "SetAlpha", function(_,alpha)
+            if issecretvalue and issecretvalue(alpha) then return end
+            if G.AuctionSuggestions and (alpha==0 or alpha==1) then
+                C_Timer.After(0,G.AuctionSuggestions.Place)
+            end
+        end)
         for _, name in ipairs(SIDE_NEIGHBOURS) do
             local f = _G[name]
             if f then
@@ -2268,9 +2279,13 @@ function G.InitUI()
     local watcher = CreateFrame("Frame")
     watcher:RegisterEvent("ADDON_LOADED")
     watcher:RegisterEvent("AUCTION_HOUSE_SHOW")
+    watcher:RegisterEvent("DISPLAY_SIZE_CHANGED")
+    watcher:RegisterEvent("UI_SCALE_CHANGED")
     watcher:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
     watcher:SetScript("OnEvent", function(_, ev, arg1)
-        if ev == "ADDON_LOADED" and arg1 == "Blizzard_AuctionHouseUI" then
+        if ev == "DISPLAY_SIZE_CHANGED" or ev == "UI_SCALE_CHANGED" then
+            if OpenAuctionHouse() then C_Timer.After(0, RelayoutBesideAH) end
+        elseif ev == "ADDON_LOADED" and arg1 == "Blizzard_AuctionHouseUI" then
             AttachToAuctionHouse()
         elseif ev == "AUCTION_HOUSE_SHOW" then
             AttachToAuctionHouse()

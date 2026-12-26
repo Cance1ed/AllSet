@@ -1455,14 +1455,26 @@ function G.FlushPendingPrep(skipGear)
     return true
 end
 
+local function PrepVisible()
+    return (AllSetWindow and AllSetWindow:IsShown())
+        or (G.AuctionSuggestions and G.AuctionSuggestions.IsOpen())
+end
+
 function SchedulePrepRefresh(rank, syncSpec, source)
     prepDirty = true
     gearDirty, specDirty = gearDirty or rank, specDirty or syncSpec
-    if refreshScheduled or not (AllSetWindow and AllSetWindow:IsShown()) or InCombatLockdown() then return end
+    if refreshScheduled or not PrepVisible() or InCombatLockdown() then return end
     refreshScheduled = true
     C_Timer.After(0.15, function()
         refreshScheduled = false
-        if AllSetWindow:IsShown() and not InCombatLockdown() and G.FlushPendingPrep() then G.RefreshUI(source) end
+        if not PrepVisible() or InCombatLockdown() then return end
+        local onlySuggestions = not (AllSetWindow and AllSetWindow:IsShown())
+        if onlySuggestions and source=="inventory" and not gearDirty and not specDirty then
+            -- The small panel reads live counts. Keep the full plan dirty until requested.
+            G.AuctionSuggestions.Refresh()
+        elseif G.FlushPendingPrep(onlySuggestions) then
+            G.RefreshUI(source)
+        end
     end)
 end
 

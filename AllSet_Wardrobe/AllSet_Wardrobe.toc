@@ -5,7 +5,7 @@
 ## Group: AllSet
 ## IconTexture: Interface\Icons\INV_Chest_Chain_04
 ## Notes: 幻化间 Beta、玩家收藏、外观数据及地图追踪。
-## Version: 2.5.21
+## Version: 2.5.22
 ## Dependencies: AllSet
 ## LoadOnDemand: 1
 

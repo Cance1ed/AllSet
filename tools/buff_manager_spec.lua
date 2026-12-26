@@ -139,7 +139,7 @@ B.ApplyEnabled()
 assert(events.UNIT_AURA and row(shown,"mageArmor") and row(shown,"agi"))
 fight=true
 trigger("PLAYER_REGEN_DISABLED")
-assert(combat and row(shown,"mageArmor") and not row(shown,"agi"))
+assert(combat and row(shown,"mageArmor") and row(shown,"agi"),"preserve existing consumable reminders")
 G.prepActivePack.itemSet={[12217]=true}
 B.PackChanged()
 trigger("BAG_UPDATE_DELAYED")
@@ -174,8 +174,14 @@ B.SetChoice("quick13446",false)
 assert(not row(read(),"quick13446"))
 B.SetChoice("quick13446",nil)
 G.prepActivePack.itemSet={[13933]=true}
-local eating=read({[1249500]=now+20})
-assert(not row(B.Visible(eating,false,false),"food"),"do not prompt for a second meal while eating")
+local eating=read({[1249500]=now+7})
+local meal=assert(row(B.Visible(eating,false,false),"food"),"show food progress")
+assert(meal.state=="eating" and meal.progressEnd==now+7)
+assert(B.Bind(button,meal) and not attributes.type1,"no second meal while eating")
+local oldMeal=row(B.Visible(read({[5005]=now+17}),false,false),"food")
+assert(oldMeal and oldMeal.progressEnd==now+6,"21 second food grants Well Fed at 10 seconds")
+assert(not row(B.Visible(read({[5005]=now+10,[19706]=now+900}),false,false),"food"))
+assert(row(B.Visible(read(),false,false),"food").state=="missing","interrupted meal")
 
 function GetNumGroupMembers() return 3 end
 function UnitExists(u) return u=="party1" or u=="party2" end
@@ -266,7 +272,7 @@ resting=false
 zone="party";assert(not bagState())
 zone="raid";assert(not bagState() and row(read(),"flask"))
 zone="none"
-assert(not row(B.Visible(read(),true,false,{sleepingBag=true}),"sleepingBag"))
+assert(row(B.Visible(read(),true,false,{sleepingBag=true}),"sleepingBag"),"sleeping bag is still monitored in combat")
 assert(not row(B.Visible(read(),false,true),"sleepingBag"))
 level=60
 assert(not bagState())
@@ -312,6 +318,76 @@ zone="none"
 
 
 
+-- CN tent experience is independent of both the bag and the basic campfire.
+do
+    local region,rested,maxXP,raid=5,nil,10000,false
+    function GetCurrentRegion() return region end
+    function UnitXPMax(u) assert(u=="player");return maxXP end
+    function GetXPExhaustion() return rested end
+    function IsInRaid() return raid end
+    local function tent(a)
+        return row(B.Visible(read(a),false,false),"tent")
+    end
+    B.Options().stockOnly=true
+    assert(tent() and not tent().toy,"CN players without the toy can still benefit from a party tent")
+    rested=1999;assert(tent(),"below 20 percent")
+    rested=2000;assert(not tent(),"at 20 percent")
+    rested=2300;B.Options().always=true;assert(not tent())
+    rested=0;maxXP=0;assert(not tent())
+    maxXP=10000
+    assert(not tent({[1229451]=now+1}),"no renewal reminder during the final minute of the lockout")
+    assert(tent({[1229741]=now+1200,[429959]=now+900}),"camp benefits and sleeping bag do not block the tent")
+    local cd=C_Container.GetItemCooldown
+    local own,remaining=true,0
+    function PlayerHasToy(id) assert(id==288185);return own end
+    C_Container.GetItemCooldown=function(id)
+        if id~=288185 then return cd(id) end
+        return now,remaining,1
+    end
+    local ready=tent({[1283391]=0})
+    assert(ready.nearFire and B.Icon(ready)==4624631 and B.Name(ready)=="资深冒险者的探险帐篷")
+    assert(ready.state=="missing" and not ready.progressEnd,"walking past a fire cannot start a timer")
+    assert(B.Bind(button,ready) and attributes.type1=="toy" and attributes.toy1==288185 and not attributes.item1)
+    local camp=tent({[1229739]=now+50})
+    assert(camp.state=="camping" and camp.progressEnd==now+50 and camp.restedPercent==0,
+        "use the remaining campfire time, even on a late first observation")
+    assert(B.Bind(button,camp) and not attributes.type1 and not attributes.toy1,"do not interrupt resting")
+    assert(tent({[1229739]=now-1}).toy==288185,"expired campfire cannot suppress an eligible reminder")
+    assert(not tent({[1229739]=0,[1229741]=now+3600}).progressEnd,"no invented timer without a readable end time")
+    assert(not tent({[1229739]=now+50,[1229451]=now+1600}),"Boosted Rest takes priority")
+    rested=2000;assert(not tent({[1229739]=now+50}))
+    rested=0
+    remaining=80
+    local crafting=tent({[1289723]=now+27})
+    assert(crafting.progressEnd==now+27 and not crafting.recheck,"toy cooldown is not the rest timer")
+    local guest=tent()
+    assert(guest and guest.toyRemaining==80 and not guest.toy,"own toy cooldown still allows a teammate's tent")
+    B.Bind(button,guest)
+    assert(not attributes.type1 and not attributes.toy1,"clear the previous toy when the cell is reused")
+    remaining,own=0,false
+    assert(tent() and not tent().toy)
+    assert(tent({[1229739]=now+20}).progressEnd==now+20,"resting at a party member's campfire")
+    local oldSpell=C_Spell
+    own=true
+    C_Spell={GetSpellCooldown=function(id)
+        assert(id==1325145)
+        return {startTime=now-5,duration=70}
+    end}
+    local shared=tent()
+    assert(shared.toyRemaining==65 and not shared.toy)
+    C_Spell=oldSpell
+    assert(not tent({restricted=true,unknown=true}),"restricted data never enables a toy action")
+    C_Container.GetItemCooldown,PlayerHasToy=cd,nil
+    region=1;assert(not tent(),"CN region only")
+    region=5;raid=true;assert(not tent())
+    raid=false;zone="raid";assert(not tent())
+    zone="none";level=60;assert(not tent())
+    level=27
+    B.Profile().tent=false;assert(not tent())
+    B.Profile().tent=nil
+    B.Options().always,B.Options().stockOnly=nil,nil
+    GetCurrentRegion,UnitXPMax,GetXPExhaustion,IsInRaid=nil,nil,nil,nil
+end
 -- Event transitions, no polling required after the bag cools down.
 local wake
 function C_Timer.NewTimer(delay,fn)
@@ -321,12 +397,115 @@ end
 AllSetDB.buffManagerEnabled=true
 C_UnitAuras.GetAuraDataByIndex=function() end
 C_Item.GetWeaponEnchantInfo=function() return {} end
+do
+    local rested,stop=0,now+90
+    function GetCurrentRegion() return 5 end
+    function UnitXPMax() return 10000 end
+    function GetXPExhaustion() return rested end
+    C_UnitAuras.GetAuraDataByIndex=function(unit,i,filter)
+        if filter=="HARMFUL" and i==1 then return {spellId=1234,expirationTime=now+1000} end
+        if filter=="HARMFUL" and i==2 and stop>now then return {spellId=1229451,expirationTime=stop} end
+    end
+    B.ApplyEnabled()
+    assert(events.UPDATE_EXHAUSTION and events.PLAYER_XP_UPDATE)
+    assert(not row(shown,"tent") and wake and wake.delay>=90 and wake.delay<91)
+    now=stop+1;wake.run()
+    assert(row(shown,"tent"),"wake without a polling loop when the lockout ends")
+    local oldGet=C_UnitAuras.GetPlayerAuraBySpellID
+    local seated={spellId=1229739,expirationTime=now+50,duration=60}
+    C_UnitAuras.GetPlayerAuraBySpellID=function(id)
+        if id==1229739 then return seated end
+    end
+    trigger("UNIT_AURA","player")
+    assert(row(shown,"tent").progressEnd==now+50 and wake.delay>=50 and wake.delay<51,
+        "read the campfire directly when absent from the indexed scan")
+    now=now+4; trigger("UPDATE_EXHAUSTION")
+    assert(row(shown,"tent").progressEnd==now+46,"XP changes must not restart the timer")
+    seated=nil;trigger("UNIT_AURA","player")
+    assert(row(shown,"tent").state=="missing" and not row(shown,"tent").progressEnd,"standing cancels progress")
+    seated={spellId=1229739,expirationTime=now+12}
+    trigger("UNIT_AURA","player")
+    now=now+12;wake.run()
+    assert(row(shown,"tent").state=="missing","the campfire alone cannot confirm tent XP")
+    seated={spellId=1229739,expirationTime=now+50}
+    trigger("UNIT_AURA","player")
+    assert(row(shown,"tent").progressEnd==now+50)
+    C_UnitAuras.GetPlayerAuraBySpellID=oldGet
+    rested=2000;trigger("UPDATE_EXHAUSTION")
+    assert(not row(shown,"tent"))
+    rested=1400;trigger("PLAYER_XP_UPDATE","player")
+    assert(row(shown,"tent").restedPercent==14)
+    fight=true;trigger("PLAYER_REGEN_DISABLED")
+    assert(row(shown,"tent"),"an existing reminder stays visible as read-only")
+    stop=now+80;trigger("UNIT_AURA","player")
+    assert(not row(shown,"tent"),"a newly acquired lockout also clears the in-combat reminder")
+    fight=false;trigger("PLAYER_REGEN_ENABLED")
+    C_UnitAuras.GetAuraDataByIndex=function() end
+    GetCurrentRegion,UnitXPMax,GetXPExhaustion=nil,nil,nil
+end
 cdStart,cdLength=now-50,80
 B.ApplyEnabled()
 assert(events.BAG_UPDATE_COOLDOWN and events.PLAYER_UPDATE_RESTING and events.ZONE_CHANGED_NEW_AREA)
 assert(wake and wake.delay>=30 and wake.delay<31 and not row(shown,"sleepingBag"))
 now=now+31;wake.run()
 assert(row(shown,"sleepingBag"))
+-- Lying down makes the player rested and starts the item cooldown. The
+-- countdown is for the next stack, not that cooldown or the two-hour aura.
+resting=true
+cdStart,cdLength=now,3600
+local sleep={spellId=1331671,auraInstanceID=91,expirationTime=0}
+local xp
+C_UnitAuras.GetAuraDataByIndex=function(_,i)
+    if i==1 then return sleep end
+    if i==2 then return xp end
+end
+local function progress(seconds,stacks)
+    trigger("UNIT_AURA","player")
+    local r=assert(row(shown,"sleepingBag"),"sleeping progress missing")
+    assert(r.state=="sleeping" and r.stacks==stacks and math.ceil(r.progressEnd-now)==seconds)
+    assert(B.Bind(button,r) and not attributes.type1,"sleep timer cannot unroll another bag")
+end
+trigger("PLAYER_UPDATE_RESTING")
+now=now+7;progress(53,0)
+now=now+53
+xp={spellId=429959,applications=1,expirationTime=now+7200}
+progress(60,1)
+now=now+11;progress(49,1)
+sleep=nil
+trigger("UNIT_AURA","player")
+assert(not row(shown,"sleepingBag"),"standing up clears the progress even while still rested")
+sleep={spellId=1331671,auraInstanceID=92,expirationTime=0}
+xp.applications=2;progress(60,2)
+xp.applications=3;trigger("UNIT_AURA","player")
+assert(not row(shown,"sleepingBag"),"no fourth stack")
+sleep,xp=nil,nil
+local public=C_UnitAuras.GetPlayerAuraBySpellID
+C_UnitAuras.GetPlayerAuraBySpellID=function(id)
+    if id==1331671 then return {spellId=id,auraInstanceID=95,expirationTime=0} end
+    if id==429959 then return {spellId=id,applications=2,expirationTime=now+7200} end
+end
+progress(60,2)
+now=now+7;progress(53,2)
+C_UnitAuras.GetPlayerAuraBySpellID=public
+C_UnitAuras.GetAuraDataByIndex=function() end
+-- Some Forever clients show the actual rest transition but no indexed
+-- tracking aura. A city rest alone must never start a new timer.
+resting=false;trigger("PLAYER_UPDATE_RESTING")
+local function cast(spell)
+    callbacks.OnEvent(frame,"UNIT_SPELLCAST_SUCCEEDED","player","cast",spell)
+end
+cast(429961)
+resting=true;trigger("PLAYER_UPDATE_RESTING")
+now=now+7;progress(53,0)
+resting=false;trigger("PLAYER_UPDATE_RESTING")
+resting=true;trigger("PLAYER_UPDATE_RESTING")
+assert(not row(shown,"sleepingBag"),"ordinary rest cannot restart an interrupted timer")
+cdStart,cdLength,resting=0,0,false
+trigger("PLAYER_UPDATE_RESTING")
+fight=true;cdEnabled=0
+trigger("PLAYER_REGEN_DISABLED")
+assert(row(shown,"sleepingBag") and row(shown,"sleepingBag").stacks==0,"in-combat usability cannot hide the 0/3 reminder")
+fight=false;cdEnabled=1;trigger("PLAYER_REGEN_ENABLED")
 local expiresAt=now+780
 C_UnitAuras.GetAuraDataByIndex=function(_,i)
     if i==1 then return {spellId=429959,applications=3,expirationTime=expiresAt} end
@@ -335,7 +514,31 @@ trigger("UNIT_AURA","player")
 assert(not row(shown,"sleepingBag") and wake.delay>=660 and wake.delay<661,"wake at two minutes left")
 now=now+wake.delay;wake.run()
 assert(row(shown,"sleepingBag").state=="soon")
+local mealEnd=now+8
+carried[21217]=nil
+C_UnitAuras.GetAuraDataByIndex=function(_,i)
+    if i==1 then return {spellId=1249507,expirationTime=mealEnd,duration=10,icon=123} end
+end
+trigger("BAG_UPDATE_DELAYED")
+assert(row(shown,"food") and row(shown,"food").progressEnd==mealEnd,"finish eating the last serving")
+assert(not row(watch,"food").item,"no stale food action")
+assert(wake.delay>=8 and wake.delay<9,"one completion timer for the actual food buff")
+local observed=now
+now=now+8
+C_UnitAuras.GetAuraDataByIndex=function(_,i)
+    if i==1 then return {spellId=1249520,expirationTime=now+900} end
+end
+wake.run()
+assert(not row(shown,"food"))
+carried[21217]=3
+C_UnitAuras.GetAuraDataByIndex=function(_,i)
+    if i==1 then return {spellId=5006,expirationTime=observed+24,duration=24} end
+end
+trigger("BAG_UPDATE_DELAYED")
+assert(row(shown,"food").progressEnd-now==2,"only two of the ten seconds remain")
 C_UnitAuras.GetAuraDataByIndex=function() end
+trigger("UNIT_AURA","player")
+assert(row(shown,"food").state=="missing" and not row(shown,"food").progressEnd)
 resting=true;trigger("PLAYER_UPDATE_RESTING")
 assert(not row(shown,"sleepingBag"))
 resting=false;trigger("PLAYER_UPDATE_RESTING")

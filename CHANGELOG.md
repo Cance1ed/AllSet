@@ -1,3 +1,25 @@
+# All Set 2.5.22
+
+## 中文
+
+- 拍卖行新增「猜你想买」。优先显示购物清单缺口，再按角色等级、职业和当前套餐推荐补给及缺失附魔所需的材料。点击可用 Auctionator 按缺口数量搜索，未启用搜索时可复制商品名。不会自动购买。
+- 推荐面板跟随「备战」按钮的样式和缩放，按角色记住展开或收起状态。空间不足时会尝试换边或临时收起。
+- 修复进战后增益提醒消失的问题。进战前显示的提醒会保留为只读图标，按住 Alt 可展开独立的快捷补给条。
+- 进食、使用睡袋和在营火旁休息时，图标显示倒计时并暂停重复使用。睡袋显示当前层数及距下一层的预计秒数。
+- 国服练级模式新增「资深冒险者的探险帐篷」提醒。休息经验不足本级的 20% 且可再次领取时显示。有玩具可点击搭建，没玩具也能查看小队帐篷提示。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Added shopping suggestions beside the Auction House. See shopping list shortages first, followed by supplies and missing enchant materials for your level, class and current pack. Click to search for the required quantity with Auctionator or copy the item name when search is unavailable. Purchases remain manual.
+- The panel matches the Prep button's theme and scale. It remembers your choice to expand or collapse, and can move to the other side or temporarily collapse when space is tight.
+- Fixed reminders disappearing on combat entry. Visible reminders stay on screen as read-only icons. Hold Alt to open a separate quick-use bar.
+- Eating, sleeping bag and campfire icons now count down and prevent repeat clicks while in progress. The sleeping bag shows current stacks and estimated time to the next stack.
+- On CN realms, leveling characters get an Adventurer's Tent reminder when rested XP is below 20% of a level and the benefit is available again. Owners can click to place the toy. Others see guidance on using a party member's tent.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.21
 
 ## 中文

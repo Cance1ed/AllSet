@@ -9,10 +9,11 @@ local function cancel()
     if timer then timer:Cancel();timer=nil end
 end
 
+local enteredCombat
 local function refresh()
     cancel()
     if not B.running then return end
-    local combat=InCombatLockdown()
+    local combat=enteredCombat or InCombatLockdown()
     local dead=UnitIsDeadOrGhost("player")
     local mode=B.Mode()
     if mode~=B.activeMode then dirty=true end
@@ -56,7 +57,12 @@ local function refresh()
         if r.expires then watched[r.key]=true end
         if combat and r.item and (dirty or (IsAltKeyDown and IsAltKeyDown())) then r.count=B.Count(r.item) end
         local left=r.cooldown or r.remaining
-        if left and not (r.group.noCombat and combat) then
+        if r.recheck then
+            delay=math.min(delay or r.recheck,r.recheck)
+        elseif r.progressEnd then
+            local wait=r.progressEnd-now
+            if wait>0 then delay=math.min(delay or wait,wait) end
+        elseif left then
             local wait=left-(r.cooldown and 0 or threshold)
             if wait<=0 or cfg.always then
                 wait=left<=60 and 1 or math.min(wait>0 and wait or 60,(left-0.01)%60+0.02)
@@ -65,6 +71,9 @@ local function refresh()
         end
     end
     local visible=B.Visible(all,combat,dead,watched)
+    if not combat and not dead and B.DB().bar~=false then
+        for _,r in ipairs(visible) do watched[r.key]=true end
+    end
     B.rows=all
     B.Render(all,visible,combat,dead,watched)
     if B.panel and B.panel:IsVisible() and not combat then B.RefreshSettings() end
@@ -97,7 +106,18 @@ function B.RefreshBlessingsSoon()
     if P then P.Clear();queue() end
 end
 
-listener:SetScript("OnEvent",function(_,event,unit)
+listener:SetScript("OnEvent",function(_,event,unit,_,spell)
+    if event=="UNIT_SPELLCAST_SUCCEEDED" then
+        if unit=="player" and not (issecretvalue and issecretvalue(spell)) and spell==B.sleepingBag.unroll then
+            B.ResetSleep(GetTime())
+            queue()
+        end
+        return
+    end
+    if event=="PLAYER_ENTERING_WORLD" or event=="ZONE_CHANGED_NEW_AREA" or event=="PLAYER_DEAD" then B.ResetSleep() end
+    -- The secure visibility driver can switch before the lockdown flag.
+    if event=="PLAYER_REGEN_DISABLED" then enteredCombat=true
+    elseif event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_ENTERING_WORLD" then enteredCombat=nil end
     if P and event=="UNIT_AURA" then
         if not InCombatLockdown() and (unit=="player" or (P.last and type(unit)=="string"
             and (unit:match("^party%d+$") or unit:match("^raid%d+$")))) then
@@ -110,6 +130,10 @@ listener:SetScript("OnEvent",function(_,event,unit)
     if event=="GROUP_ROSTER_UPDATE" or event=="PLAYER_ENTERING_WORLD" then B.ClearRoster() end
     if event=="PLAYER_LEVEL_UP" then B.newLevel=tonumber(unit) end
     if event=="PLAYER_ENTERING_WORLD" then B.newLevel=nil end
+    if event=="UPDATE_EXHAUSTION" or event=="PLAYER_XP_UPDATE" or event=="NEW_TOY_ADDED" then
+        if B.activeMode=="level" and B.Level()<60 then queue() end
+        return
+    end
     if event=="BAG_UPDATE_COOLDOWN" then
         if B.activeMode=="level" and not InCombatLockdown() then queue() end
         return
@@ -131,6 +155,7 @@ listener:SetScript("OnEvent",function(_,event,unit)
 end)
 
 function B.ApplyEnabled()
+    enteredCombat=nil
     G.ApplyBuffMinutes()
     local cfg=B.DB()
     B.running=G.IsModuleEnabled("buffs") and (cfg.bar~=false or cfg.combatAlerts~=false)
@@ -138,6 +163,7 @@ function B.ApplyEnabled()
     dirty=true
     if B.Debuffs then B.Debuffs.Apply() end
     if not B.running then
+        B.ResetSleep()
         if P then P.last=nil;P.Clear() end
         cancel()
         B.ClearRoster()
@@ -152,6 +178,14 @@ function B.ApplyEnabled()
     end
     if P and P.IsPaladin() then listener:RegisterEvent("UNIT_AURA")
     else listener:RegisterUnitEvent("UNIT_AURA","player") end
+    if B.Level()<60 then
+        listener:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED","player")
+        if B.TentRegion() then
+            listener:RegisterEvent("UPDATE_EXHAUSTION")
+            listener:RegisterEvent("PLAYER_XP_UPDATE")
+            pcall(listener.RegisterEvent,listener,"NEW_TOY_ADDED")
+        end
+    end
     pcall(listener.RegisterEvent,listener,"ADDON_RESTRICTION_STATE_CHANGED")
     for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED","PLAYER_DEAD",
         "PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_EQUIPMENT_CHANGED","BAG_UPDATE_DELAYED","GROUP_ROSTER_UPDATE",
