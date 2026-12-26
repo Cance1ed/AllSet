@@ -30,7 +30,7 @@ buff("food","饱食",{250068,250081,21023,286152,250071,250070,20452,250069,2500
 buff("flask","合剂",{13510,13511,13512,13513,274273,274274,274275,274276},
     {17626,17627,17628,17629,1293740,1293741,1293742,1293743})
 buff("drink","酒类",{21151,18284,18269,21114,227286},{25804,22790,22789,25722,20875,25037})
-buff("agi","敏捷",{13452,9187,250328},{17538,11334,1250918})
+buff("agi","敏捷",{13452,9187,250328},{17538,11334,1250918,1250985})
 buff("str","力量",{250351,9206,13453,250350,12451},{1250986,11405,17537,1250985,16323})
 buff("ap","攻强",{12820,246948,12460},{17038,16329})
 buff("melee","物伤",{247755,5206},{1245249,5665})
@@ -53,8 +53,27 @@ buff("chili","红椒",{12217},{15852})
 buff("ember","火抗",{12455},{16326})
 buff("chill","冰抗",{12457},{16325})
 buff("familiar","魔宠",{277493,277483,275069},{1302303})
-for i,label in ipairs({"防护","精神","耐力","智力","敏捷","力量"}) do
-    buff("scroll"..i,label.."卷轴",{10304+i},{({12175,12177,12178,12176,12174,12179})[i]})
+-- Forever scroll ranks, highest first: item, required level, aura, bonus.
+-- Keep the existing keys and the original rank IV raid list.
+local scrolls={
+    {"armor","保护","护甲", {10305,45,12175,240},{4421,30,8095,180},{1478,15,8094,120},{3013,1,8091,60}},
+    {"spirit","精神","精神",{10306,45,12177,15},{4424,30,8114,11},{1712,15,8113,7},{1181,1,8112,3}},
+    {"sta","耐力","耐力",  {10307,50,12178,16},{4422,35,8101,12},{1711,20,8100,8},{1180,5,8099,4}},
+    {"int","智力","智力",  {10308,50,12176,16},{4419,35,8098,12},{2290,20,8097,8},{955,5,8096,4}},
+    {"agi","敏捷","敏捷",  {10309,55,12174,17},{4425,40,8117,13},{1477,25,8116,9},{3012,10,8115,5}},
+    {"str","力量","力量",  {10310,55,12179,17},{4426,40,8120,13},{2289,25,8119,9},{954,10,8118,5}},
+}
+B.levelScrollDefs,B.scrollLevels={},{}
+local suffix={" III"," II",""}
+for i,series in ipairs(scrolls) do
+    local name=series[2].."卷轴"
+    buff("scroll"..i,name,{series[4][1]},{series[4][3]})
+    B.scrollLevels[series[4][1]]=series[4][2]
+    for j=5,7 do
+        local id,level,_,amount=unpack(series[j])
+        B.levelScrollDefs[id]={id=id,name=name..suffix[j-4],estLv=level,
+            desc=series[3].." +"..amount.."，持续30分钟",cat="other"}
+    end
 end
 
 -- An item/slot can be tracked without a local recipe or auction quote.
@@ -311,6 +330,23 @@ function B.LevelGroups()
         for _,id in ipairs(ids) do
             leveling[#leveling+1]={key="quick"..id,items={id},quick=true,label="战斗",category="战斗"}
         end
+    end
+    local function includeAuras(g,source)
+        if not source then return end
+        for _,id in ipairs(source.auras) do g.auras[#g.auras+1]=id end
+    end
+    local team={int="intellect",spirit="divineSpirit",sta="fort"}
+    for i,series in ipairs(scrolls) do
+        local key="scroll"..i
+        local g=groups[key]
+        g.scrollStat=series[1]
+        for j=5,7 do
+            local id,_,spell=unpack(series[j])
+            add(key,id,spell)
+        end
+        includeAuras(g,groups[g.scrollStat])
+        includeAuras(g,groups[team[g.scrollStat]])
+        if g.scrollStat=="sta" then g.auras[#g.auras+1]=17537 end -- Brute Force
     end
     return leveling
 end

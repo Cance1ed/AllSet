@@ -75,7 +75,7 @@ end
 B.Count = count
 
 function B.ItemDef(id)
-    return G.RAID_CONSUMABLES[id] or (G.supplyByID and G.supplyByID[id])
+    return G.RAID_CONSUMABLES[id] or (G.supplyByID and G.supplyByID[id]) or B.levelScrollDefs[id]
 end
 
 local function minLevel(def)
@@ -83,7 +83,8 @@ local function minLevel(def)
         local required=select(5,C_Item.GetItemInfo(def.id))
         if type(required)=="number" then return required end
     end
-    return def.estLv or 1
+    local leveling=def.cat=="elixir" and G.supplyByID and G.supplyByID[def.id]
+    return def.estLv or (leveling and leveling.estLv) or B.scrollLevels[def.id] or 1
 end
 
 local mealStock
@@ -195,6 +196,16 @@ local function bagAvailable()
     return B.Level()<60 and B.Zone()=="none"
 end
 
+local function wantsScroll(stat,profile,class)
+    local caster=profile=="caster_dps" or profile=="healer"
+    if stat=="sta" then return true end
+    if stat=="int" then return class~="ROGUE" and class~="WARRIOR" end
+    if stat=="spirit" then return caster end
+    if stat=="agi" then return profile and not caster end
+    if stat=="str" then return profile and not caster and profile~="ranged_agi" end
+    return profile=="tank_plate" or profile=="tank_bear"
+end
+
 function B.TentRegion()
     local region=GetCurrentRegion and GetCurrentRegion()
     if region and region~=0 then return region==5 end
@@ -216,6 +227,8 @@ function B.Plan()
     local set=levelMode and carriedSet(has) or (pack and pack.itemSet or {})
     local out, choices, catalog = {}, B.Profile(), {}
     local _,class=UnitClass("player")
+    local covered=levelMode and {}
+    local profile
     local main,off=G.RaidWeaponHands()
     local _,providers=B.Roster()
     if levelMode and B.Level()<60 then
@@ -278,6 +291,10 @@ function B.Plan()
             end
         end
         if #items==0 then return end
+        if g.scrollStat and alt and not covered[g.scrollStat] then
+            profile=profile or (G.DetectBestProfileKey and G.DetectBestProfileKey())
+            if wantsScroll(g.scrollStat,profile,class) then want=alt end
+        end
         local preferred=first or want
         local id = preferred
         if not id then id=alt or items[1]
@@ -286,7 +303,18 @@ function B.Plan()
         local r={key=g.key,label=g.label,item=id,requested=preferred,count=count(id),group=g,slot=g.slot,
             enabled=enabled,items=items,manual=choices[g.key]~=nil,default=want}
         catalog[#catalog+1]=r
-        if enabled and (not g.quick or r.count>0) then out[#out+1]=r end
+        if enabled and (not g.quick or r.count>0) then
+            out[#out+1]=r
+            -- Elixirs precede scrolls. Do not also prompt for either stat
+            -- supplied by the same dose, even before the aura appears.
+            if covered and r.count>0 and not g.scrollStat then
+                covered[g.key]=true
+                local def=G.RAID_CONSUMABLES[id]
+                if def and def.cat=="elixir" then
+                    for effect in pairs(def.effects or {}) do covered[effect]=true end
+                end
+            end
+        end
     end
     for _,g in ipairs(levelMode and B.LevelGroups() or B.groups) do
         if g.ranks then spellRow(g) else itemRow(g) end

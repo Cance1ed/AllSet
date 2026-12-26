@@ -16,14 +16,15 @@ Category(12, "utilityPotion", "功能药水", "防护与功能药水", "按需�
 -- Wowhead Forever (1.60.1) zhCN item tooltips. Use level, not item or crafting level.
 -- Effect groups: https://www.wowhead.com/forever/guide/consumables-elixirs-stacking-overview-guide
 -- Each row is ID, name, level, priority within effect (0 = optional),
--- summary, optional second effect. "crit" is shared across stat groups.
+-- summary, optional second effect, optional carried-only priority.
+-- "crit" is shared across stat groups.
 local groups = {}
 local function Group(slot, purpose, label, audience, rows)
     local group = {slot = slot, purpose = purpose, label = label, audience = audience, items = {}}
     groups[#groups + 1] = group
     for _, r in ipairs(rows) do
         local def = {id = r[1], name = r[2], estLv = r[3], strength = r[4], fallbackDesc = r[5],
-            secondary = r[6], slot = slot, cat = G.supplyCategories[purpose].key}
+            secondary = r[6], carriedStrength = r[7], slot = slot, cat = G.supplyCategories[purpose].key}
         G.supplyByID[def.id] = def
         group.items[#group.items + 1] = def
     end
@@ -53,7 +54,7 @@ Group(8, 8, "力量", "melee", {
     {250349, "力量药剂", 45, 10, "力量 +10"},
     {13453, "蛮力药剂", 45, 18, "力量、耐力各 +18"},
     {9206, "强效力量药剂", 48, 25, "力量 +25"},
-    {250350, "凶猛药剂", 55, 0, "力量、敏捷各 +18", 9},
+    {250350, "凶猛药剂", 55, 0, "力量、敏捷各 +18", 9, 18},
     {250351, "灰熊药剂", 55, 26, "力量 +25 · 暴击 +2%", "crit"},
 })
 
@@ -66,7 +67,7 @@ Group(9, 8, "敏捷", "physical", {
 })
 
 Group(9, 8, "敏智", "hybrid", {
-    {250328, "狡诈药剂", 55, 0, "敏捷、智力各 +25", 10},
+    {250328, "狡诈药剂", 55, 0, "敏捷、智力各 +25", 10, 25},
 })
 
 Group(10, 8, "智力", "mana", {
@@ -74,7 +75,7 @@ Group(10, 8, "智力", "mana", {
     {250353, "次级智力药剂", 25, 6, "智力 +6"},
     {250354, "智力药剂", 45, 10, "智力 +10"},
     {9179, "强效聪颖药剂", 37, 25, "智力 +25"},
-    {13447, "先知药剂", 38, 0, "智力、精神各 +18", 11},
+    {13447, "先知药剂", 38, 0, "智力、精神各 +18", 11, 18},
     {250337, "夜枭药剂", 55, 26, "智力 +25 · 暴击 +2%", "crit"},
 })
 
@@ -135,7 +136,7 @@ Group(17, 10, "回蓝", "mana", {
     {250340, "次级魔血药剂", 25, 6, "每 5 秒恢复 6 法力"},
     {20007, "魔血药剂", 40, 12, "每 5 秒恢复 12 法力"},
     {250341, "强效魔血药剂", 55, 20, "每 5 秒恢复 20 法力"},
-    {250336, "邪恶恢复药剂", 55, 0, "每 5 秒恢复 10 法力、9 生命", 18},
+    {250336, "邪恶恢复药剂", 55, 0, "每 5 秒恢复 10 法力、9 生命", 18, 10},
 })
 
 Group(18, 10, "回血", "all", {
@@ -376,7 +377,7 @@ end
 
 local function Prefer(a, b)
     if a.priority ~= b.priority then return a.priority > b.priority end
-    if a.def.strength ~= b.def.strength then return a.def.strength > b.def.strength end
+    if a.score ~= b.score then return a.score > b.score end
     if a.hasPrice ~= b.hasPrice then return a.hasPrice end
     if a.price ~= b.price then return a.price < b.price end
     return a.item.id < b.item.id
@@ -476,9 +477,14 @@ function G.AddLevelingAlchemy(lists, chosen, overview, profile, level, class, ba
                         entry.manual = picks[def.slot] == def.id
                         -- Resolve the shared crit bonus on the spec's main stat first.
                         -- The phalanx elixir covers both health and armor in one item.
+                        local carried = bag and not bag.shopping and def.carriedStrength
                         local preferred = group.slot == primary or def.id == 250329
+                            or (carried and def.secondary == primary)
                         entry.priority = entry.manual and 3 or (preferred and 2 or 1)
-                        if entry.manual or (auto and def.strength > 0) then candidates[#candidates + 1] = entry end
+                        -- A bundle that is optional to buy can still be the best
+                        -- buff on hand. Keep shopping defaults and manual picks intact.
+                        if carried then entry.score = carried end
+                        if entry.manual or (auto and entry.score > 0) then candidates[#candidates + 1] = entry end
                     end
                 end
             end

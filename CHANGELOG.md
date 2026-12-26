@@ -1,3 +1,21 @@
+# All Set 2.5.24
+
+## 中文
+
+- 修复练级时背包里有先知药剂（智力、精神各 +18）却没有提醒的问题。凶猛药剂、狡诈药剂和邪恶恢复药剂也会按当前专精和背包库存参与推荐。默认采购清单保持不变。
+- 练级增益提醒支持力量、敏捷、智力、精神、耐力和保护卷轴的 I 至 IV 级，共 24 种。按角色等级和专精选择背包里能用的最高档，点击即可对自己使用。
+- 药剂已覆盖的属性会跳过重复的卷轴提醒。增益生效后按原设置隐藏，练级时默认剩余两分钟再提醒。保留手动换选、单项关闭和团本套餐设置。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Fixed a missing leveling reminder for Elixir of the Sages (+18 Intellect and Spirit). Three other dual-effect elixirs are now considered based on your active spec and bag contents. Default shopping recommendations are unchanged.
+- Leveling reminders now cover all 24 ranks of Strength, Agility, Intellect, Spirit, Stamina and Protection scrolls. The bar picks the highest usable rank in your bags for your level and spec. Click to use it on yourself.
+- Matching elixirs suppress duplicate scroll reminders. Active buffs follow your display settings and reappear with two minutes left by default while leveling. Manual choices, individual opt-outs and raid packs are preserved.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.23
 
 ## 中文
