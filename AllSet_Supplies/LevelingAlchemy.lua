@@ -361,9 +361,10 @@ local function Audience(profile, class, spec)
     return allowed, alternativeSchools[class] or {}
 end
 
-local function Candidate(group, def, getCount)
+local function Candidate(group, def, getCount, bag)
     local id = def.id
-    local price, qty = G.GetSupplyMarketPrice(id)
+    local price, qty
+    if not bag then price,qty=G.GetSupplyMarketPrice(id) end
     -- Do not request full item data or parse dozens of tooltips on every bag update.
     def.icon = def.icon or select(5, C_Item.GetItemInfoInstant(id))
     local item = {id = id, key = "sup:" .. id, name = def.name, baseName = def.name, link = "item:" .. id,
@@ -450,9 +451,9 @@ function G.CheckLevelingSupply(e, checked, detail)
     if detail then G.RankSupplies() end
 end
 
-function G.AddLevelingAlchemy(lists, chosen, overview, profile, level, class)
-    local getCount = (C_Item and C_Item.GetItemCount) or (C_Container and C_Container.GetItemCount) or GetItemCount
-    local spec = G.GetActiveGearSpec()
+function G.AddLevelingAlchemy(lists, chosen, overview, profile, level, class, bag)
+    local getCount = bag and bag.count or (C_Item and C_Item.GetItemCount) or (C_Container and C_Container.GetItemCount) or GetItemCount
+    local spec = bag and bag.spec or G.GetActiveGearSpec()
     local allowed, alternatives = Audience(profile, class, spec)
     local pickKey = (spec and spec.class == class and spec.key or class or "?") .. "/" .. profile
     local picks = (AllSetDB.levelAlchemyPicks or {})[pickKey] or {}
@@ -466,8 +467,8 @@ function G.AddLevelingAlchemy(lists, chosen, overview, profile, level, class)
         if auto or alternatives[group.audience] or group.audience == "armor" then
             local list = lists[group.purpose]
             for _, def in ipairs(group.items) do
-                if def.estLv <= level then
-                    local entry = Candidate(group, def, getCount)
+                if def.estLv <= level and (not bag or bag.count(def.id)>0) then
+                    local entry = Candidate(group, def, getCount,bag)
                     if cap <= 0 or entry.price <= cap then
                         list[#list + 1] = entry
                         entry.pickKey = pickKey

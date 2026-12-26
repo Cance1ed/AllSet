@@ -1,0 +1,576 @@
+local _,B=...
+local G,UI=AllSetCore,AllSetCore.UI
+local P=B.Blessings
+local question="Interface\\Icons\\INV_Misc_QuestionMark"
+
+-- Secure actions never run from an event or timer. Clear every old target
+-- before reusing the cell for another item, spell or information-only icon.
+local function blocked(r)
+    return r.key=="sleepingBag" and (r.state=="cooldown" or r.state=="active" or r.state=="unavailable" or r.state=="unknown")
+end
+function B.Bind(button,r)
+    if InCombatLockdown() then return false end
+    if blocked(r) then r={} end
+    button:SetAttribute("type1",nil)
+    button:SetAttribute("unit",r.unit or ((r.spell or (r.item and not r.slot)) and "player" or nil))
+    button:SetAttribute("spell1",r.spell)
+    button:SetAttribute("item1",r.item and ("item:"..r.item) or nil)
+    button:SetAttribute("target-slot1",r.item and r.slot or nil)
+    button:SetAttribute("type1",r.spell and "spell" or (r.item and "item" or nil))
+    return true
+end
+
+function B.Icon(r)
+    if r.item then
+        if C_Item.GetItemIconByID then return C_Item.GetItemIconByID(r.item) or question end
+        return select(5,C_Item.GetItemInfoInstant(r.item)) or question
+    end
+    local spell=r.iconSpell or r.spell
+    if spell and C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(spell) or question end
+    return spell and GetSpellTexture and GetSpellTexture(spell) or question
+end
+
+function B.Name(r)
+    if r.key=="sleepingBag" then return r.label end
+    local def=r.item and B.ItemDef(r.item)
+    if def then return def.name end
+    local id=r.spell or r.iconSpell
+    if r.item and C_Item.GetItemNameByID then return C_Item.GetItemNameByID(r.item) or "物品 "..r.item end
+    return id and C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
+        or (r.custom and "增益 "..r.custom) or r.label
+end
+
+function B.Time(seconds)
+    if not seconds then return "" end
+    if seconds>=60 then return math.ceil(seconds/60).."m" end
+    return math.max(1,math.ceil(seconds)).."s"
+end
+local function itemName(id)
+    local def=B.ItemDef(id)
+    return def and def.name or "物品 "..id
+end
+
+function B.Menu(owner,r)
+    if InCombatLockdown() then return end
+    if r.custom then
+        UI.ShowDropdown(owner,{{text="删除此提醒",onClick=function() B.RemoveCustom(r.custom) end}},180)
+        return
+    end
+    local options={}
+    local function option(label,sub,value,selected)
+        options[#options+1]={text=label,sub=sub,checked=selected,onClick=function() B.SetChoice(r.key,value) end}
+    end
+    option("跟随推荐","清除本项手动设置",nil,not r.manual)
+    for _,carried in ipairs({true,false}) do
+        for _,id in ipairs(r.items or {}) do
+            local n=B.Count(id)
+            if (n>0)==carried then option(itemName(id),"背包 "..n.." 件",id,r.manual and r.item==id) end
+        end
+    end
+    local seen={}
+    for _,id in ipairs(r.spells or {}) do
+        local name=B.Name({spell=id,label=r.label})
+        if not seen[name] then option(name,"使用已学最高等级",id,r.manual and r.spell==id);seen[name]=true end
+    end
+    option("不再提醒",B.Mode()=="level" and "仅影响练级提醒" or "仅影响当前套餐的增益管理",false,not r.enabled)
+    UI.ShowDropdown(owner,options,290,"TOPLEFT")
+end
+
+function B.Tip(cell,r,settings)
+    if not r then return end
+    local t=GameTooltip
+    t:SetOwner(cell,"ANCHOR_RIGHT")
+    if r.bless then
+        t:SetText(r.label.."祝福",1,.84,.32)
+        t:AddLine(("已覆盖 %d / %d · 待补 %d"):format(r.ready,r.total,r.count),.72,.89,1)
+        if r.unit then
+            t:AddLine(("下一位  %s · %s"):format(r.name,P.names[r.class] or r.class),.48,1,.78)
+            t:AddLine(r.targets>1 and ("强效祝福 · 同职业 "..r.targets.." 人") or "单体祝福 · 每次点击施放一次",1,.84,.4)
+        else
+            t:AddLine(not r.learned and "尚未学会" or r.count>0 and "当前没有可施放的目标" or "当前无需补充",.82,.85,.90)
+        end
+        t:AddLine(r.free and "已学免材料传承" or ("王者印记 ×"..r.symbols),.74,.82,.94)
+        t:AddLine("左键补祝福 · 右键打开本机分配",.62,.8,1)
+        t:Show()
+        return
+    end
+    t:SetText(B.Name(r),1,.85,.46)
+    t:AddLine((B.Mode()=="level" and "练级" or "团本")..(B.DB().mode and " · 手动固定" or " · 自动切换"),.59,.8,.97)
+    if r.item then
+        local def=B.ItemDef(r.item)
+        if def then t:AddLine(def.desc or def.fallbackDesc or "",.9,.92,.97,true) end
+        if r.key=="sleepingBag" then
+            t:AddLine(("经验增益 %d/3 层 · 每休息 1 分钟增加 1 层"):format(r.stacks),1,.87,.56,true)
+            if r.cooldown then t:AddLine("睡袋冷却 "..B.Time(r.cooldown),.68,.8,1) end
+            t:AddLine("仅在未满级、非休息区的野外提醒。",.75,.81,.9,true)
+        end
+        if r.requested and r.requested~=r.item then
+            t:AddLine("替代 "..itemName(r.requested).." · 原方案不变",.55,.84,1,true)
+        end
+        t:AddLine("背包 "..r.count.." 件"..(r.slot==16 and " · 主手" or r.slot==17 and " · 副手" or ""),.8,.9,1)
+        if r.items and not InCombatLockdown() then
+            local alternatives={}
+            for _,id in ipairs(r.items) do
+                if id~=r.item and B.Count(id)>0 then alternatives[#alternatives+1]=itemName(id) end
+            end
+            if #alternatives>0 then t:AddLine("背包可选 "..table.concat(alternatives,"、"),.66,.86,1,true) end
+        end
+    end
+    if r.state=="missing" then t:AddLine("尚未获得此增益",1,.65,.32)
+    elseif r.remaining then t:AddLine("剩余 "..B.Time(r.remaining),1,.83,.4) end
+    if r.group.team and not InCombatLockdown() then
+        local total,missing=B.Coverage(r.group)
+        if total>0 then
+            t:AddLine(("队友覆盖 %d / %d"):format(total-#missing,total),.45,.96,.77)
+            if #missing>0 then t:AddLine("缺少 "..table.concat(missing,"、"),1,.79,.52,true) end
+        end
+    end
+    if not settings then
+        if r.spell then t:AddLine("左键为自己施放",.6,1,.8)
+        elseif r.item and r.count>0 and not blocked(r) then t:AddLine("左键使用"..(r.slot==17 and "到副手" or r.slot==16 and "到主手" or ""),.6,1,.8)
+        elseif not r.item then t:AddLine(r.custom and "仅追踪" or "需队友施放",.88,.8,.6) end
+        if not InCombatLockdown() then t:AddLine("右键换选 · 中键暂时忽略至重载",.64,.72,.85) end
+    end
+    t:Show()
+end
+
+local function text(cell,size,where,x,y)
+    local f=UI.MakeLabel(cell,size)
+    f:SetPoint(where,x,y)
+    f:SetShadowOffset(1,-1)
+    f:SetShadowColor(0,0,0,1)
+    return f
+end
+local function texture(cell,layer,inset)
+    local t=cell:CreateTexture(nil,layer)
+    t:SetPoint("TOPLEFT",inset,-inset)
+    t:SetPoint("BOTTOMRIGHT",-inset,inset)
+    return t
+end
+
+-- Keep the dark base opaque. Only the 2px rim fades, never the artwork,
+-- cooldown text, or the secure action button itself.
+function B.MakeEdge(cell)
+    texture(cell,"BACKGROUND",0):SetColorTexture(.015,.015,.02,1)
+    cell.edge=texture(cell,"BORDER",0)
+end
+
+function B.ListIcon(parent)
+    local icon=parent:CreateTexture(nil,"ARTWORK")
+    icon:SetSize(32,32)
+    icon:SetPoint("LEFT",7,0)
+    icon:SetTexCoord(.08,.92,.08,.92)
+    local border=parent:CreateTexture(nil,"BORDER")
+    border:SetPoint("TOPLEFT",icon,"TOPLEFT",-1,1)
+    border:SetPoint("BOTTOMRIGHT",icon,"BOTTOMRIGHT",1,-1)
+    border:SetColorTexture(.31,.38,.46,1)
+    return icon
+end
+
+function B.HighlightColor(cfg,target)
+    local hex=cfg.highlightColor
+    if type(hex)~="string" or not hex:match("^%x%x%x%x%x%x$") then
+        hex=target and "FF493E" or "FFD046"
+    end
+    return tonumber(hex:sub(1,2),16)/255,tonumber(hex:sub(3,4),16)/255,tonumber(hex:sub(5,6),16)/255
+end
+
+function B.PaintEdge(cell,cfg,missing,target,r,g,b)
+    local highlight=missing and cfg.highlight~="off"
+    if highlight then r,g,b=B.HighlightColor(cfg,target) end
+    if not r then r,g,b=.23,.29,.36 end
+    cell.edge:SetColorTexture(r,g,b,1)
+    local pulse=highlight and cfg.highlight=="pulse" and not (UI.IsReducedMotion and UI.IsReducedMotion())
+    if pulse and not cell.pulse then
+        local group=cell.edge:CreateAnimationGroup()
+        group:SetLooping("REPEAT")
+        for i=1,2 do
+            local a=group:CreateAnimation("Alpha")
+            a:SetOrder(i)
+            a:SetFromAlpha(i==1 and 1 or .4)
+            a:SetToAlpha(i==1 and .4 or 1)
+            a:SetDuration(.9)
+            a:SetSmoothing("IN_OUT")
+        end
+        cell.pulse=group
+    end
+    if pulse then
+        if not cell.pulse:IsPlaying() then cell.pulse:Play() end
+    elseif cell.pulse and cell.pulse:IsPlaying() then
+        cell.pulse:Stop()
+        cell.edge:SetAlpha(1)
+    end
+end
+
+local function cellFor(holder,index,secure)
+    local cell=holder.cells[index]
+    if cell then return cell end
+    if secure then
+        cell=CreateFrame("Button",nil,holder,"SecureActionButtonTemplate")
+        cell:RegisterForClicks("AnyUp","AnyDown")
+        if holder.blessings then
+            cell:HookScript("PreClick",function(self,button)
+                if button~="LeftButton" or InCombatLockdown() or not self.row then return end
+                if not P.Valid(self.row) then
+                    B.Bind(self,{})
+                    self.invalid=true
+                end
+            end)
+        end
+        cell:SetScript("OnEnter",function(self) B.Tip(self,self.row) end)
+        cell:SetScript("OnLeave",function() GameTooltip:Hide() end)
+        cell:HookScript("OnClick",function(self,button,down)
+            if down or InCombatLockdown() or not self.row then return end
+            if self.row.bless then
+                if button=="RightButton" then B.OpenBlessings()
+                elseif button=="LeftButton" then B.RefreshBlessingsSoon() end
+                return
+            end
+            if button=="RightButton" then B.Menu(self,self.row)
+            elseif button=="MiddleButton" then B.Mutes()[self.row.key]=true; B.Invalidate() end
+        end)
+        cell:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square","ADD")
+    else
+        cell=CreateFrame("Frame",nil,holder)
+        cell:EnableMouse(false)
+    end
+    B.MakeEdge(cell)
+    cell.icon=texture(cell,"ARTWORK",2)
+    cell.icon:SetTexCoord(.085,.915,.085,.915)
+    cell.shade=texture(cell,"OVERLAY",2)
+    cell.timer=text(cell,13,"CENTER",0,2)
+    cell.stock=text(cell,11,"BOTTOMRIGHT",-3,3)
+    cell.hand=text(cell,10,"TOPLEFT",3,-3)
+    cell.caption=text(cell,10,"BOTTOM",0,-12)
+    cell.caption:SetWordWrap(false)
+    holder.cells[index]=cell
+    return cell
+end
+
+local function paint(cell,r,cfg)
+    local empty=r.cooldown~=nil or (r.item and r.count==0)
+    local soon=r.state=="soon" or r.state=="partial"
+    local a,b,c
+    if soon then a,b,c=1,.57,.14
+    elseif empty then a,b,c=.47,.47,.52
+    elseif r.state=="active" then a,b,c=.24,.76,.52
+    elseif r.state~="missing" then a,b,c=UI.Accent() end
+    cell.missing=r.state=="missing"
+    B.PaintEdge(cell,cfg,cell.missing,false,a,b,c)
+    cell.icon:SetTexture(B.Icon(r))
+    cell.icon:SetDesaturated(empty or (r.state=="missing" and not r.item and not r.spell) or false)
+    cell.shade:SetColorTexture(0,0,0,empty and .48 or r.remaining and .28 or .04)
+    cell.stock:SetText(r.stacks and (r.stacks.."/3") or r.item and tostring(r.count) or "")
+    cell.stock:SetTextColor(1,empty and .42 or 1,empty and .33 or 1)
+    cell.timer:SetText(B.Time(r.cooldown or r.remaining))
+    cell.timer:SetTextColor(1,soon and .78 or 1,soon and .23 or 1)
+    cell.hand:SetText(r.slot==16 and "主" or r.slot==17 and "副" or "")
+    cell.caption:SetText(cfg.labels and (r.key=="sleepingBag" and "睡袋" or r.label) or "")
+    if r.bless then
+        cell.icon:SetDesaturated(not r.unit)
+        cell.stock:SetText(r.count)
+        cell.stock:SetTextColor(1,r.unit and .95 or .65,r.unit and .8 or .58)
+        cell.hand:SetText(r.targets and r.targets>1 and "|cffffd968强|r" or "")
+        cell.caption:SetText(r.label)
+    end
+end
+
+-- Alerts are siblings of the protected bars. They never become a parent
+-- or anchor for a secure button, and never intercept a mouse click.
+local normal,deck,alerts,mover,blessings
+local function holder(name,driver)
+    local h=CreateFrame("Frame",name,UIParent,driver and "SecureHandlerStateTemplate" or nil)
+    h:SetFrameStrata("MEDIUM")
+    h:SetSize(1,1)
+    h:EnableMouse(false)
+    h.cells={}
+    if driver then
+        h:Hide()
+        RegisterStateDriver(h,"visibility",driver)
+    end
+    return h
+end
+
+local function place(h,cfg)
+    if h.placed and h.anchorX==cfg.x and h.anchorY==cfg.y then return end
+    h.placed,h.anchorX,h.anchorY=true,cfg.x,cfg.y
+    h:ClearAllPoints()
+    h:SetPoint("CENTER",UIParent,"CENTER",cfg.x or 0,cfg.y or 145)
+end
+
+local function layout(h,rows,secure)
+    local cfg=B.DB()
+    local size,cols=cfg.size or 36,cfg.columns or 8
+    local step=size+(cfg.gap or 2)
+    local dy=step+((cfg.labels or h.blessings) and 14 or 0)
+    for index,r in ipairs(rows) do
+        local cell=cellFor(h,index,secure)
+        local previous=cell.row
+        cell.row=r
+        local x=(index-1)%cols
+        local y=math.floor((index-1)/cols)
+        local width=math.min(cols,#rows-y*cols)
+        local dx,offset=(x-(width-1)/2)*step,-y*dy
+        if cell.dx~=dx or cell.dy~=offset or cell.iconSize~=size or cell.step~=step then
+            cell.step=step
+            cell.dx,cell.dy,cell.iconSize=dx,offset,size
+            cell:ClearAllPoints()
+            cell:SetSize(size,size)
+            cell.caption:SetWidth(step)
+            cell:SetPoint("CENTER",h,"CENTER",dx,offset)
+        end
+        if secure and (cell.invalid or not previous or previous.item~=r.item or previous.spell~=r.spell or previous.slot~=r.slot
+            or previous.unit~=r.unit or previous.guid~=r.guid
+            or blocked(previous)~=blocked(r)) then
+            B.Bind(cell,r)
+            cell.invalid=nil
+        end
+        paint(cell,r,cfg)
+        if not previous then cell:Show() end
+    end
+    for index=#rows+1,#h.cells do
+        local cell=h.cells[index]
+        if cell.row then
+            cell:Hide()
+            if secure then B.Bind(cell,{}) end
+            cell.row=nil
+        end
+    end
+end
+
+local function init()
+    if normal then return end
+    normal=holder("AllSetBuffBar","[combat][@player,dead] hide; show")
+    deck=holder("AllSetBuffCombat","[@player,combat,mod:alt,nodead] show; hide")
+    alerts=holder("AllSetBuffAlerts")
+    alerts.note=text(alerts,12,"CENTER",0,30)
+    mover=CreateFrame("Button","AllSetBuffMover",UIParent)
+    mover:SetFrameStrata("DIALOG")
+    mover:SetSize(190,24)
+    mover:SetMovable(true)
+    mover:SetClampedToScreen(true)
+    mover:RegisterForDrag("LeftButton")
+    mover:RegisterForClicks("RightButtonUp")
+    UI.RegisterSurface(mover,"compact",{alpha=.97})
+    text(mover,11,"CENTER",0,0):SetText("拖动增益条 · 右键锁定")
+    mover:SetScript("OnDragStart",function(self) if not InCombatLockdown() then self.moving=true;self:StartMoving() end end)
+    mover:SetScript("OnDragStop",function(self)
+        self:StopMovingOrSizing()
+        self.moving=nil
+        local x,y=self:GetCenter()
+        local cx,cy=UIParent:GetCenter()
+        local cfg=B.DB()
+        cfg.x,cfg.y=math.floor(x-cx+.5),math.floor(y-cy-(self.offset or 34)+.5)
+        B.Invalidate()
+    end)
+    mover:SetScript("OnClick",function() B.DB().unlocked=false; B.Invalidate() end)
+    mover:Hide()
+end
+
+-- Some Forever encounters hide the player's aura records from Lua. For
+-- these rows only, the native container controls the missing icon entirely
+-- by layout. Never read the dimensions or infer a hidden aura's state.
+local native={}
+local function createIndicator()
+    local view=holder()
+    view:SetClipsChildren(true)
+    view:SetAlpha(0)
+    local feed=CreateFrame("AuraContainer",nil,view,"CustomAuraContainerTemplate, DisableUntrustedLayoutScriptsTemplate")
+    feed:EnableMouse(false)
+    feed:SetUnit("player")
+    feed:SetPoint("BOTTOMLEFT",view,"BOTTOMLEFT",-1,0)
+    local art=cellFor(view,1,false)
+    -- An empty native group is one pixel wide. A match shifts the artwork
+    -- past the edge of the viewport. Both layers are mouse-transparent.
+    art:SetPoint("BOTTOMLEFT",feed,"BOTTOMRIGHT",0,14)
+    return {view=view,feed=feed,art=art}
+end
+
+local function configure(i,r,ids,cfg)
+    local indicator=native[i] or createIndicator()
+    native[i]=indicator
+    local feed,view,art=indicator.feed,indicator.view,indicator.art
+    if indicator.ids~=ids then
+        local include={}
+        for _,id in ipairs(ids) do include[id]=true end
+        if indicator.ids then
+            feed:SetAuraGroupCandidateFilters("buff",{includeSpellIDs=include})
+        else
+            feed:AddAuraGroup("buff","HELPFUL",{
+                maxFrameCount=1,candidateFilters={includeSpellIDs=include},
+                templateNames={"DisableUntrustedLayoutScriptsTemplate"},
+                layout={elementWidth=64,elementHeight=1},
+                initializeFrame=function(button)
+                    button:SetSize(64,1)
+                    button:EnableMouse(false)
+                    button:SetAlpha(0)
+                end,
+            })
+            if feed.SetEnabled then feed:SetEnabled(true) end
+        end
+        indicator.ids=ids
+    end
+    local size=cfg.size or 36
+    if indicator.size~=size or indicator.key~=r.key or indicator.icon~=(r.item or r.iconSpell) then
+        view:SetSize(size,size+14)
+        art:SetSize(size,size)
+        art.caption:SetWidth(size)
+        art.icon:SetTexture(B.Icon(r))
+        art.icon:SetDesaturated(true)
+        art.shade:SetColorTexture(0,0,0,.12)
+        indicator.size,indicator.icon=size,r.item or r.iconSpell
+    end
+    art.caption:SetText(cfg.labels and r.label or "")
+    B.PaintEdge(art,cfg,true,false)
+    indicator.key=r.key
+end
+
+local function prepareNative(rows,cfg)
+    if not AuraContainerInbound or cfg.combatAlerts==false then return end
+    local count=0
+    for _,classFirst in ipairs({true,false}) do
+        for _,r in ipairs(rows) do
+            local ids=B.AuraIDs(r)
+            if ids and not r.slot and not r.group.noCombat and not r.group.quick and B.CombatBuff(r)==classFirst then
+                count=count+1
+                local ok=pcall(configure,count,r,ids,cfg)
+                if not ok and native[count] then native[count].key=nil end
+            end
+        end
+    end
+    local cols,size=cfg.columns or 8,cfg.size or 36
+    local step=size+(cfg.gap or 2)
+    for i,v in pairs(native) do
+        if i>count then v.key=nil end
+        if v.key then
+            local line=math.floor((i-1)/cols)
+            local width=math.min(count-line*cols,cols)
+            local x=(cfg.x or 0)+((i-1)%cols-(width-1)/2)*step
+            local y=(cfg.y or 145)+size+9+line*(step+(cfg.labels and 14 or 0))
+            if v.x~=x or v.y~=y then
+                v.view:ClearAllPoints()
+                v.view:SetPoint("BOTTOM",UIParent,"CENTER",x,y)
+                v.x,v.y=x,y
+            end
+        end
+    end
+end
+
+local function nativeVisibility(rows,watched)
+    local pending
+    if rows then
+        for _,r in ipairs(rows) do
+            if r.state=="unknown" and (B.CombatBuff(r) or (watched and watched[r.key])) then
+                pending=pending or {}
+                pending[r.key]=true
+            end
+        end
+    end
+    for _,v in pairs(native) do
+        local on=pending and pending[v.key] or false
+        if v.on~=on then v.view:SetAlpha(on and 1 or 0);v.on=on end
+    end
+end
+
+function B.Render(rows,visible,combat,dead,watched)
+    if not normal then
+        if combat or not RegisterStateDriver then return end
+        init()
+    end
+    local cfg=B.DB()
+    if not combat then
+        prepareNative(rows,cfg)
+        place(normal,cfg);place(deck,cfg);place(alerts,cfg)
+        layout(normal,(dead or cfg.bar==false) and {} or visible,true)
+        local actions={}
+        for _,r in ipairs(rows) do
+            if cfg.bar~=false and not r.group.noCombat then actions[#actions+1]=r end
+        end
+        layout(deck,actions,true)
+        local choices=P and P.Actions(P.last) or {}
+        if #choices>0 then
+            if not blessings then
+                blessings=holder("AllSetBlessingBar","[combat][@player,dead] hide; show")
+                blessings.blessings=true
+            end
+            place(blessings,{x=cfg.x,y=(cfg.y or 145)+(cfg.size or 36)+18})
+            layout(blessings,choices,true)
+        elseif blessings then layout(blessings,{},true) end
+        mover.offset=34+(#choices>0 and (cfg.size or 36)+18 or 0)
+    elseif cfg.bar~=false and IsAltKeyDown and IsAltKeyDown() then
+        -- Timers and counts may change, never the item's identity or binding.
+        local i=0
+        for _,r in ipairs(rows) do
+            if not r.group.noCombat then
+                i=i+1
+                local cell=deck.cells[i]
+                if cell and cell.row and cell.row.key==r.key then
+                    cell.row=r
+                    paint(cell,r,cfg)
+                end
+            end
+        end
+    end
+    local urgent=dead or (combat and cfg.combatAlerts~=false
+        and (cfg.bar==false or not (IsAltKeyDown and IsAltKeyDown())))
+    nativeVisibility(urgent and cfg.combatAlerts~=false and rows,watched)
+    if urgent and #visible>0 then
+        layout(alerts,visible,false)
+        alerts.note:SetText(dead and "复活后补增益" or cfg.bar==false and "增益提醒" or "增益提醒 · 按住 Alt 展开")
+        alerts:Show()
+    else alerts:Hide() end
+    if cfg.unlocked and not combat and not dead and not mover.moving then
+        mover:ClearAllPoints()
+        mover:SetPoint("CENTER",UIParent,"CENTER",cfg.x or 0,(cfg.y or 145)+(mover.offset or 34))
+        mover:Show()
+    elseif not cfg.unlocked or combat or dead then mover:Hide() end
+end
+
+function B.HideBars()
+    if not normal or InCombatLockdown() then return end
+    nativeVisibility(nil)
+    layout(normal,{},true)
+    layout(deck,{},true)
+    if blessings then layout(blessings,{},true) end
+    alerts:Hide()
+    mover:Hide()
+end
+
+function B.RefreshColors()
+    local cfg=B.DB()
+    local function repaint(holder)
+        if not holder.cells then return end
+        for _,cell in ipairs(holder.cells) do
+            if cell.missing then B.PaintEdge(cell,cfg,true,false) end
+        end
+    end
+    if B.running and normal then
+        for _,h in ipairs({normal,deck,alerts,blessings}) do repaint(h) end
+        for _,v in pairs(native) do if v.key then B.PaintEdge(v.art,cfg,true,false) end end
+    end
+    if B.panel then repaint(B.panel.controls.preview) end
+    if B.Debuffs then B.Debuffs.RefreshColors() end
+end
+
+
+-- A non-interactive sample shares the live renderer and follows all three skins.
+function B.Preview(parent)
+    if not parent.cells then parent.cells={} end
+    local examples={
+        {item=250068,label="饱食",count=5,state="missing"},
+        {item=13512,label="合剂",count=1,state="soon",remaining=math.min(169,B.Threshold()-1)},
+        {item=13452,label="敏捷",count=0,state="missing"},
+        {item=18262,label="主手",count=4,slot=16,state="missing"},
+        {item=250341,label="回蓝",count=2,state="soon",remaining=42},
+    }
+    local cfg=B.DB()
+    local size=cfg.size or 36
+    local step=size+(cfg.gap or 2)
+    for i,r in ipairs(examples) do
+        local cell=cellFor(parent,i,false)
+        cell:SetSize(size,size)
+        cell.caption:SetWidth(step)
+        cell:SetPoint("CENTER",parent,"CENTER",(i-3)*step,0)
+        paint(cell,r,cfg)
+    end
+end

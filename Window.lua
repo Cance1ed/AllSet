@@ -17,6 +17,8 @@ local BUY_ICON  = "Interface\\Icons\\INV_Misc_Coin_02"
 local QUESTION_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 
 local PANEL_W, PANEL_H, PANEL_MIN_W = 1040, 640, 1000
+-- Keep room for the logo on the left and the scan / close controls on the right.
+local NAV_LEFT, NAV_RIGHT, NAV_GAP, SETTINGS_W = 216, 184, 2, 54
 local MIN_SCALE, SCREEN_PAD = 0.65, 8
 local SIDE_NEIGHBOURS = { "FojjiCoreProfessionsTab", "FojjiCoreAuctionScanButton" }
 
@@ -44,6 +46,7 @@ local lastScanLabel, lastScanAge = nil, nil
 local TAB_DEFS = {
     { key = "enchant", label = "附魔体检" },
     { key = "supply",  label = "打本补给" },
+    { key = "buffs",   label = "增益管理", alwaysVisible = true },
     { key = "gear",    label = "拍卖配装", fallback = "supply" },
     { key = "scenarios", label = "场景配装" },
     { key = "cart",    label = "购物清单" },
@@ -54,7 +57,8 @@ local TAB_BY_KEY = {}
 for _, def in ipairs(TAB_DEFS) do TAB_BY_KEY[def.key] = def end
 
 function G.IsTabVisible(key)
-    return TAB_BY_KEY[key] ~= nil and (not G.Modules[key] or G.IsModuleEnabled(key))
+    local tab = TAB_BY_KEY[key]
+    return tab ~= nil and (tab.alwaysVisible or not G.Modules[key] or G.IsModuleEnabled(key))
 end
 
 local function ResolveTab(key)
@@ -1327,20 +1331,24 @@ local function RefreshTabStyles(instant)
         if G.IsTabVisible(def.key) then count = count + 1 end
     end
     local compact = count > 6
+    local wardrobeExtra = compact and G.IsTabVisible("wardrobe") and 8 or 0
+    local available = win:GetWidth() - NAV_LEFT - NAV_RIGHT - SETTINGS_W - wardrobeExtra
+    local tabWidth = math.min(compact and 82 or 98, math.floor(available / math.max(1, count-1)) - NAV_GAP)
     for _, def in ipairs(TAB_DEFS) do
         local b = tabButtons[def.key]
         local visible = G.IsTabVisible(def.key)
         if b then b:SetShown(visible) end
         if b and not visible then b._over = nil end
         if b and visible then
-            local width = def.key == "settings" and 54 or (compact and 82 or 98)
+            local width = def.key == "settings" and SETTINGS_W or tabWidth
+            if def.key=="wardrobe" then width=width+wardrobeExtra end
             if b:GetWidth() ~= width then b:SetWidth(width) end
             if b._tabX ~= tabX then
                 b._tabX = tabX
                 b:ClearAllPoints()
                 b:SetPoint("BOTTOMLEFT", tabX, 0)
             end
-            tabX = tabX + b:GetWidth() + 2
+            tabX = tabX + b:GetWidth() + NAV_GAP
             local badge = ""
             if def.key == "enchant" then
                 if miss > 0 then
@@ -1441,6 +1449,9 @@ local function RefreshHeaderAndFooter()
     elseif activeTab == "scenarios" then
         toast.text = nil
         win.summaryText:SetText("悬停配装图标切换已启用的方案  ·  拖动左上角方框调整位置  ·  右键方框选择自动或手动")
+    elseif activeTab == "buffs" then
+        toast.text = nil
+        win.summaryText:SetText("增益管理偏好按角色保存  ·  调整提醒不会修改补给套餐或购物清单")
     else
         toast.text = nil
         local parts = {}
@@ -1464,12 +1475,16 @@ local function RefreshHeaderAndFooter()
 
     -- Context quick button
     local qBtn = win.quickBtn
-    local shopping = activeTab ~= "settings" and activeTab ~= "scenarios"
+    local shopping = activeTab ~= "settings" and activeTab ~= "scenarios" and activeTab ~= "buffs"
     local settingsNotice = activeTab == "settings" and toast.text ~= nil and (GetTime() - toast.at) < 6
-    win.summaryText:SetShown(shopping or settingsNotice or activeTab=="scenarios")
+    win.summaryText:SetShown(shopping or settingsNotice or activeTab=="scenarios" or activeTab=="buffs")
     qBtn:SetShown(activeTab ~= "cart" and shopping)
     win.cartJumpBtn:SetShown(activeTab ~= "cart" and shopping)
     win.buyBtn:SetShown(shopping)
+    if activeTab=="buffs" then
+        win.summaryText:SetPoint("RIGHT",win.footer,"RIGHT",-36,0)
+        return
+    end
     win.summaryText:SetPoint("RIGHT", activeTab == "cart" and win.buyBtn or qBtn, "LEFT", -10, 0)
     if activeTab == "enchant" then
         qBtn.label:SetText("全选缺失附魔")
@@ -1505,6 +1520,54 @@ end
 local function OnQuickButtonClick()
     local page = G.Tabs[activeTab]
     if page and page.CheckPlan then page.CheckPlan() end
+end
+
+-- Keep the entry point in the core even when reminders are disabled.
+-- Loading the page for preview must never opt the character into the HUD.
+local buffPage = {}
+G.Tabs.buffs = buffPage
+
+function buffPage.Build(page)
+    buffPage.host = page
+    page:SetScript("OnEvent", function(self)
+        self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        if self:IsVisible() then buffPage.Refresh() end
+    end)
+end
+
+function buffPage.Refresh()
+    local page = buffPage.host
+    if not buffPage.ready then
+        local ok, problem = G.LoadModule("buffs")
+        if not ok then
+            if not page.problem then
+                page.problem = UI.MakeLabel(page, 14, 1, .79, .42)
+                page.problem:SetPoint("CENTER")
+            end
+            if InCombatLockdown() then
+                page:RegisterEvent("PLAYER_REGEN_ENABLED")
+                problem = "脱战后将自动打开增益管理。"
+            end
+            page.problem:SetText(problem or "增益管理暂不可用。")
+            return
+        end
+        if page.problem then page.problem:Hide() end
+        G.Buffs.BuildPage(page)
+        buffPage.ready = true
+    end
+    local section = buffPage.request
+    buffPage.request = nil
+    if section then G.Buffs.SelectSection(section) else G.Buffs.RefreshSettings() end
+end
+
+function G.OpenBuffPage(section)
+    if section=="blessings" and select(2,UnitClass("player"))~="PALADIN" then
+        G.Toast("祝福分配仅限圣骑士。","info")
+        return false
+    end
+    buffPage.request = section or "personal"
+    if win and win:IsShown() then G.SelectTab("buffs",false) else G.ToggleWindow("buffs") end
+    return buffPage.ready == true
 end
 
 function G.SelectTab(key, instant)
@@ -1618,20 +1681,22 @@ local function EnsureWindow()
 
     -- Borderless Navigation Strip + Gliding Indicator
     local navHost = CreateFrame("Frame", nil, header)
-    navHost:SetPoint("BOTTOMLEFT", header, "BOTTOMLEFT", 216, 0)
-    navHost:SetSize(558, 42)
+    navHost:SetPoint("BOTTOMLEFT", header, "BOTTOMLEFT", NAV_LEFT, 0)
+    navHost:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", -NAV_RIGHT, 0)
+    navHost:SetHeight(42)
     tabIndicator = UI.CreateTabIndicator(navHost, 2)
 
     local tx = 0
     for _, def in ipairs(TAB_DEFS) do
         local tb = CreateFrame("Button", nil, navHost)
-        local bw = def.key == "settings" and 56 or 98
+        local bw = def.key == "settings" and SETTINGS_W or 98
         tb:SetSize(bw, 40)
         tb:SetPoint("BOTTOMLEFT", tx, 0)
         tb._tabX = tx
         tb._key = def.key
         tb.label = UI.MakeLabel(tb, 13, 0.65, 0.72, 0.82, 0.90)
         tb.label:SetPoint("CENTER", 0, 1)
+        tb.label:SetWordWrap(false)
         tb.label:SetText(def.label)
         tb:SetScript("OnEnter", function(self)
             self._over = true
@@ -1646,7 +1711,7 @@ local function EnsureWindow()
             G.SelectTab(self._key, false)
         end)
         tabButtons[def.key] = tb
-        tx = tx + bw + 2
+        tx = tx + bw + NAV_GAP
     end
 
     -- Close button (top-right)
@@ -2244,6 +2309,12 @@ SlashCmdList.ALLSET = function(msg)
         G.PrintVersion()
     elseif cmd == "threat" or cmd == "仇恨" then
         G.Tabs.settings.OpenThreat()
+    elseif cmd == "debuff" or cmd == "debuffs" or cmd == "减益" then
+        G.OpenBuffPage("debuffs")
+    elseif cmd == "bless" or cmd == "祝福" then
+        G.OpenBuffPage("blessings")
+    elseif cmd == "buffs" or cmd == "buff" or cmd == "增益" then
+        G.OpenBuffPage("personal")
     elseif cmd == "guard" or cmd == "防爆本" or cmd == "别爆本" then
         G.Tabs.settings.OpenGuard()
     elseif cmd == "water" or cmd == "stone" or cmd == "做糖" or cmd == "做水" then

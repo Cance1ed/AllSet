@@ -34,7 +34,8 @@ local temp=icon("TempEnchant")
 local debuff=icon("Debuff")
 BuffFrame={auraFrames={buff,temp,{}}}
 DebuffFrame={auraFrames={debuff}}
-assert(loadfile("BuffMinutes.lua"))("AllSet",G)
+AllSetCore=G
+assert(loadfile("AllSet_Buffs/BuffMinutes.lua"))("AllSet_Buffs",{})
 local function toggle(on)
     AllSetDB.buffMinutes=on
     G.ApplyBuffMinutes()

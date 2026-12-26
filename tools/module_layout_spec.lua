@@ -124,11 +124,105 @@ local function run(mask, coldStart)
     G.RefreshPrepData()
     assert(G.BuildUnifiedShoppingList().rows)
     if mask == 0 then
-        G.UI.AnimateOpen = function(frame) frame:Show(); frame.scripts.OnShow(frame) end
+        G.UI.AnimateOpen = function(frame)
+            if frame.cartJumpBtn then AllSetWindow=frame end -- menus also animate
+            frame:Show()
+            if frame.scripts.OnShow then frame.scripts.OnShow(frame) end
+        end
         SlashCmdList.ALLSET("")
         assert(G.GetActiveTab() == "settings")
         local switches = upvalue(G.Tabs.settings.Refresh, "switches")
-        local minutes = assert(switches.buffMinutes, "experimental buff timer switch")
+        assert(not switches.buffMinutes and not switches.buffManagerEnabled and not calls.AllSet_Buffs)
+        local buttons=upvalue(upvalue(G.SelectTab,"RefreshTabStyles"),"tabButtons")
+        local pages=upvalue(G.SelectTab,"tabPages")
+        assert(buttons.buffs:IsShown() and G.IsTabVisible("buffs"))
+        assert(not G.SetModuleEnabled("buffs",true))
+        buttons.buffs.scripts.OnClick(buttons.buffs)
+        assert(G.GetActiveTab()=="buffs" and pages.buffs:IsShown() and not pages.settings:IsShown())
+        assert(not calls.AllSet_Buffs and not AllSetWindow.buyBtn:IsShown() and not AllSetWindow.quickBtn:IsShown())
+        assert(pages.buffs.problem:GetText():find("AllSet_Buffs",1,true))
+        available.AllSet_Buffs=true
+        local previousLock=InCombatLockdown
+        InCombatLockdown=function() return true end
+        SlashCmdList.ALLSET("debuff")
+        assert(not calls.AllSet_Buffs and pages.buffs.problem:GetText():find("脱战"))
+        InCombatLockdown=previousLock
+        pages.buffs.scripts.OnEvent(pages.buffs,"PLAYER_REGEN_ENABLED")
+        assert(calls.AllSet_Buffs and G.GetActiveTab()=="buffs")
+        local B=G.Buffs
+        assert(B.Debuffs.panel:IsShown() and not pages.buffs.problem:IsShown())
+        SlashCmdList.ALLSET("buffs")
+        do
+            local personal=assert(B.panel.controls.personal)
+            assert(personal.label.text=="个人增益" and personal._kind=="primary")
+            assert(not B.panel.controls.blessings:IsShown())
+            local open=assert(B.panel.controls.debuffs,"missing target debuff settings")
+            open.scripts.OnClick(open)
+            local page=assert(B.Debuffs.panel)
+            assert(open.label.text=="目标减益" and open._kind=="primary" and personal._kind~="primary")
+            open.scripts.OnClick(open)
+            assert(page:IsShown() and not B.panel.controls.left:IsShown() and not B.panel.controls.right:IsShown())
+            assert(#B.Debuffs.Selected()==10 and page.controls.armor._checked)
+            do
+                local target,buffs=page.controls,B.panel.controls
+                local function click(b,which) b.scripts.OnClick(b,which or "LeftButton") end
+                local function choose(b,n)
+                    click(b)
+                    local menu=upvalue(G.UI.ShowDropdown,"activeDropdown")
+                    click(menu.rows[n])
+                end
+                assert(target.gap.label.text=="2 px" and buffs.gap.label.text=="2 px")
+                assert(target.highlight.label.text=="静态亮边" and buffs.highlight.label.text=="静态亮边")
+                choose(target.gap,5)
+                assert(target.gap.label.text=="4 px" and buffs.gap.label.text=="2 px")
+                choose(target.highlight,2)
+                assert(target.highlight.label.text=="柔和呼吸" and buffs.highlight.label.text=="静态亮边")
+                local picker
+                ColorPickerFrame={SetupColorPickerAndShow=function(_,opts) picker=opts end,
+                    GetColorRGB=function() return .2,.6,1 end}
+                click(target.color)
+                assert(picker.r==1 and picker.g<.5)
+                picker.swatchFunc()
+                assert(B.Debuffs.Config().highlightColor=="3399FF" and not B.DB().highlightColor)
+                picker.cancelFunc()
+                assert(not B.Debuffs.Config().highlightColor)
+                choose(target.highlight,3)
+                assert(target.highlight.label.text=="关闭高亮" and not target.color:IsEnabled())
+                choose(target.highlight,1)
+                personal.scripts.OnClick(personal)
+                click(buffs.color)
+                assert(picker.r==1 and picker.g>.75)
+                picker.swatchFunc()
+                assert(B.DB().highlightColor=="3399FF" and not B.Debuffs.Config().highlightColor)
+                click(buffs.color,"RightButton")
+                assert(not B.DB().highlightColor)
+                ColorPickerFrame=nil
+                choose(buffs.gap,1)
+                assert(buffs.gap.label.text=="0 px" and target.gap.label.text=="4 px")
+                choose(buffs.gap,3)
+                open.scripts.OnClick(open)
+            end
+            page.controls.armor.scripts.OnClick(page.controls.armor)
+            assert(not page.controls.armor._checked and #B.Debuffs.Selected()==9)
+            page.controls.more.scripts.OnClick(page.controls.more)
+            page.controls.mark.scripts.OnClick(page.controls.mark)
+            assert(page.controls.mark._checked and #B.Debuffs.Selected()==10)
+            page.controls.defaults.scripts.OnClick(page.controls.defaults)
+            assert(not page.controls.mark._checked and #B.Debuffs.Selected()==10)
+            personal.scripts.OnClick(personal)
+            assert(not page:IsShown() and B.panel.controls.left:IsShown())
+            SlashCmdList.ALLSET("debuff")
+            assert(G.GetActiveTab()=="buffs" and page:IsShown() and AllSetWindow:IsShown())
+            SlashCmdList.ALLSET("buffs")
+            assert(G.GetActiveTab()=="buffs" and not page:IsShown() and AllSetWindow:IsShown())
+            assert(not AllSetDB.buffManagerEnabled and not AllSetWindow.cartJumpBtn:IsShown())
+        end
+        local minutes = assert(B.panel.controls.buffMinutes, "buff timer switch on dedicated page")
+        assert(not B.running and not AllSetDB.buffManagerEnabled)
+        B.DB().bar=false
+        B.DB().combatAlerts=false
+        B.panel.controls.enabled.scripts.OnClick(B.panel.controls.enabled)
+        assert(AllSetDB.buffManagerEnabled and not B.running)
         assert(not minutes._checked and not AllSetDB.buffMinutes)
         local icon = {auraType="Buff",timeLeft=7200,Duration=CreateFrame("FontString")}
         function icon:UpdateDuration() self.Duration:SetText("2h") end
@@ -142,6 +236,216 @@ local function run(mask, coldStart)
         minutes.scripts.OnClick(minutes)
         assert(not minutes._checked and not AllSetDB.buffMinutes and icon.Duration:GetText()=="2h")
         BuffFrame,hooksecurefunc=oldFrame,oldHook
+        do
+            local cf,driver,dead,locked,alt=CreateFrame,RegisterStateDriver,UnitIsDeadOrGhost,InCombatLockdown,IsAltKeyDown
+            local named,combat,pressed,writes={},false,false,0
+            local oldInbound,feeds=AuraContainerInbound,{}
+            AuraContainerInbound={}
+            local auraAPI=C_UnitAuras
+            C_UnitAuras={GetAuraDataByIndex=function() return nil end}
+            InCombatLockdown=function() return combat end
+            IsAltKeyDown=function() return pressed end
+            UnitIsDeadOrGhost=function() return false end
+            RegisterStateDriver=function(h,_,cond) h.driver=cond end
+            CreateFrame=function(kind,name,parent,template)
+                local f=cf(kind,name,parent,template)
+                local createTexture=f.CreateTexture
+                f.CreateTexture=function(...)
+                    local t=createTexture(...)
+                    t.SetColorTexture=function(self,...) self.color={...} end
+                    return t
+                end
+                if name then named[name]=f end
+                if kind=="AuraContainer" then
+                    assert(not combat and template:find("CustomAuraContainerTemplate"))
+                    f.viewport=parent
+                    parent.SetAlpha=function(view,a) view.alpha=a end
+                    f.SetUnit=function(self,unit)
+                        assert(unit=="player" or unit=="target")
+                        self.unit=unit
+                        if unit=="player" then feeds[#feeds+1]=self end
+                    end
+                    f.AddAuraSlot=function(self,key,kind,settings)
+                        assert(self.unit=="target" and kind=="HARMFUL" and not combat)
+                        settings.initializeFrame(cf("Button"))
+                    end
+                    f.AddAuraGroup=function(_,key,kind,settings)
+                        assert(not combat and kind=="HELPFUL" and settings.maxFrameCount==1)
+                        f.ids=settings.candidateFilters.includeSpellIDs
+                        settings.initializeFrame(cf("Button"))
+                    end
+                    f.SetAuraGroupCandidateFilters=function(_,key,filter)
+                        assert(not combat);f.ids=filter.includeSpellIDs
+                    end
+                end
+                if template=="SecureActionButtonTemplate" then
+                    assert(not combat)
+                    f.attrs={}
+                    f.SetAttribute=function(self,k,v) assert(not combat);self.attrs[k]=v;writes=writes+1 end
+                    for _,method in ipairs({"Show","Hide","SetPoint","ClearAllPoints","SetSize"}) do
+                        local orig=f[method]
+                        f[method]=function(...) assert(not combat,"protected "..method.." during lockdown");return orig(...) end
+                    end
+                end
+                return f
+            end
+            G.prepActivePack={key="buff-fixture",itemSet={[13452]=true,[13928]=true}}
+            B.DB().combatAlerts=nil
+            local sw=B.panel.controls.bar
+            sw.scripts.OnClick(sw)
+            local main,deck,alerts=named.AllSetBuffBar,named.AllSetBuffCombat,named.AllSetBuffAlerts
+            assert(main and deck.driver:find("mod:alt") and main.cells[1].attrs.item1=="item:13928")
+            local function gold(cell)
+                local color=cell.edge.color
+                return color[1]==1 and color[2]>.75 and color[3]<.4 and color[4]==1
+            end
+            assert(gold(main.cells[1]) and gold(deck.cells[1]),"missing buffs use gold borders")
+            B.DB().gap=5
+            B.Render(B.rows,B.rows,false,false)
+            assert(main.cells[2].dx-main.cells[1].dx==41 and deck.cells[2].dx-deck.cells[1].dx==41)
+            B.DB().gap=nil
+            assert(deck.cells[1].attrs.item1=="item:13928" and deck.cells[2].attrs.item1=="item:13452")
+            local before=writes
+            B.Render(B.rows,B.rows,false,false)
+            assert(writes==before,"countdown refresh must not rewrite secure bindings")
+            combat=true
+            B.Render(B.rows,{B.rows[1]},true,false)
+            assert(alerts:IsShown() and gold(alerts.cells[1]))
+            pressed=true
+            B.Render(B.rows,{B.rows[1]},true,false)
+            assert(not alerts:IsShown())
+            B.Render(B.rows,{B.rows[1]},true,true)
+            assert(alerts:IsShown())
+            combat=false
+            do
+                pressed=false
+                local spell={key="thorns",label="荆棘术",spell=9910,group=B.byKey.thorns,state="missing"}
+                local flask={key="flask",label="合剂",item=13510,count=1,group=B.byKey.flask,state="missing"}
+                B.Render({spell,flask},{spell,flask},false,false)
+                local thorn,drink
+                for _,f in ipairs(feeds) do
+                    if f.ids[9910] then thorn=f.viewport;assert(f.ids[467]) end
+                    if f.ids[17626] then drink=f.viewport end
+                end
+                assert(thorn and drink and thorn.alpha==0 and drink.alpha==0,"prebind native buff artwork out of combat")
+                assert(gold(thorn.cells[1]),"same missing edge for native alerts")
+                local before=writes
+                combat=true
+                spell.state="unknown";flask.state="unknown"
+                B.Render({spell,flask},{},true,false,{})
+                assert(thorn.alpha==1 and drink.alpha==0 and not alerts:IsShown())
+                B.Render({spell,flask},{},true,false,{flask=true})
+                assert(thorn.alpha==1 and drink.alpha==1)
+                pressed=true
+                B.Render({spell,flask},{},true,false,{flask=true})
+                assert(thorn.alpha==0 and drink.alpha==0)
+                pressed=false;spell.state="missing"
+                B.Render({spell,flask},{spell},true,false,{})
+                assert(alerts:IsShown() and thorn.alpha==0 and writes==before)
+                spell.state="soon"
+                B.Render({spell,flask},{spell},true,false,{})
+                assert(not gold(alerts.cells[1]),"a reused cell must clear its missing highlight")
+                combat=false
+            end
+            do
+                local oc,og,oe,ok,ogr,oco,ovi,oi=UnitClass,UnitGUID,UnitExists,IsPlayerSpell,GetNumGroupMembers,UnitIsConnected,UnitIsVisible,UnitIsUnit
+                UnitClass=function(u) return "职业",u=="player" and "PALADIN" or "ROGUE" end
+                UnitExists=function(u) return u=="player" or u=="party1" end
+                UnitGUID=function(u) return u.."-guid" end
+                IsPlayerSpell=function(id) return id==25291 or id==25290 or id==20217 end
+                GetNumGroupMembers=function() return 2 end
+                UnitIsConnected=function() return true end
+                UnitIsVisible=UnitIsConnected
+                UnitIsUnit=function(a,b) return a==b end
+                B.Invalidate()
+                local bar=assert(named.AllSetBlessingBar,"missing paladin buttons")
+                local might,wisdom=bar.cells[1],bar.cells[2]
+                assert(might.attrs.unit=="party1" and might.attrs.spell1==25291)
+                assert(wisdom.attrs.unit=="player" and wisdom.attrs.spell1==25290)
+                local open=B.panel.controls.blessings
+                assert(open and open:IsShown() and open.label.text=="祝福分配")
+                SlashCmdList.ALLSET("bless")
+                assert(G.GetActiveTab()=="buffs" and open._kind=="primary")
+                local page=B.Blessings.panel
+                assert(page:IsShown() and page.members[2].data.guid=="party1-guid")
+                local choose=page.classes.ROGUE.kings
+                choose.scripts.OnClick(choose)
+                assert(bar.cells[3].attrs.unit=="party1" and not might.attrs.type1)
+                local personal=page.members[2].choice
+                personal.scripts.OnClick(personal)
+                local menu=upvalue(G.UI.ShowDropdown,"activeDropdown")
+                local option=menu.rows[2]
+                option.scripts.OnClick(option)
+                assert(might.attrs.unit=="party1" and not bar.cells[3].attrs.type1)
+                open.scripts.OnClick(open)
+                assert(page:IsShown() and not B.Debuffs.panel:IsShown())
+                SlashCmdList.ALLSET("减益")
+                assert(not page:IsShown() and B.Debuffs.panel:IsShown())
+                SlashCmdList.ALLSET("增益")
+                assert(not B.Debuffs.panel:IsShown() and B.panel.controls.left:IsShown())
+                local previous=UnitGUID
+                UnitGUID=function(u) return u.."-changed" end
+                might.scripts.PreClick(might,"LeftButton")
+                assert(not might.attrs.type1,"do not bless a replacement group member")
+                UnitGUID=previous
+                B.Invalidate()
+                assert(might.attrs.type1=="spell")
+                combat=true
+                B.Render(B.rows,B.rows,true,false)
+                assert(bar.driver:find("combat") and bar.driver:find("hide"))
+                combat=false
+                UnitClass,UnitGUID,UnitExists,IsPlayerSpell,GetNumGroupMembers,UnitIsConnected,UnitIsVisible,UnitIsUnit=oc,og,oe,ok,ogr,oco,ovi,oi
+                B.Invalidate()
+                assert(not might:IsShown() and not might.attrs.type1)
+            end
+            local previousLevel,container,stock=UnitLevel,C_Container,C_Item.GetItemCount
+            UnitLevel=function() return 27 end
+            C_Container={GetItemCooldown=function() return 0,0,1 end}
+            C_Item.GetItemCount=function(id) return id==211527 and 1 or 0 end
+            local controls=B.panel.controls
+            local function mode(key)
+                local b=assert(controls.modes[key])
+                b.scripts.OnClick(b)
+            end
+            mode("level")
+            assert(controls.threshold.label.text=="2 分钟")
+            assert(controls.preview.cells[2].timer.text=="2m","preview matches the leveling threshold")
+            assert(controls.title.text:find("练级") and main.cells[1].attrs.item1=="item:211527")
+            assert(main.cells[1].stock.text=="0/3" and not deck.cells[1].attrs.item1)
+            controls.always.scripts.OnClick(controls.always)
+            assert(B.Options().always)
+            C_Container.GetItemCooldown=function() return GetTime(),600,1 end
+            B.Invalidate()
+            assert(main.cells[1].timer.text=="10m" and not main.cells[1].attrs.type1)
+            mode("raid")
+            assert(controls.threshold.label.text=="5 分钟")
+            assert(not controls.always._checked and controls.title.text:find("团本"))
+            assert(main.cells[1].attrs.item1=="item:13928")
+            mode("auto")
+            assert(B.Mode()=="level" and controls.always._checked)
+            UnitLevel,C_Container,C_Item.GetItemCount=previousLevel,container,stock
+            sw.scripts.OnClick(sw)
+            assert(not main.cells[1]:IsShown() and not deck.cells[1].attrs.item1)
+            assert(B.running and controls.combatAlerts._checked)
+            combat,pressed=true,true
+            B.Render(B.rows,{B.rows[1]},true,false)
+            assert(alerts:IsShown() and not alerts.note.text:find("Alt"),"no Alt prompt with the click bar off")
+            combat,pressed=false,false
+            controls.combatAlerts.scripts.OnClick(controls.combatAlerts)
+            assert(not B.running and not alerts:IsShown())
+            C_UnitAuras=auraAPI
+            AuraContainerInbound=oldInbound
+            CreateFrame,RegisterStateDriver,UnitIsDeadOrGhost,InCombatLockdown,IsAltKeyDown=cf,driver,dead,locked,alt
+        end
+        assert(G.SetModuleEnabled("buffs",false))
+        G.RefreshUI()
+        assert(G.GetActiveTab()=="buffs" and G.IsTabVisible("buffs") and not B.running)
+        local prefs=AllSetDB.buffManager
+        SlashCmdList.ALLSET("settings")
+        assert(G.GetActiveTab()=="settings" and not pages.buffs:IsShown())
+        buttons.buffs.scripts.OnClick(buttons.buffs)
+        assert(G.Buffs.panel==pages.buffs and AllSetDB.buffManager==prefs and not AllSetDB.buffManagerEnabled)
+        SlashCmdList.ALLSET("settings")
         local compact = assert(switches.compactItemStats)
         assert(not compact._checked and AllSetDB.compactItemStats ~= true)
         compact.scripts.OnClick(compact)
@@ -446,6 +750,26 @@ local function run(mask, coldStart)
         if mask==64 then
             assert(not calls.AllSet_Wardrobe and not G.Wardrobe and not G.Tabs.wardrobe)
         else
+            -- All eight tabs fit at both supported header widths, even when
+            -- wardrobe and scenarios are visible at the same time.
+            local paint=upvalue(G.SelectTab,"RefreshTabStyles")
+            local tabs=upvalue(paint,"tabButtons")
+            local original=AllSetWindow:GetWidth()
+            for _,width in ipairs({1000,1040}) do
+                AllSetWindow:SetWidth(width)
+                paint(true)
+                local x=0
+                for _,key in ipairs({"enchant","supply","buffs","gear","scenarios","cart","wardrobe","settings"}) do
+                    local b=tabs[key]
+                    assert(b:IsShown() and b._tabX==x, key)
+                    assert(b:GetWidth()>=(key=="settings" and 50 or 68))
+                    x=x+b:GetWidth()+2
+                end
+                assert(216+x-2<=width-184,"navigation must leave room for auction controls")
+                assert(tabs.wardrobe.label:GetText()=="幻化间 Beta" and tabs.wardrobe:GetWidth()>=82)
+                assert(tabs.buffs.label:GetText()=="增益管理")
+            end
+            AllSetWindow:SetWidth(original)
             assert(G.SetModuleEnabled("wardrobe",false))
             assert(G.IsTabVisible("scenarios") and G.IsModuleEnabled("scenarios") and s.DB()==config)
         end

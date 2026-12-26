@@ -1,3 +1,27 @@
+# All Set 2.5.21
+
+## 中文
+
+- 主导航新增「增益管理」，可分别设置个人增益、目标减益和圣骑士祝福分配。「小时转分钟」移至个人增益，保留原有设置。
+- 个人增益可自动切换练级和团本模式，结合职业、套餐和背包推荐补给。练级默认提前 2 分钟提醒，满层睡袋也遵循此设置。团本默认提前 5 分钟。
+- 战斗中提示缺失的职业和团队增益，以及即将到期或在战斗中失效的消耗品。按住 Alt 可展开预先绑定的补给条。
+- 目标减益默认在五人本和团本中追踪 10 组常用效果，另有 14 组可选。选中可攻击目标后显示缺失、层数和剩余时间。
+- 提醒图标间距可调。缺失增益默认金边，缺失减益默认红边，可分别自选颜色、启用柔和呼吸或关闭高亮。
+- 圣骑士可按职业或队员分配祝福，每次点击为下一位补祝福，条件合适时优先使用强效祝福。
+
+适用于魔兽世界无限服 1.60.1。首次安装增益管理子插件后请完整重启游戏，输入 `/prep buffs` 打开设置。Auctionator 为可选依赖。
+
+## English
+
+- Added Buff Manager to the main navigation with Personal Buffs, Target Debuffs and Paladin-only Blessing Assignments. Hours to Minutes moved to Personal Buffs and retains its previous setting.
+- Personal Buffs switches between leveling and raid profiles automatically. Suggestions reflect your class, supply pack and inventory. The default warning is 2 minutes for leveling, including a fully stacked sleeping bag, and 5 minutes for raids.
+- Combat alerts cover missing class and group buffs, consumables nearing expiry and consumable effects lost during combat. Hold Alt to reveal the prebound action bar.
+- Target Debuffs tracks 10 common effect groups by default in dungeons and raids, with 14 more available. Select a hostile target to see missing effects, stacks and time remaining.
+- Adjust icon spacing and customize each bar separately. Missing buffs default to gold borders and missing debuffs to red. Choose a custom color, optional soft pulse or no highlight.
+- Paladins can assign blessings by class or player. Each click buffs the next eligible player and favors Greater Blessings when appropriate.
+
+For WoW Forever 1.60.1. Restart the game after installing the new module for the first time, then use `/prep buffs` to open it. Auctionator is optional.
+
 # All Set 2.5.20
 
 ## 中文

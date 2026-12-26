@@ -49,7 +49,9 @@ end
 
 local tabs, pages = freshWindow()
 expectTab("gear", pages)
-expectLayout(tabs, {"enchant", "supply", "gear", "cart", "settings"})
+assert(G.IsTabVisible("buffs") and pages.buffs and tabs.buffs.label:GetText()=="增益管理",
+    "Buff Manager should be a first-class tab even when reminders are off")
+expectLayout(tabs, {"enchant", "supply", "buffs", "gear", "cart", "settings"})
 SlashCmdList.ALLSET("settings")
 expectTab("settings", pages)
 local switches = upvalue(G.Tabs.settings.Refresh, "switches")
@@ -57,9 +59,9 @@ local gear, wardrobe = switches.gearTabEnabled, switches.wardrobeBeta
 assert(gear._checked)
 gear.scripts.OnClick(gear)
 assert(db.gearTabEnabled == false and not gear._checked)
-expectLayout(tabs, {"enchant", "supply", "cart", "settings"})
+expectLayout(tabs, {"enchant", "supply", "buffs", "cart", "settings"})
 wardrobe.scripts.OnClick(wardrobe)
-expectLayout(tabs, {"enchant", "supply", "cart", "wardrobe", "settings"})
+expectLayout(tabs, {"enchant", "supply", "buffs", "cart", "wardrobe", "settings"})
 SlashCmdList.ALLSET("gear")
 SlashCmdList.ALLSET("gear") -- the shortcut does not close its visible fallback
 expectTab("supply", pages)
@@ -70,12 +72,12 @@ assert(db.cart == cart and G.GetCatalogDB() == catalog and G.IsItemInCart(item, 
 -- Reconstruct the window using the persisted flag, then re-enable from Settings.
 tabs, pages = freshWindow()
 expectTab("supply", pages)
-expectLayout(tabs, {"enchant", "supply", "cart", "wardrobe", "settings"})
+expectLayout(tabs, {"enchant", "supply", "buffs", "cart", "wardrobe", "settings"})
 SlashCmdList.ALLSET("settings")
 gear = upvalue(G.Tabs.settings.Refresh, "switches").gearTabEnabled
 assert(not gear._checked)
 gear.scripts.OnClick(gear)
-expectLayout(tabs, {"enchant", "supply", "gear", "cart", "wardrobe", "settings"})
+expectLayout(tabs, {"enchant", "supply", "buffs", "gear", "cart", "wardrobe", "settings"})
 SlashCmdList.ALLSET("gear")
 expectTab("gear", pages)
 db.gearTabEnabled = false

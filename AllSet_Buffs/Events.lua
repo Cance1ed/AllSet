@@ -1,0 +1,164 @@
+local addon,B=...
+local G=AllSetCore
+local P=B.Blessings
+local listener=CreateFrame("Frame")
+local timer,queued,dirty,plan,watched=nil,nil,true,nil,{}
+B.muted={}
+
+local function cancel()
+    if timer then timer:Cancel();timer=nil end
+end
+
+local function refresh()
+    cancel()
+    if not B.running then return end
+    local combat=InCombatLockdown()
+    local dead=UnitIsDeadOrGhost("player")
+    local mode=B.Mode()
+    if mode~=B.activeMode then dirty=true end
+    if dirty and not combat then
+        if B.activeMode~=mode then watched={} end
+        B.activeMode=mode
+        if mode=="raid" and not G.prepActivePack and G.RefreshRaidSupplies then G.RefreshRaidSupplies() end
+        plan,B.catalog=B.Plan()
+        dirty=false
+        local active={}
+        local stockOnly=B.Options().stockOnly
+        local muted=B.Mutes()
+        for _,r in ipairs(plan) do
+            if not muted[r.key] and not (stockOnly and r.item and r.count==0) then
+                active[#active+1]=r
+            end
+        end
+        plan=active
+    end
+    if not plan then return end
+    local now=GetTime()
+    local a,hands=B.Snapshot(now)
+    local all=B.Evaluate(plan,a,hands,now)
+    if not combat then watched={} end
+    local delay
+    local cfg=B.Options()
+    local threshold=B.Threshold(cfg)
+    if P and not combat then
+        P.last=B.DB().bar~=false and not dead and P.Enabled() and P.Survey() or nil
+        if P.last and #P.last.members>1 then delay=2 end
+        if P.last then
+            for _,member in ipairs(P.last.members) do
+                if member.remaining then
+                    local left=member.remaining-P.last.threshold
+                    if left>0 then delay=math.min(delay or left,left) end
+                end
+            end
+        end
+    end
+    for _,r in ipairs(all) do
+        if r.expires then watched[r.key]=true end
+        if combat and r.item and (dirty or (IsAltKeyDown and IsAltKeyDown())) then r.count=B.Count(r.item) end
+        local left=r.cooldown or r.remaining
+        if left and not (r.group.noCombat and combat) then
+            local wait=left-(r.cooldown and 0 or threshold)
+            if wait<=0 or cfg.always then
+                wait=left<=60 and 1 or math.min(wait>0 and wait or 60,(left-0.01)%60+0.02)
+            end
+            delay=math.min(delay or wait,wait)
+        end
+    end
+    local visible=B.Visible(all,combat,dead,watched)
+    B.rows=all
+    B.Render(all,visible,combat,dead,watched)
+    if B.panel and B.panel:IsVisible() and not combat then B.RefreshSettings() end
+    if C_Timer and C_Timer.NewTimer and delay and not dead then
+        timer=C_Timer.NewTimer(math.max(.2,delay+.05),refresh)
+    end
+end
+
+local function queue()
+    if queued or not B.running then return end
+    if not C_Timer or not C_Timer.After then refresh();return end
+    queued=true
+    C_Timer.After(.18,function() queued=nil; refresh() end)
+end
+
+function B.PackChanged()
+    if B.Mode()=="level" and B.activeMode=="level" then return end
+    dirty=true
+    if not InCombatLockdown() then queue() end
+end
+
+function B.Invalidate()
+    dirty=true
+    if P then P.Clear() end
+    if B.running then refresh()
+    elseif B.panel and B.panel:IsVisible() then B.RefreshSettings() end
+end
+
+function B.RefreshBlessingsSoon()
+    if P then P.Clear();queue() end
+end
+
+listener:SetScript("OnEvent",function(_,event,unit)
+    if P and event=="UNIT_AURA" then
+        if not InCombatLockdown() and (unit=="player" or (P.last and type(unit)=="string"
+            and (unit:match("^party%d+$") or unit:match("^raid%d+$")))) then
+            P.Clear(unit)
+            if unit~="player" then queue() end
+        end
+    elseif P and (event=="GROUP_ROSTER_UPDATE" or event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_REGEN_ENABLED") then
+        P.Clear()
+    end
+    if event=="GROUP_ROSTER_UPDATE" or event=="PLAYER_ENTERING_WORLD" then B.ClearRoster() end
+    if event=="PLAYER_LEVEL_UP" then B.newLevel=tonumber(unit) end
+    if event=="PLAYER_ENTERING_WORLD" then B.newLevel=nil end
+    if event=="BAG_UPDATE_COOLDOWN" then
+        if B.activeMode=="level" and not InCombatLockdown() then queue() end
+        return
+    end
+    if event=="MODIFIER_STATE_CHANGED" then
+        if InCombatLockdown() and (unit=="LALT" or unit=="RALT") then refresh() end
+    elseif event=="PLAYER_REGEN_DISABLED" or event=="PLAYER_DEAD" then
+        refresh()
+    elseif event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_ALIVE" or event=="PLAYER_UNGHOST" then
+        dirty=true
+        refresh()
+        queue()
+    elseif event=="UNIT_AURA" then
+        if unit=="player" then queue() end
+    else
+        dirty=true
+        queue()
+    end
+end)
+
+function B.ApplyEnabled()
+    G.ApplyBuffMinutes()
+    local cfg=B.DB()
+    B.running=G.IsModuleEnabled("buffs") and (cfg.bar~=false or cfg.combatAlerts~=false)
+    listener:UnregisterAllEvents()
+    dirty=true
+    if B.Debuffs then B.Debuffs.Apply() end
+    if not B.running then
+        if P then P.last=nil;P.Clear() end
+        cancel()
+        B.ClearRoster()
+        plan,B.rows,B.catalog,watched=nil,nil,nil,{}
+        B.activeMode=nil
+        B.HideBars()
+        return
+    end
+    if cfg.combatAlerts~=false and not AuraContainerInbound and C_AddOns and C_AddOns.LoadAddOn
+        and C_AddOns.DoesAddOnExist and C_AddOns.DoesAddOnExist("Blizzard_AuraContainer") then
+        pcall(C_AddOns.LoadAddOn,"Blizzard_AuraContainer")
+    end
+    if P and P.IsPaladin() then listener:RegisterEvent("UNIT_AURA")
+    else listener:RegisterUnitEvent("UNIT_AURA","player") end
+    pcall(listener.RegisterEvent,listener,"ADDON_RESTRICTION_STATE_CHANGED")
+    for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED","PLAYER_DEAD",
+        "PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_EQUIPMENT_CHANGED","BAG_UPDATE_DELAYED","GROUP_ROSTER_UPDATE",
+        "SPELLS_CHANGED","MODIFIER_STATE_CHANGED","PLAYER_LEVEL_UP","ACTIVE_TALENT_GROUP_CHANGED",
+        "PLAYER_UPDATE_RESTING","ZONE_CHANGED_NEW_AREA","BAG_UPDATE_COOLDOWN"}) do
+        listener:RegisterEvent(event)
+    end
+    refresh()
+end
+G.RegisterModule("buffs",addon)

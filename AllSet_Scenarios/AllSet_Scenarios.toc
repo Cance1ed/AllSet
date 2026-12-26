@@ -5,7 +5,7 @@
 ## Group: AllSet
 ## IconTexture: Interface\Icons\INV_Chest_Chain_04
 ## Notes: 双天赋换装、骑速换装、特攻配装与手动抗性套，换装前检查命中和套装。
-## Version: 2.5.20
+## Version: 2.5.21
 ## Dependencies: AllSet
 ## LoadOnDemand: 1
 

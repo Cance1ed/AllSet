@@ -1,4 +1,4 @@
-local _, G = ...
+local G = AllSetCore
 local enabled = false
 local function weakKeys() return setmetatable({}, {__mode="k"}) end
 local hooked = weakKeys()
@@ -152,7 +152,7 @@ local function applyEUI()
 end
 
 function G.ApplyBuffMinutes()
-    local on = AllSetDB and AllSetDB.buffMinutes == true
+    local on = AllSetDB and AllSetDB.buffMinutes == true and (not G.IsModuleEnabled or G.IsModuleEnabled("buffs"))
     if not on and not enabled then return end
     enabled = on
     applyStock()

@@ -680,6 +680,7 @@ function UI.RefreshTheme()
     for sb in pairs(themedScanButtons) do if sb.Paint then sb:Paint(sb._over) end end
     for sw in pairs(themedSwitches) do if sw.Paint then sw:Paint() end end
     for bar in pairs(themedTabIndicators) do bar:SetColorTexture(r, g, b, 0.98) end
+    if G.Buffs and G.Buffs.RefreshColors then G.Buffs.RefreshColors() end
     for fs, kind in pairs(themedTitles) do
         local c = (kind == "eyebrow") and UI.P.eyebrowColor or UI.P.titleColor
         if c then fs:SetTextColor(c[1], c[2], c[3], c[4] or 1) end

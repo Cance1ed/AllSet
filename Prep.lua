@@ -1540,6 +1540,7 @@ function G.RefreshActiveRaidPackState()
         e.inActivePack = pack and pack.itemSet[id] or false
     end
     G.prepActivePack = pack
+    if G.Buffs and G.Buffs.PackChanged then G.Buffs.PackChanged() end
     return pack
 end
 
@@ -1914,7 +1915,7 @@ function G.RefreshPrepData()
         G.prepEnchantSlots, G.prepEnchantByKey = {}, {}
         G.prepEnchantStats = { missing = 0, alt = 0, ok = 0, checked = 0 }
     end
-    if G.IsModuleEnabled("supply") or next(db.prepRaidChecked) then
+    if G.IsModuleEnabled("supply") or (G.Buffs and G.Buffs.running) or next(db.prepRaidChecked) then
         G.RefreshRaidSupplies()
     else
         G.prepRaidAll, G.prepRaidLists, G.prepRaidByID, G.prepRaidChoiceResults = {}, {}, {}, {}

@@ -1,0 +1,137 @@
+-- Simulate the player's actual combat event order without any external aura addon.
+local G,B={UI={}},{}
+assert(loadfile("Modules.lua"))("AllSet",G)
+assert(loadfile("Data_Prep.lua"))("AllSet",G)
+local now,fight,dead,alt=100,false,false,false
+local current={}
+local timers={}
+local listener
+local function loadPart(name)
+    assert(loadfile("AllSet_Buffs/"..name..".lua"))("AllSet_Buffs",B)
+end
+function UnitClass(u) if u=="party1" then return "牧师","PRIEST" end return "德鲁伊","DRUID" end
+function UnitLevel() return 60 end
+function GetTime() return now end
+function UnitIsDeadOrGhost() return dead end
+function IsPlayerSpell(id) return id==9910 end
+function UnitIsConnected() return true end
+function GetNumGroupMembers() return 2 end
+function UnitExists(u) return u=="party1" or u=="player" end
+function UnitIsUnit(a,b) return a==b end
+function IsAltKeyDown() return alt end
+function InCombatLockdown() return fight end
+C_Item={GetItemCount=function() return 2 end}
+C_UnitAuras={GetAuraDataByIndex=function(u,i) assert(u=="player");return current[i] end}
+C_Timer={After=function(delay,f) timers[#timers+1]=f end}
+function CreateFrame()
+    return {RegisterEvent=function()end,RegisterUnitEvent=function()end,UnregisterAllEvents=function()end,
+        SetScript=function(_,event,callback) if event=="OnEvent" then listener=callback end end}
+end
+G.RaidClassAllowed=function() return true end
+G.RaidWeaponHands=function() return nil end
+G.ApplyBuffMinutes=function() end
+G.prepActivePack={key="raid/test",itemSet={[13452]=true,[250341]=true,[13928]=true,[13446]=true}}
+AllSetDB={buffManagerEnabled=true}
+loadPart("Catalog")
+loadPart("Tracker")
+local shown,all,hidden
+function B.Render(rows,visible) all,shown,hidden=rows,visible,false end
+function B.HideBars() hidden=true end
+loadPart("Events")
+local function trigger(event,unit)
+    listener(nil,event,unit)
+    local q=timers;timers={}
+    for _,f in ipairs(q) do f() end
+end
+local function find(k,rows)
+    for _,r in ipairs(rows or shown) do if r.key==k then return r end end
+end
+local function aura(id,time) return {spellId=id,expirationTime=time or 0} end
+
+-- Missing before the pull was formerly dropped unless the buff had been active.
+B.ApplyEnabled()
+assert(find("thorns") and find("fort") and find("agi"))
+fight=true
+trigger("PLAYER_REGEN_DISABLED")
+assert(find("thorns") and find("thorns").state=="missing","missing Thorns must survive combat entry")
+assert(find("fort") and not find("fort").spell,"missing teammate-provided Fortitude")
+assert(not find("agi") and not find("food") and not find("quick13446"),"no pre-pull consumables or instant items")
+current={aura(467,now+700),aura(21564,now+700),aura(17538,now+600),aura(1250948,now+25)}
+trigger("UNIT_AURA","player")
+assert(not find("thorns") and not find("fort") and not find("agi") and find("mp5").state=="soon")
+current={aura(9910,now+5)}
+trigger("UNIT_AURA","player")
+assert(find("thorns").state=="soon" and find("agi") and find("mp5"))
+now=now+6
+trigger("UNIT_AURA","player")
+assert(find("thorns").state=="missing" and not find("food"))
+dead=true;trigger("PLAYER_DEAD")
+assert(find("food") and not find("quick13446"))
+dead,fight=false,false;trigger("PLAYER_REGEN_ENABLED")
+assert(find("thorns") and find("food"))
+
+
+-- One unrelated restricted aura must not hide the rest of the list.
+local secret={}
+function issecretvalue(v) return rawequal(v,secret) end
+local spellAuras={}
+local restricted={}
+local calls={}
+C_Secrets={ShouldAurasBeSecret=function() return false end,
+    ShouldSpellAuraBeSecret=function(id) return restricted[id]==true end}
+C_UnitAuras.GetPlayerAuraBySpellID=function(id)
+    assert(not restricted[id],"must not query hidden spells")
+    calls[id]=(calls[id] or 0)+1
+    return spellAuras[id]
+end
+current={{spellId=secret,expirationTime=secret}}
+spellAuras[21564]=aura(21564,now+720)
+fight=true;trigger("PLAYER_REGEN_DISABLED")
+assert(find("thorns") and not find("fort"),"secret unrelated aura cannot block public reads")
+spellAuras[9910]=aura(9910,now+10)
+trigger("UNIT_AURA","player")
+assert(find("thorns").state=="soon")
+spellAuras[9910]=nil
+restricted[9910]=true
+trigger("UNIT_AURA","player")
+assert(not find("thorns") and find("thorns",all).state=="unknown","unavailable must not be reported missing")
+C_Secrets.ShouldAurasBeSecret=function() return true end
+restricted[9910]=nil
+current={}
+trigger("ADDON_RESTRICTION_STATE_CHANGED")
+assert(find("thorns") and not find("fort"))
+C_Secrets.ShouldSpellAuraBeSecret=nil
+trigger("UNIT_AURA","player")
+assert(not find("thorns") and find("thorns",all).state=="unknown")
+C_Secrets=nil
+current={{spellId=1234567,expirationTime=secret}}
+trigger("UNIT_AURA","player")
+assert(find("thorns") and find("thorns").state=="missing")
+current={{spellId=9910,expirationTime=secret}}
+trigger("UNIT_AURA","player")
+assert(not find("thorns"))
+fight=false;current={};trigger("PLAYER_REGEN_ENABLED")
+
+
+B.DB().bar=false
+B.ApplyEnabled()
+assert(B.running and not hidden,"click bar off should not stop the combat reminder")
+fight=true
+trigger("PLAYER_REGEN_DISABLED")
+assert(find("thorns") and find("fort"))
+fight=false
+B.DB().combatAlerts=false
+B.ApplyEnabled()
+assert(hidden and not B.running,"both off should preserve timer-only mode")
+B.DB().combatAlerts=true
+B.ApplyEnabled()
+B.SetChoice("thorns",false)
+fight=true;trigger("PLAYER_REGEN_DISABLED")
+assert(not find("thorns") and find("fort"),"disabled spells must remain disabled")
+fight=false;trigger("PLAYER_REGEN_ENABLED")
+B.SetChoice("thorns",nil)
+B.Options().team=false
+B.Invalidate()
+fight=true;trigger("PLAYER_REGEN_DISABLED")
+assert(find("thorns") and not find("fort"),"respect team opt-out")
+fight=false;trigger("PLAYER_REGEN_ENABLED")

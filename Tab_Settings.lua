@@ -22,7 +22,6 @@ local threatOption = {
 local sections = {
     { title = "实验性功能", y = 48, height = 226, options = {
         sceneOption, wardrobeOption, guardOption,
-        { key = "buffMinutes", name = "Buff 小时转分钟", description = "右上角增益按剩余分钟显示（2h → 120m），秒数和变色不变。" },
     } },
     { title = "备战与提醒", y = 284, height = 226, options = {
         { module = "enchant", description = "检查装备附魔，汇总所需材料。" },
@@ -65,7 +64,6 @@ local function SetOption(option, value)
         AllSetDB[key] = value
     end
     if key == "showPlayerModels" then UI.ApplyPlayerModelSetting() end
-    if key == "buffMinutes" then G.ApplyBuffMinutes() end
     if key == "versionNotices" then G.ApplyVersionNotices() end
     if not value and (key == "wardrobeBeta" or key == "showPlayerModels") then
         local studio = G.Tabs.wardrobe

@@ -1,0 +1,216 @@
+-- Run with Lua 5.1. Exercise class and individual plans on the real module.
+local G,B={UI={}},{}
+AllSetCore,AllSetDB=G,{buffManagerEnabled=true}
+local now,locked,symbols=100,false,0
+local units={
+    player={guid="self",class="PALADIN",aura=25918},
+    party1={guid="w1",class="WARRIOR"},party2={guid="w2",class="WARRIOR"},
+    party3={guid="m1",class="MAGE",aura=25291},
+}
+local known={[19740]=true,[25291]=true,[25290]=true,[20217]=true,[25916]=true,[25918]=true,[25898]=true}
+function IsPlayerSpell(id) return known[id] end
+function UnitClass(unit) return "职业",units[unit].class end
+function UnitName(unit) return "同名",units[unit].guid end
+function UnitGUID(unit) return units[unit] and units[unit].guid end
+function UnitIsUnit(a,b) return UnitGUID(a)==UnitGUID(b) end
+function UnitExists(u) return units[u]~=nil end
+function UnitIsConnected(u) return not units[u].offline end
+function UnitIsDeadOrGhost(u) return units[u].dead==true end
+function UnitIsVisible(u) return not units[u].hidden end
+function UnitLevel() return 60 end
+function GetNumGroupMembers() return 4 end
+function GetTime() return now end
+function InCombatLockdown() return locked end
+C_Item={GetItemCount=function(id) assert(id==21177);return symbols end}
+C_Spell={IsSpellInRange=function(id,unit) return not units[unit].far end}
+C_UnitAuras={GetAuraDataByIndex=function(u,i)
+    assert(not locked)
+    local r=units[u]
+    if i==1 and r.aura then return {spellId=r.aura,expirationTime=r.expires or now+3600,sourceUnit="other"} end
+end}
+for _,file in ipairs({"Catalog","Tracker","Blessings","Display"}) do
+    assert(loadfile("AllSet_Buffs/"..file..".lua"))("AllSet_Buffs",B)
+end
+local P=B.Blessings
+local function survey() return P.Survey(true) end
+local p=survey()
+assert(p.might.due==2 and p.might.unit=="party1" and p.might.spell==25291)
+assert(p.wisdom.due==1 and p.wisdom.unit=="party3","other paladin's Might cannot satisfy Wisdom")
+units.party1.aura=25782
+assert(survey().might.unit=="party2","skip another paladin's equivalent greater blessing")
+units.party2.aura=19740
+assert(not survey().might.unit and survey().might.due==0)
+P.Assign("WARRIOR","kings")
+P.Assign("w2","wisdom",true)
+p=survey()
+assert(p.kings.unit=="party1" and p.wisdom.due==2 and p.might.due==0)
+units.party1,units.party2=units.party2,units.party1
+assert(survey().kings.unit=="party2","per-player choice must follow GUID, not unit token or name")
+P.Assign("w2",nil,true)
+assert(survey().kings.due==2)
+
+symbols=1
+p=survey()
+assert(p.kings.spell==25898 and p.kings.targets==2 and p.kings.class=="WARRIOR")
+P.Assign("w1","skip",true)
+assert(survey().kings.spell==20217, "never cast class-wide when a member opted out")
+P.Assign("w1","might",true)
+assert(survey().kings.spell==20217 and survey().might.due==0)
+P.Assign("w1",nil,true)
+symbols=0
+assert(survey().kings.spell==20217)
+known[1225503]=true
+assert(survey().kings.spell==25898,"reagent economy")
+units.party1.far=true
+p=survey()
+assert(p.kings.unit=="party2" and p.kings.spell==20217 and p.members[2].status=="far")
+units.party2.dead=true
+assert(not survey().kings.unit)
+units.party1.far,units.party2.dead=nil,nil
+units.party1.aura,units.party1.expires=20217,now+37
+assert(survey().kings.unit=="party2","missing comes before expiring")
+units.party2.aura=25898
+assert(survey().kings.unit=="party1" and survey().kings.spell==20217)
+units.party1.expires=now+2000
+assert(not survey().kings.unit)
+units.party2.offline=true
+assert(not survey().kings.unit)
+units.party2.offline=nil
+locked=true
+assert(not survey())
+locked=false
+known[1225503]=false
+P.Assign("WARRIOR","might")
+units.party1.aura,units.party2.aura=nil,nil
+symbols=1
+assert(survey().might.spell==25916)
+known[25916]=false
+assert(survey().might.spell==25291,"fall back to best single-target rank")
+known[25916]=true
+
+
+local attrs={}
+local button={SetAttribute=function(_,k,v) assert(not locked);attrs[k]=v end}
+local rows=P.Actions(survey())
+local first=rows[1]
+assert(first.bless=="might" and first.unit=="party1" and first.spell==25916 and first.count==2)
+assert(B.Bind(button,first) and attrs.type1=="spell" and attrs.unit=="party1" and attrs.spell1==25916)
+assert(P.Valid(first))
+units.party1,units.party2=units.party2,units.party1
+assert(not P.Valid(first),"do not cast on changed raid token")
+first=P.Actions(survey())[1]
+assert(P.Valid(first))
+symbols=0
+assert(not P.Valid(first),"do not cast stale greater after losing the last Symbol")
+symbols=1
+units.party1.aura=25291
+assert(not P.Valid(first))
+local nextRow=P.Actions(survey())[1]
+assert(nextRow.unit=="party2" and nextRow.spell==25291 and nextRow.count==1)
+B.Bind(button,nextRow)
+assert(attrs.unit=="party2" and attrs.spell1==25291)
+locked=true
+assert(not P.Valid(nextRow) and not B.Bind(button,first))
+locked=false
+units.party2.aura=25916
+local done=P.Actions(survey())[1]
+assert(not done.spell and not done.unit and done.count==0)
+B.Bind(button,done)
+assert(not attrs.type1 and not attrs.unit and not attrs.spell1)
+B.Bind(button,{spell=20217})
+assert(attrs.unit=="player","normal self-cast unaffected")
+
+
+G.RaidWeaponHands=function() return "blunt" end
+G.prepActivePack={key="current",itemSet={}}
+G.RAID_CONSUMABLES={}
+function G.RaidClassAllowed() return true end
+function GetItemCount() return 0 end
+-- The paladin's dedicated assignments replace the undifferentiated self button.
+local function lookup(list,key) for _,r in ipairs(list) do if r.key==key then return r end end end
+assert(not lookup(B.Plan(),"blessing"))
+local old=P.Config()
+function B.Invalidate() end
+old.pinned=true
+B.SetMode("level")
+assert(P.Config()~=old)
+B.SetMode("raid")
+assert(P.Config()==old and P.Config().pinned)
+local read=B.ReadAuras
+local scans=0
+B.ReadAuras=function(...) scans=scans+1;return read(...) end
+P.Clear()
+P.Survey()
+local firstCount=scans
+P.Survey()
+assert(scans==firstCount and firstCount==4,"one roster scan, reuse between refreshes")
+P.Clear("party2")
+P.Survey()
+assert(scans==firstCount+1,"single affected unit only")
+B.ReadAuras=read
+
+
+-- Full raid, including the player's own raid token and duplicate short names.
+function IsInRaid() return true end
+function GetNumGroupMembers() return 40 end
+units.raid1=units.player
+for i=2,40 do units["raid"..i]={guid="r"..i,class=i<=20 and "ROGUE" or "MAGE"} end
+p=survey()
+assert(#p.members==40 and p.might.due==19 and p.wisdom.due==20)
+assert(p.might.spell==25916 and p.wisdom.spell==25918)
+P.Config().preferGreater=false
+assert(survey().might.spell==25291)
+P.Config().preferGreater=true
+units.raid2.aura=19740
+p=survey()
+assert(p.might.due==18 and p.might.spell==25291 and p.might.unit=="raid3")
+C_Secrets={ShouldAurasBeSecret=function() return true end}
+p=survey()
+assert(p.might.due==0 and not p.might.unit and p.members[1].status=="unknown")
+C_Secrets=nil
+P.Assign("r5","kings",true)
+assert(survey().kings.unit=="raid5")
+P.Assign("r5",nil,true)
+units.raid2.aura=nil
+units.raid3.guid=nil
+assert(survey().might.spell==25291)
+units.raid3.guid="r3"
+function IsInRaid() return false end
+function GetNumGroupMembers() return 0 end
+units.player.aura=nil
+known[25290],known[25918],known[20217],known[25898]=nil,nil,nil,nil
+p=survey()
+assert(p.might.unit=="player","auto fallback to learned blessing for a low-level paladin")
+P.Assign("PALADIN","wisdom")
+assert(not survey().wisdom.spell and survey().members[1].status=="unlearned","respect explicit plan")
+
+
+-- A specific aura/imbue pick is stricter than the generic "any" default.
+known[465],known[19891]=true,true
+B.SetChoice("aura",19891)
+local function stateFor(key,a,h)
+    local entries=B.Evaluate(B.Plan(),a or {},h or {},now)
+    return assert(lookup(entries,key),key).state
+end
+assert(stateFor("aura",{[465]=0})=="missing","fire resistance pick masked by Devotion")
+assert(stateFor("aura",{[19900]=0})=="active")
+B.SetChoice("aura",nil)
+assert(stateFor("aura",{[465]=0})=="active")
+units.player.class="SHAMAN"
+known[16362],known[16342]=true,true
+B.SetChoice("shaman",16362)
+assert(stateFor("shaman",{}, {[16]={[1666]=now+1200}})=="missing")
+assert(stateFor("shaman",{}, {[16]={[525]=now+1200}})=="active")
+
+
+known[25290],known[25918]=true,true
+units.player.class="PALADIN"
+function GetNumGroupMembers() return 4 end
+units.party1,units.party2={class="WARRIOR",guid="one"},{class="WARRIOR",guid="two"}
+units.party3=nil
+p=survey()
+assert(p.might.spell==25291,"never group-cast on a partially loaded roster")
+units.party3={class="MAGE",guid="three",aura=25916}
+p=survey()
+assert(p.might.spell==25916 and p.members[4].active=="力量" and p.members[4].status=="missing",
+    "distinguish an existing blessing from the one assigned")

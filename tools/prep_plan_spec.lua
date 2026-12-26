@@ -432,6 +432,34 @@ do
         assert(G.prepRaidStats.needItems == count)
         return result
     end
+    -- Verify that the independent reminders consume the resolved pack,
+    -- including both raid and dungeon variants, without adding purchases.
+    do
+        local B,oldClass,oldCount={},UnitClass,C_Item.GetItemCount
+        assert(loadfile("AllSet_Buffs/Catalog.lua"))("AllSet_Buffs",B)
+        assert(loadfile("AllSet_Buffs/Tracker.lua"))("AllSet_Buffs",B)
+        C_Item.GetItemCount=function() return 3 end
+        for _,sp in ipairs(G.PREP_SPECS) do
+            UnitClass=function() return sp.class,sp.class end
+            for _,scene in ipairs({"raid","dungeon"}) do
+                reset()
+                if sp.class=="ROGUE" then equippedOff="sharp" end
+                local p=plan(sp.key,scene)
+                local actions,items=B.Plan(),{}
+                for _,r in ipairs(actions) do
+                    if r.item then
+                        assert(G.prepActivePack.itemSet[r.item],sp.key.." injected supply "..r.item)
+                        items[r.item]=true
+                    end
+                end
+                for id in pairs(G.prepActivePack.itemSet) do
+                    if id~=274387 and id~=274388 then assert(items[id],sp.key.." missing reminder "..id) end
+                end
+                assert(not next(db.prepRaidChecked) and p.packKey==G.prepActivePack.key)
+            end
+        end
+        UnitClass,C_Item.GetItemCount=oldClass,oldCount
+    end
     for _, strategy in ipairs({"recommended","price"}) do
         for _, sp in ipairs(G.PREP_SPECS) do
             for _, scene in ipairs({"dungeon","raid"}) do

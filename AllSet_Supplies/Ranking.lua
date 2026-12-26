@@ -119,15 +119,18 @@ local FOOD_AFFINITY = {
     tank_bear  = { sta = 1.00, agi = 0.92, str = 0.82, ap = 0.78, meal = 0.62, int = 0.20, sp = 0.10 },
 }
 
-function G.RankLevelingSupplies()
-    local profile = G.GetActiveProfile()
+-- A carried-only pass reuses the same priorities without publishing shopping
+-- state, querying prices, or using the level/spec selected for a preview.
+local function rank(bag)
+    local profile = bag and G.profiles[G.profileByKey[bag.profile]] or G.GetActiveProfile()
     local pKey = profile and profile.key or "str_2h"
     local mode = profile and profile.weaponMode or "melee_2h"
-    local targetLv = G.GetTargetLevel()
+    local targetLv = bag and bag.level or G.GetTargetLevel()
     local _, playerClass = UnitClass("player")
     local main, off, hasTwoHand, hasRanged, hasShield = DetectPlayerWeaponShapes()
-    G.levelMainHand, G.levelOffHand = main, off
-    local spec = G.GetActiveGearSpec()
+    if bag then main,off = G.RaidWeaponHands()
+    else G.levelMainHand, G.levelOffHand = main, off end
+    local spec = bag and bag.spec or G.GetActiveGearSpec()
     local style = G.WeaponEnhancementStyle(spec)
     local wantsMana = mode == "healer" or (mode == "ranged" and spec.key ~= "HUNTER:survival")
     local wantsWizard = mode == "caster" or (style == "wizard" and not wantsMana)
@@ -143,12 +146,17 @@ function G.RankLevelingSupplies()
 
     local catIndexByKey = { food = 1, kit = 2, stone = 3, oil = 4, gadget = 5 }
     local lists = { {}, {}, {}, {}, {} }
-    local getCount = (C_Container and C_Container.GetItemCount) or GetItemCount
+    local getCount = bag and bag.count or (C_Container and C_Container.GetItemCount) or GetItemCount
 
     for _, def in ipairs(G.supplyCatalog) do
-        local meta = InspectSupplyItem(def)
-        local reqLv = meta.reqLevel or def.estLv or 1
-        local usableNow = (reqLv <= targetLv) and (meta.minTargetIlvl <= maxArmorIlvl)
+        local meta
+        if not bag then
+            meta = InspectSupplyItem(def)
+        elseif (def.cat=="food" or def.cat=="stone" or def.cat=="oil") and bag.count(def.id)>0 then
+            meta={name=def.name,reqLevel=bag.minLevel(def),minTargetIlvl=0}
+        end
+        local reqLv = (meta and meta.reqLevel) or def.estLv or 1
+        local usableNow = meta and (reqLv <= targetLv) and (meta.minTargetIlvl <= maxArmorIlvl)
 
         if usableNow then
             local affinity = 0
@@ -221,7 +229,8 @@ function G.RankLevelingSupplies()
                 -- Tier progression score: combines spec affinity + recipe tier so Lv.42 picks Lv.35-42 tier, not Lv.1!
                 local tierFactor = 20 + (def.skill or 1) * 0.42 + reqLv * 1.1
                 local score = affinity * tierFactor
-                local price, qty = G.GetSupplyMarketPrice(def.id)
+                local price, qty
+                if not bag then price,qty=G.GetSupplyMarketPrice(def.id) end
                 local bagCount = getCount and (getCount(def.id, false) or 0) or 0
 
                 local cIdx = catIndexByKey[def.cat]
@@ -294,6 +303,12 @@ function G.RankLevelingSupplies()
         if best then allRecs[#allRecs + 1] = best end
     end
 
+    if bag then
+        G.AddLevelingAlchemy(lists,chosen,allRecs,pKey,targetLv,playerClass,bag)
+        local selected={}
+        for _,e in pairs(chosen) do selected[e.item.id]=true end
+        return selected
+    end
     if AllSetDB.supplySubMode ~= "raid" then
         G.levelWeaponStrategy = AllSetDB.raidPlanStrategy
         G.AddLevelingAlchemy(lists, chosen, allRecs, pKey, targetLv, playerClass)
@@ -301,6 +316,15 @@ function G.RankLevelingSupplies()
     G.supplyLists = lists
     G.supplyChosen = chosen
     G.supplyAllRecs = allRecs
+end
+
+function G.RankLevelingSupplies()
+    rank()
+end
+
+function G.CarriedLevelingSupplies(level,count,minLevel)
+    local spec=G.GEAR_SPEC_BY_KEY[G.DetectBestGearSpecKey()]
+    return rank({level=level,count=count,minLevel=minLevel,spec=spec,profile=G.DetectBestProfileKey()})
 end
 
 function G.HasLevelingAlternatives(entry)
