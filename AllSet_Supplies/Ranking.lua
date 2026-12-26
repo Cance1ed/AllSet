@@ -53,7 +53,9 @@ local function InspectSupplyItem(def)
                     end
                 end
             end
-            if def.cat == "food" then
+            if def.cat == "food" and def.noXP then
+                useDesc=def.fallbackDesc
+            elseif def.cat == "food" then
                 if foodBuff then
                     if foodBuff:find("进食充分", 1, true) then
                         useDesc = foodBuff .. " · +5%经验"
@@ -166,7 +168,8 @@ local function rank(bag)
             if def.cat == "food" then
                 local map = FOOD_AFFINITY[pKey] or FOOD_AFFINITY.str_2h
                 affinity = map[def.tag] or 0.50
-                if affinity >= 0.90 then fitLabel = "★ 专精最佳"
+                if def.noXP then affinity,fitLabel=0.35,"手选 · 仅属性"
+                elseif affinity >= 0.90 then fitLabel = "★ 专精最佳"
                 elseif affinity >= 0.75 then fitLabel = "契合属性"
                 elseif def.tag == "sta" or def.tag == "meal" then fitLabel = "生存/口粮"
                 else fitLabel = "仅蹭5%经验" end

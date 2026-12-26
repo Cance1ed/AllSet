@@ -1,3 +1,25 @@
+# All Set 2.5.23
+
+## 中文
+
+- 修复部分料理进食时不显示进度的问题。练级和团本模式都能显示距获得餐食加成的倒计时和进度条，覆盖清单内 89 种料理、茶和冰沙。直接从背包换吃其他料理或吃掉最后一份也能计时，提前起身会取消进度。
+- 校正 43 种料理的备用等级要求。仅恢复生命值的食物不再出现在饱食推荐中，原有购物清单和自定义套餐保留。
+- 实战增益提醒跟随角色当前专精。预览其他专精的附魔或补给方案时，增益条继续使用当前专精的推荐和手动选择。
+- 圣骑士悬停力量、智慧、王者祝福按钮时，可按职业查看全队实际覆盖人数和最短剩余时间，包含其他骑士施加的祝福。按钮上的待补人数仍按自己的分配计算。
+- 修复开启「小时转分钟」后部分增益仍显示小时的问题。两小时显示为 120m，秒数和临期变色保持原样。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Fixed missing meal progress in leveling and raid modes. A bar and countdown show when the food buff will apply for all 89 meals, teas and smoothies on the lists. The timer follows what you actually consume, including the last serving, and stops when you stand up early.
+- Corrected fallback level requirements for 43 foods. Health-only food is no longer recommended for Well Fed. Existing shopping lists and custom packs are preserved.
+- Live buff reminders follow your active spec and its manual choices, even when you preview enchant or supply plans for another spec.
+- Paladins can hover over Might, Wisdom or Kings to see coverage and the shortest remaining duration by class, including blessings from other paladins. Button counts still show your own outstanding assignments.
+- Fixed cases where the hours-to-minutes option missed newly created buff icons. Two hours now shows as 120m. Seconds and expiration colors are unchanged.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.22
 
 ## 中文

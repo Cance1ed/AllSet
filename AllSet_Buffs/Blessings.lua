@@ -91,8 +91,8 @@ local function scanMember(unit,plan)
     plan.groups[class]=group
     group[#group+1]=member
     local action=plan[key]
-    if not action then member.status="skip";return end
-    action.total=action.total+1
+    -- A player can be skipped for casting and still have another paladin's buff.
+    if action then action.total=action.total+1 end
     if not UnitIsConnected(unit) then member.status="offline";return end
     if UnitIsDeadOrGhost(unit) then member.status="dead";return end
     if unit~="player" and not UnitIsVisible(unit) then member.status="far";return end
@@ -102,23 +102,31 @@ local function scanMember(unit,plan)
     local cached=cache[unit]
     if not cached or cached.guid~=guid or plan.now-cached.at>=10 then
         local auras=B.ReadAuras(unit)
-        local covered={}
+        local covered,spells={},{}
         for id,t in pairs(auras) do
             local k=family[id]
-            if k then covered[k]=math.max(covered[k] or 0,t==0 and math.huge or t) end
+            if k then
+                local finish=t==0 and math.huge or t
+                if not covered[k] or finish>covered[k] then
+                    covered[k],spells[k]=finish,id
+                end
+            end
         end
-        cached={at=plan.now,guid=guid,covered=covered,unknown=auras.unknown}
+        cached={at=plan.now,guid=guid,covered=covered,spells=spells,unknown=auras.unknown}
         cache[unit]=cached
     end
+    member.observed=cached
     local left=0
     for _,k in ipairs(P.order) do
         local expiration=cached.covered[k]
         if expiration and expiration>plan.now then
+            plan[k].covered=plan[k].covered+1
             local label=P.spells[k].label
             member.active=member.active and (member.active.."·"..label) or label
             if k==key then left=expiration-plan.now end
         end
     end
+    if not action then member.status="skip";return end
     if left and left>plan.threshold then
         if left<math.huge then member.remaining=left end
         member.status="ready"
@@ -165,7 +173,7 @@ function P.Survey(fresh)
     for _,key in ipairs(P.order) do
         local def=P.spells[key]
         plan[key]={key=key,label=def.label,normal=learned(def.normal),greater=learned(def.greater),
-            total=0,due=0,ready=0}
+            total=0,due=0,ready=0,covered=0}
     end
     scanMember("player",plan)
     local prefix=IsInRaid and IsInRaid() and "raid" or "party"
@@ -174,6 +182,43 @@ function P.Survey(fresh)
     if #plan.members<count then plan.incomplete=true end
     for _,key in ipairs(P.order) do upgrade(plan,plan[key]) end
     return plan
+end
+
+-- This is a view of observed auras, independent of the local cast queue.
+-- Use absolute expiration times so a hover can update without rescanning.
+function P.Coverage(plan,key)
+    if not plan or not P.spells[key] then return end
+    local result={byClass={},classes={},total=0,covered=0,missing=0,unknown=0}
+    local now=GetTime()
+    for _,class in ipairs(P.classes) do
+        local members=plan.groups[class]
+        if members then
+            local row={class=class,total=#members,covered=0,missing=0,unknown=0}
+            result.byClass[class]=row
+            result.classes[#result.classes+1]=row
+            for _,member in ipairs(members) do
+                local seen=member.observed
+                local finish=seen and seen.covered[key]
+                if finish and finish>now then
+                    row.covered=row.covered+1
+                    if not row.spell or (finish<math.huge and (not row.remaining or finish-now<row.remaining)) then
+                        row.spell=seen.spells[key]
+                        if finish<math.huge then row.remaining=finish-now end
+                    end
+                elseif not seen or seen.unknown then
+                    row.unknown=row.unknown+1
+                else
+                    row.missing=row.missing+1
+                end
+            end
+            row.soon=row.remaining and row.remaining<=plan.threshold
+            result.total=result.total+row.total
+            result.covered=result.covered+row.covered
+            result.missing=result.missing+row.missing
+            result.unknown=result.unknown+row.unknown
+        end
+    end
+    return result
 end
 
 function P.Enabled()
@@ -192,7 +237,7 @@ function P.Actions(plan)
         if a.due>0 then any=true end
         rows[i]={key="bless:"..key,bless=key,label=a.label,spell=a.spell,
             iconSpell=a.normal or P.spells[key].normal[1],unit=a.unit,guid=a.guid,
-            name=a.name,class=a.class,count=a.due,targets=a.targets,ready=a.ready,total=a.total,
+            name=a.name,class=a.class,count=a.due,targets=a.targets,ready=a.ready,total=a.total,covered=a.covered,
             learned=a.normal,free=plan.free,symbols=plan.symbols,
             state=a.unit and (a.left>0 and "soon" or "missing") or "active"}
     end

@@ -61,11 +61,12 @@ local function Allowed(entry, db, spec, engineer)
         and ((def.phase or 1) <= 1 or db.prepIncludeP2)
 end
 
-local function Picks(db, spec, packKey)
-    db.raidPlanPicks = db.raidPlanPicks or {}
+local function Picks(db, spec, packKey, readOnly)
     local key = spec.key .. "/" .. (db.raidScene or "raid")
-    if packKey ~= G.GetDefaultRaidPackKey() then key = key .. "/" .. packKey end
+    if packKey ~= key then key = key .. "/" .. packKey end
     key = G.RaidStrategyKey(key)
+    if readOnly then return (db.raidPlanPicks or {})[key] or {} end
+    db.raidPlanPicks = db.raidPlanPicks or {}
     db.raidPlanPicks[key] = db.raidPlanPicks[key] or {}
     return db.raidPlanPicks[key]
 end
@@ -97,20 +98,20 @@ local function PriceAlternative(row, options, removed)
 end
 
 local cachedPlan, lastEntries, lastSpec, lastScene
-function G.BuildRaidPlan(packKey, ignoreMods)
-    local db, spec = G.EnsurePrepDB(), G.GetActivePrepSpec()
+function G.BuildRaidPlan(packKey, ignoreMods, live)
+    local db, spec = G.EnsurePrepDB(), live and live.spec or G.GetActivePrepSpec()
     packKey = packKey or G.GetActiveRaidPackKey()
-    if not ignoreMods and cachedPlan and cachedPlan.packKey == packKey and lastEntries == G.prepRaidByID and lastSpec == spec and lastScene == db.raidScene and cachedPlan.strategy == db.raidPlanStrategy then
+    if not live and not ignoreMods and cachedPlan and cachedPlan.packKey == packKey and lastEntries == G.prepRaidByID and lastSpec == spec and lastScene == db.raidScene and cachedPlan.strategy == db.raidPlanStrategy then
         return cachedPlan
     end
     local plan = { packKey = packKey, strategy = db.raidPlanStrategy, overview = {}, candidates = {}, bySlot = {} }
     if not spec then return plan end
-    local meta = G.GetRaidPackMeta(packKey)
+    local meta = live and live.meta or G.GetRaidPackMeta(packKey)
     if not meta then return plan end
     local dungeon = db.raidScene == "dungeon"
     local preset = G.RaidSupplyPreset(spec) or {}
     local fixed, groups, extra = {}, {}, {}
-    if packKey == G.GetDefaultRaidPackKey() then
+    if packKey == spec.key .. "/" .. (db.raidScene or "raid") then
         fixed = dungeon and preset.dungeon or preset.core or {}
         groups = dungeon and preset.dungeonGroups or preset.raidGroups or {}
         extra = preset.extra or {}
@@ -118,9 +119,9 @@ function G.BuildRaidPlan(packKey, ignoreMods)
     local mods = not ignoreMods and AllSetGlobalDB.raidPackMods[packKey] or {}
     local added = meta.isCustom and meta.customObj.items or mods.added or {}
     local removed = mods.removed or {}
-    local picks = not ignoreMods and Picks(db, spec, packKey) or {}
-    local byID = G.prepRaidByID or {}
-    local engineer = (G.prepRaidStats or {}).isEngineer
+    local picks = not ignoreMods and Picks(db, spec, packKey, live) or {}
+    local byID = live and live.byID or G.prepRaidByID or {}
+    local engineer = (live and live.stats or G.prepRaidStats or {}).isEngineer
     local grouped, slots, singles = {}, {}, {}
     local main, off, previewWeapons = G.RaidPlanWeaponHands(spec)
     plan.spec, plan.previewWeapons = spec, previewWeapons
@@ -145,7 +146,7 @@ function G.BuildRaidPlan(packKey, ignoreMods)
             group = group, label = label, recommended = recommended, optional = false }
         row.cost = 0
         for _, e in ipairs(members) do
-            local cost = G.RaidSupplyCost(e, e.effOwned, e.price)
+            local cost = G.RaidSupplyCost(e, e.effOwned, e.price, packKey)
             if cost == nil then row.cost = nil; break end
             row.cost = row.cost + cost
         end
@@ -157,7 +158,7 @@ function G.BuildRaidPlan(packKey, ignoreMods)
     end
 
     for _, gKey in ipairs(groups) do
-        local res = G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(packKey, gKey), spec)
+        local res = G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(packKey, gKey), spec, packKey)
         if res then
             local first = byID[res.options[1].items[1]]
             if first then
@@ -199,7 +200,7 @@ function G.BuildRaidPlan(packKey, ignoreMods)
         end
     end
     for _, id in ipairs(extra) do extras[id] = true end
-    for _, list in ipairs(G.prepRaidLists or {}) do
+    for _, list in ipairs(live and live.lists or G.prepRaidLists or {}) do
         for _, e in ipairs(list) do
             if not grouped[e.id] then
                 local slot, purpose = SlotOf(e)
@@ -298,7 +299,7 @@ function G.BuildRaidPlan(packKey, ignoreMods)
         if a.slot ~= b.slot then return a.slot < b.slot end
         return a.key < b.key
     end)
-    if not ignoreMods then
+    if not live and not ignoreMods then
         cachedPlan, lastEntries, lastSpec, lastScene = plan, G.prepRaidByID, spec, db.raidScene
     end
     return plan

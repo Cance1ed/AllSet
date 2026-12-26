@@ -12,6 +12,7 @@ end
 -- visibility and expiry animation, then replace an actual hour label.
 local function stockDuration(button, seconds)
     if not enabled then return end
+    if type(seconds)=="nil" then seconds=button.timeLeft end
     seconds = readable(seconds)
     if type(seconds) ~= "number" or seconds < 3600 or button.isExample
         or readable(button.auraType) ~= "Buff" then return end
@@ -21,6 +22,7 @@ local function stockDuration(button, seconds)
     if type(text) ~= "string" then return end
     local state = hooked[button]
     local remaining = math.ceil(seconds/60)
+    if text == state.rendered then text = state.original end
     if state.original == text and state.remaining == remaining then
         label:SetText(state.rendered)
         return
@@ -31,9 +33,13 @@ local function stockDuration(button, seconds)
     label:SetText(state.rendered)
 end
 
-local function applyStock()
-    for _,button in ipairs(BuffFrame and BuffFrame.auraFrames or {}) do
-        if button.Duration and type(button.UpdateDuration) == "function" then
+local function applyStock(onlyNew)
+    local buttons=BuffFrame and BuffFrame.auraFrames
+    if not buttons then return end
+    for _,button in pairs(buttons) do
+        if (not onlyNew or not hooked[button]) and type(button)=="table"
+            and not (button.IsForbidden and button:IsForbidden())
+            and button.Duration and type(button.UpdateDuration) == "function" then
             if enabled and not hooked[button] then
                 hooksecurefunc(button, "UpdateDuration", stockDuration)
                 hooked[button] = {}
@@ -151,10 +157,42 @@ local function applyEUI()
     end
 end
 
+-- Stock aura buttons may be allocated after login. Coalesce bursts, skip
+-- already hooked buttons, and rebind EUI only on load/world transitions.
+local watcher,pending,needStyles
+local function catchUp()
+    pending=nil
+    if not enabled then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    applyStock(true)
+    if needStyles then needStyles=nil;applyEUI() end
+end
+local function onEvent(_,event,arg)
+    if not enabled then return end
+    if event=="ADDON_LOADED" and arg~="EllesmereUI" and arg~="EllesmereUIUnitFrames"
+        and arg~="Blizzard_BuffFrame" and arg~="Blizzard_BuffFrameUI" then return end
+    if event=="ADDON_LOADED" or event=="PLAYER_ENTERING_WORLD" then needStyles=true end
+    if pending or (InCombatLockdown and InCombatLockdown()) then return end
+    pending=true
+    if C_Timer and C_Timer.After then C_Timer.After(.12,catchUp) else catchUp() end
+end
+
 function G.ApplyBuffMinutes()
     local on = AllSetDB and AllSetDB.buffMinutes == true and (not G.IsModuleEnabled or G.IsModuleEnabled("buffs"))
     if not on and not enabled then return end
     enabled = on
+    if not watcher then
+        watcher=CreateFrame("Frame")
+        watcher:SetScript("OnEvent",onEvent)
+    end
+    watcher:UnregisterAllEvents()
+    needStyles=nil
+    if enabled then
+        watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
+        watcher:RegisterEvent("ADDON_LOADED")
+        watcher:RegisterEvent("PLAYER_REGEN_ENABLED")
+        watcher:RegisterUnitEvent("UNIT_AURA","player")
+    end
     applyStock()
     applyEUI()
 end

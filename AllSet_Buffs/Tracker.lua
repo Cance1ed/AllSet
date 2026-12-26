@@ -53,7 +53,7 @@ function B.Mutes()
 end
 
 function B.Profile()
-    local c,pack = B.DB(),G.prepActivePack
+    local c,pack = B.DB(),B.raidPack or G.prepActivePack
     if B.Mode()=="level" then
         c.levelProfile=c.levelProfile or {}
         return c.levelProfile
@@ -86,15 +86,20 @@ local function minLevel(def)
     return def.estLv or 1
 end
 
-local function inventory()
+local mealStock
+local function inventory(recordMeals)
     -- A single pass over carried slots avoids looking up hundreds of IDs on
     -- every bag change. Exclude bank, mail, reagent storage and auction stock.
     if not (C_Container and C_Container.GetContainerItemID and C_Container.GetContainerNumSlots) then return count end
     local bag={}
+    if recordMeals then mealStock={} end
     for i=0,NUM_BAG_SLOTS or 4 do
         for slot=1,C_Container.GetContainerNumSlots(i) or 0 do
             local id=C_Container.GetContainerItemID(i,slot)
-            if id then bag[id]=true end
+            if id and not bag[id] then
+                bag[id]=true
+                if recordMeals and B.mealByItem[id] then mealStock[id]=count(id) end
+            end
         end
     end
     return function(id) return bag[id] and 1 or 0 end
@@ -105,7 +110,7 @@ local function carriedSet(has)
     -- The buff manager can run even when the optional Supplies addon is absent.
     local best
     for _,def in ipairs(G.supplyCatalog or {}) do
-        if def.cat=="food" and has(def.id)>0 and minLevel(def)<=B.Level()
+        if def.cat=="food" and not def.noXP and has(def.id)>0 and minLevel(def)<=B.Level()
             and (not best or def.estLv>best.estLv) then best=def end
     end
     return best and {[best.id]=true} or {}
@@ -198,8 +203,16 @@ end
 
 function B.Plan()
     local levelMode=B.Mode()=="level"
-    local has=levelMode and inventory()
-    local pack=G.prepActivePack
+    -- Retain counts only for meals actually carried. Reuse the leveling
+    -- bag pass, and avoid rescanning the raid inventory on aura changes.
+    local recordMeals=B.running and not mealStock and not InCombatLockdown()
+    local has=(levelMode or recordMeals) and inventory(recordMeals)
+    local specKey=G.DetectPrepSpecKey and G.DetectPrepSpecKey()
+    local pack
+    if not levelMode then
+        pack=specKey and G.PlayerBuffPack and G.PlayerBuffPack(specKey) or G.prepActivePack
+    end
+    B.raidPack=pack
     local set=levelMode and carriedSet(has) or (pack and pack.itemSet or {})
     local out, choices, catalog = {}, B.Profile(), {}
     local _,class=UnitClass("player")
@@ -236,8 +249,9 @@ function B.Plan()
         local wanted=(mana or (g.key~="intellect" and g.key~="divineSpirit"))
             and (g.key~="divineSpirit" or action~=nil)
         if g.key=="fury" or g.key=="shadowform" then
-            local spec=G.GetActiveGearSpec()
-            wanted=spec and spec.key==(g.key=="fury" and "PALADIN:protection" or "PRIEST:shadow")
+            local gearSpec=not specKey and G.GetActiveGearSpec and G.GetActiveGearSpec()
+            local key=specKey or (gearSpec and gearSpec.key)
+            wanted=key==(g.key=="fury" and "PALADIN:protection" or "PRIEST:shadow")
         end
         local enabled=choices[g.key]~=false and (choices[g.key]~=nil or wanted)
         local r={key=g.key,label=g.label,group=g,spell=action,spells=learned,
@@ -441,10 +455,14 @@ local function rememberAura(scan,id,t,stacks,instance,duration,icon)
         else scan.bagUnknown=true end
     elseif id==B.sleepingBag.tracking[1] or id==B.sleepingBag.tracking[2] then
         if accessible(instance) then scan.sleepInstance=instance end
-    elseif B.eating[id] and scan[id]>0 then
-        local length=accessible(duration) and type(duration)=="number" and duration>0 and duration or B.eating[id]
-        local finish=scan[id]-math.max(0,length-10)
-        if not scan.mealEnd or finish>scan.mealEnd then
+    elseif (B.eating[id] or B.channelLength[id]) and scan[id]>0 then
+        local length=accessible(duration) and type(duration)=="number" and duration>0 and duration
+            or B.eating[id] or B.channelLength[id]
+        local finish=scan[id]-math.max(0,length-B.mealSeconds)
+        if B.channelLength[id] then
+            scan.channelEnds=scan.channelEnds or {}
+            scan.channelEnds[id]=finish
+        elseif not scan.mealEnd or finish>scan.mealEnd then
             scan.mealID,scan.mealEnd=id,finish
             scan.mealIcon=accessible(icon) and icon or nil
         end
@@ -490,18 +508,88 @@ local function playerExpiration(r,scan,now)
     return expires(ids,scan,now),uncertain
 end
 
+local function foodSpell(item)
+    if not item then return end
+    local get=C_Item and C_Item.GetItemSpell or GetItemSpell
+    if get then
+        local ok,_,spell=pcall(get,item)
+        if ok and accessible(spell) and B.eating[spell] then return spell end
+    end
+    return B.mealByItem[item]
+end
+
+-- A use or stack change identifies the food, but cannot by itself start
+-- the timer. We still need an active aura so standing up cancels immediately.
+local usedMeal,usedUntil,usedItem,observed
+function B.ResetMeal()
+    usedMeal,usedUntil,usedItem,observed=nil,nil,nil,nil
+end
+function B.NoteMeal(spell,item)
+    if not B.eating[spell] then return false end
+    if usedMeal~=spell or usedUntil<=GetTime() then B.ResetMeal() end
+    usedItem=item or usedItem
+    usedMeal,usedUntil=spell,GetTime()+B.mealSeconds
+    return true
+end
+function B.ClearMealStock()
+    mealStock=nil
+end
+function B.CheckMealStock()
+    if mealStock then
+        local spent
+        for item,previous in pairs(mealStock) do
+            if previous>count(item) then
+                if spent then spent=nil;break end
+                spent=item
+            end
+        end
+        mealStock=nil
+        if spent then
+            B.NoteMeal(foodSpell(spent),spent)
+            return
+        end
+    end
+    for _,r in ipairs(B.rows or {}) do
+        if r.key=="food" and r.item and r.count>count(r.item) then
+            B.NoteMeal(foodSpell(r.item),r.item)
+            return
+        end
+    end
+end
+
 local function mealProgress(rows,food,scan,now)
     local id,finish=scan.mealID,scan.mealEnd
     if not id and not scan.checked then
         -- Compact, ID-only aura snapshots.
         for spell,t in pairs(scan) do
             if B.eating[spell] and t>now then
-                id,finish=spell,t-B.eating[spell]+10
+                id,finish=spell,t-B.eating[spell]+B.mealSeconds
                 break
             end
         end
     end
-    if not finish or finish<=now or InCombatLockdown() or UnitIsDeadOrGhost("player") then return end
+    if usedUntil and usedUntil<=now then B.ResetMeal() end
+    if not id and not usedMeal and not scan.channelEnds then return end
+    if scan.restricted or InCombatLockdown() or UnitIsDeadOrGhost("player") then return end
+    if not id then
+        id=usedMeal or (food and foodSpell(food.item))
+        local channel=B.channelForSpell[id]
+        -- A spell-specific query can still return a nutritious aura missing
+        -- from the indexed list. Use its own clock before the recovery clock.
+        if id and scan.checked then byID(scan,id) end
+        if scan.mealEnd then
+            id,finish=scan.mealID,scan.mealEnd
+        -- Recovery ranks are shared with ordinary rations. With a bag
+        -- snapshot, require use evidence; never infer tea from water alone.
+        elseif channel and (usedMeal or (not mealStock and not B.drinkChannels[channel])) then
+            if scan.checked and usedMeal then byID(scan,channel) end
+            finish=scan.channelEnds and scan.channelEnds[channel]
+        end
+    end
+    if not finish or finish<=now then
+        if observed and not scan.unknown then B.ResetMeal() end
+        return
+    end
     if not food then
         -- Consuming the last serving can remove it from the new bag plan.
         if B.Profile().food==false or (B.Mutes() or {}).food then return end
@@ -510,6 +598,10 @@ local function mealProgress(rows,food,scan,now)
         rows[#rows+1]=food
     end
     food.state,food.progressEnd,food.progressIcon="eating",finish,scan.mealIcon
+    if usedMeal==id then
+        food.progressItem=usedItem
+        observed=true
+    end
 end
 
 function B.Evaluate(plan, auras, enchants, now)

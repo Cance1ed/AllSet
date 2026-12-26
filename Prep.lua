@@ -967,14 +967,14 @@ end
 
 -- A fully stocked option costs zero. A missing quote or an unowned
 -- self-provided ingredient cannot be treated as a free purchase.
-function G.RaidSupplyCost(entry, owned, price)
-    local need = math.max(0, G.RaidPlanQty(entry) - owned)
+function G.RaidSupplyCost(entry, owned, price, packKey)
+    local need = math.max(0, G.RaidPlanQty(entry,packKey) - owned)
     if need == 0 then return 0 end
     if entry.def.bop or not price or price <= 0 then return nil end
     return need * price
 end
 
-function G.ResolveRaidChoiceGroup(groupKey, overrideKey, spec)
+function G.ResolveRaidChoiceGroup(groupKey, overrideKey, spec, packKey)
     local group = G.RAID_CHOICE_GROUPS and G.RAID_CHOICE_GROUPS[groupKey]
     if not group or not group.options or #group.options == 0 then return nil end
 
@@ -987,7 +987,7 @@ function G.ResolveRaidChoiceGroup(groupKey, overrideKey, spec)
             local cost
             if byPrice then
                 cost = G.RaidSupplyCost({id = iid, def = G.RAID_CONSUMABLES[iid]},
-                    G.GetPrepEffectiveOwned(iid), G.GetSupplyMarketPrice(iid))
+                    G.GetPrepEffectiveOwned(iid), G.GetSupplyMarketPrice(iid), packKey)
             end
             if cost then
                 total = total + cost
@@ -1133,11 +1133,8 @@ function G.ResolveRaidChoiceGroup(groupKey, overrideKey, spec)
     }
 end
 
-function G.RefreshRaidSupplies()
+local function buildRaidCatalog(spec,activePackKey,customPack)
     local db = G.EnsurePrepDB()
-    local spec = G.GetActivePrepSpec()
-    local activePackKey = G.GetActiveRaidPackKey()
-    local customPack = G.GetRaidPackMeta(activePackKey)
     local specClass = spec and spec.class or nil
     local preset = G.RaidSupplyPreset(spec)
     local includeP2 = db.prepIncludeP2 and true or false
@@ -1154,7 +1151,7 @@ function G.RefreshRaidSupplies()
         for _, id in ipairs(preset.extra or {}) do extraSet[id] = true end
 
         for _, gKey in ipairs(preset.raidGroups or {}) do
-            local res = G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(activePackKey, gKey), spec)
+            local res = G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(activePackKey, gKey), spec, activePackKey)
             if res then
                 choiceResults[gKey] = res
                 for iid, opt in pairs(res.optByItem) do
@@ -1172,7 +1169,7 @@ function G.RefreshRaidSupplies()
         end
 
         for _, gKey in ipairs(preset.dungeonGroups or {}) do
-            local res = choiceResults[gKey] or G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(activePackKey, gKey), spec)
+            local res = choiceResults[gKey] or G.ResolveRaidChoiceGroup(gKey, G.GetRaidPackGroupChoice(activePackKey, gKey), spec, activePackKey)
             if res then
                 choiceResults[gKey] = res
                 for _, iid in ipairs(res.winnerItems or {}) do
@@ -1355,11 +1352,7 @@ function G.RefreshRaidSupplies()
     for i = 1, #lists do table.sort(lists[i], SortEntries) end
     table.sort(all, SortEntries)
 
-    G.prepRaidLists = lists
-    G.prepRaidAll = all
-    G.prepRaidByID = byID
-    G.prepRaidChoiceResults = choiceResults
-    G.prepRaidStats = {
+    local stats = {
         checked = checkedCnt,
         needItems = needCnt,
         estCost = estCost,
@@ -1367,6 +1360,14 @@ function G.RefreshRaidSupplies()
         hiddenP2 = hiddenP2,
         isEngineer = isEng,
     }
+    return {spec=spec,meta=customPack,lists=lists,all=all,byID=byID,choices=choiceResults,stats=stats}
+end
+
+function G.RefreshRaidSupplies()
+    local key = G.GetActiveRaidPackKey()
+    local catalog = buildRaidCatalog(G.GetActivePrepSpec(),key,G.GetRaidPackMeta(key))
+    G.prepRaidLists,G.prepRaidAll,G.prepRaidByID=catalog.lists,catalog.all,catalog.byID
+    G.prepRaidChoiceResults,G.prepRaidStats=catalog.choices,catalog.stats
     G.RefreshActiveRaidPackState()
 end
 
@@ -1503,11 +1504,11 @@ function G.GetRaidPackMeta(packKey)
 end
 
 -- The summary and management controls describe the same rows as the supply tab.
-function G.ResolveRaidPack(packKey, ignoreMods)
+function G.ResolveRaidPack(packKey, ignoreMods, live)
     packKey = packKey or G.GetActiveRaidPackKey()
-    local meta = G.GetRaidPackMeta(packKey)
+    local meta = live and live.meta or G.GetRaidPackMeta(packKey)
     if not meta then return end
-    local plan = G.BuildRaidPlan(packKey, ignoreMods)
+    local plan = G.BuildRaidPlan(packKey, ignoreMods, live)
     local entries, itemSet = {}, {}
     local checked, need, cost, groupCnt, savedCopper = 0, 0, 0, 0, 0
     local groups = {}
@@ -1532,6 +1533,24 @@ function G.ResolveRaidPack(packKey, ignoreMods)
     return {key=packKey, meta=meta, entries=entries, itemSet=itemSet,
         totalCount=#entries, checkedCount=checked, needItems=need, estCost=cost,
         isCustom=meta.isCustom, isModified=meta.isModified, groupCnt=groupCnt, savedCopper=savedCopper}
+end
+
+-- Never change the selected shopping spec, cart or working custom pack in
+-- order to resolve a different spec for the player's live reminders.
+local reminderPack, reminderSource
+function G.PlayerBuffPack(specKey)
+    local preview=G.prepActivePack
+    if not preview or not preview.meta then return preview end
+    local key=specKey.."/"..(AllSetDB.raidScene or "raid")
+    if preview.key==key or (preview.isCustom and AllSetDB.activeRaidPackSpec==specKey) then return preview end
+    if reminderSource==preview and reminderPack and reminderPack.key==key then return reminderPack end
+    local spec=G.PREP_SPEC_BY_KEY[specKey]
+    if not spec then return end
+    local meta={key=key,name=spec.name,short=spec.name,group="spec",isCustom=false}
+    local catalog=buildRaidCatalog(spec,key,meta)
+    reminderPack=G.ResolveRaidPack(key,false,catalog)
+    reminderSource=preview
+    return reminderPack
 end
 
 function G.RefreshActiveRaidPackState()

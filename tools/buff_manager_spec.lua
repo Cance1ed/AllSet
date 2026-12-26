@@ -137,6 +137,16 @@ G.prepActivePack.itemSet={[13452]=true}
 loadBuffs("Events")
 B.ApplyEnabled()
 assert(events.UNIT_AURA and row(shown,"mageArmor") and row(shown,"agi"))
+do
+    local oldInvalidate=G.InvalidateSpecCache
+    local changes=0
+    G.InvalidateSpecCache=function() changes=changes+1 end
+    trigger("ACTIVE_TALENT_GROUP_CHANGED")
+    trigger("PLAYER_TALENT_UPDATE")
+    trigger("TRAIT_CONFIG_UPDATED")
+    assert(changes>=3 and events.PLAYER_TALENT_UPDATE and events.TRAIT_CONFIG_UPDATED,"live spec cache updates without opening the shopping window")
+    G.InvalidateSpecCache=oldInvalidate
+end
 fight=true
 trigger("PLAYER_REGEN_DISABLED")
 assert(combat and row(shown,"mageArmor") and row(shown,"agi"),"preserve existing consumable reminders")
@@ -297,14 +307,17 @@ AllSetDB.supplySubMode="raid"
 AllSetDB.profileKey="tank_plate"
 local before={};G.supplyAllRecs=before
 G.GetSupplyMarketPrice=function() error("level reminder triggered auction price lookup") end
-carried={[211527]=1,[21217]=3,[250342]=2,[250340]=3,[13454]=2,[20745]=1,[3827]=5,[1710]=1,[13444]=4}
+carried={[211527]=1,[21072]=1,[21217]=3,[250342]=2,[250340]=3,[13454]=2,[20745]=1,[3827]=5,[1710]=1,[13444]=4}
 local leveling=read()
 assert(row(read({[1250971]=now+121}),"power").state=="active")
 assert(row(read({[1250971]=now+120}),"power").state=="soon")
 B.Options().threshold=60
 assert(not bagState(3,120) and row(read({[1250971]=now+120}),"power").state=="active")
 B.Options().threshold=nil
-assert(row(leveling,"food").item==21217 and row(leveling,"power").item==250342)
+assert(row(leveling,"food").item==21072 and row(leveling,"power").item==250342)
+level=29;assert(row(read(),"food").item==21072,"Sagefish Delight requires level 30")
+level=30;assert(row(read(),"food").item==21217)
+level=27;carried[21072]=nil
 assert(row(leveling,"mp5").item==250340 and row(leveling,"coat16").item==20745)
 assert(row(leveling,"quick3827") and row(leveling,"quick1710") and not row(leveling,"quick13444"))
 assert(not row(leveling,"flask") and not row(leveling,"custom123456"))
@@ -315,6 +328,11 @@ player="MAGE"
 zone="raid"
 assert(row(read(),"flask").item==13510 and row(read(),"custom123456") and not row(read(),"sleepingBag"))
 zone="none"
+do
+    local foodOnly=function(id) return id==21023 and 1 or 0 end
+    local high=G.CarriedLevelingSupplies(59,foodOnly,function(def) return def.estLv end)
+    assert(not high[21023],"do not automatically pick stamina-only food for leveling XP")
+end
 
 
 
@@ -514,7 +532,74 @@ trigger("UNIT_AURA","player")
 assert(not row(shown,"sleepingBag") and wake.delay>=660 and wake.delay<661,"wake at two minutes left")
 now=now+wake.delay;wake.run()
 assert(row(shown,"sleepingBag").state=="soon")
+-- Sagefish Delight (21217): the visible fork is the 24 s Food effect
+-- rather than the hidden 10 s Nutritious Food spell on some clients.
+do
+    level=46
+    carried[21217]=16
+    local fork={spellId=435,duration=24,expirationTime=now+18,icon=133950}
+    C_UnitAuras.GetAuraDataByIndex=function(_,i) if i==1 then return fork end end
+    trigger("BAG_UPDATE_DELAYED")
+    local r=assert(row(shown,"food"))
+    assert(r.state=="eating" and r.progressEnd==now+4,"fork at 18s should show 4s until Well Fed")
+    assert(r.item==21217 and r.count==16 and B.Bind(button,r) and not attributes.type1)
+    assert(wake.delay>=4 and wake.delay<5)
+    now=now+2;trigger("UNIT_AURA","player")
+    assert(row(shown,"food").progressEnd==now+2,"do not restart the meal on aura changes")
+    C_UnitAuras.GetAuraDataByIndex=function() end
+    trigger("UNIT_AURA","player")
+    r=assert(row(shown,"food"))
+    assert(r.state=="missing" and B.Bind(button,r) and attributes.item1=="item:21217","standing restores click")
+    -- A final serving leaves no item for the leveling planner to rank.
+    carried[21217]=1
+    trigger("BAG_UPDATE_DELAYED")
+    carried[21217]=nil
+    fork.expirationTime=now+24
+    C_UnitAuras.GetAuraDataByIndex=function(_,i) if i==1 then return fork end end
+    trigger("BAG_UPDATE_DELAYED")
+    local last=assert(row(shown,"food"),"stock reaching zero must not erase the fork timer")
+    assert(last.progressEnd==now+10 and not last.item and B.Bind(button,last) and not attributes.type1)
+    now=now+10
+    C_UnitAuras.GetAuraDataByIndex=function(_,i)
+        if i==1 then return fork end
+        if i==2 then return {spellId=1249520,expirationTime=now+900} end
+    end
+    wake.run()
+    assert(not row(shown,"food"),"the 14 remaining healing seconds must not restart progress")
+    C_UnitAuras.GetAuraDataByIndex=function() end
+end
 local mealEnd=now+8
+do
+    local direct=C_UnitAuras.GetPlayerAuraBySpellID
+    local apiSpell=C_Item.GetItemSpell
+    local teaEnd=now+27
+    C_Item.GetItemSpell=function(item)
+        if item==249870 then return "营养饮料",1249925 end
+    end
+    carried[249870]=3
+    B.SetChoice("food",249870)
+    C_UnitAuras.GetAuraDataByIndex=function(_,i)
+        if i==1 then return {spellId=1137,expirationTime=teaEnd,duration=30} end
+    end
+    trigger("BAG_UPDATE_DELAYED")
+    assert(not row(shown,"food") or not row(shown,"food").progressEnd,"plain water is not a meal")
+    cast(1249925)
+    trigger("UNIT_AURA","player")
+    assert(row(shown,"food").progressEnd==now+7,"recognized nutritious drink uses its drink channel")
+    carried[249870]=nil
+    B.SetChoice("food",nil)
+    C_UnitAuras.GetAuraDataByIndex=function() end
+    C_UnitAuras.GetPlayerAuraBySpellID=function(spell)
+        if spell==435 then return {spellId=435,expirationTime=now+18,duration=24} end
+    end
+    cast(1249507)
+    trigger("UNIT_AURA","player")
+    assert(row(shown,"food") and row(shown,"food").progressEnd==now+4,"direct lookup after a bag cast")
+    C_UnitAuras.GetPlayerAuraBySpellID=direct
+    C_Item.GetItemSpell=apiSpell
+    trigger("UNIT_AURA","player")
+    assert(not row(shown,"food"),"a cast alone must not leave a timer after interruption")
+end
 carried[21217]=nil
 C_UnitAuras.GetAuraDataByIndex=function(_,i)
     if i==1 then return {spellId=1249507,expirationTime=mealEnd,duration=10,icon=123} end

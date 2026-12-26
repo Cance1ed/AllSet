@@ -438,8 +438,54 @@ do
         local B,oldClass,oldCount={},UnitClass,C_Item.GetItemCount
         assert(loadfile("AllSet_Buffs/Catalog.lua"))("AllSet_Buffs",B)
         assert(loadfile("AllSet_Buffs/Tracker.lua"))("AllSet_Buffs",B)
+        local oldDetect=G.DetectPrepSpecKey
+        local actual="PALADIN:holy"
+        G.DetectPrepSpecKey=function() return actual end
+        UnitClass=function() return "圣骑士","PALADIN" end
+        C_Item.GetItemCount=function(id) return id==249870 and 20 or 0 end
+        reset()
+        local preview=plan("PALADIN:protection","raid")
+        local pack=G.prepActivePack
+        assert(pack.itemSet[250068] and not pack.itemSet[249870])
+        local byKey={}
+        for _,r in ipairs(B.Plan()) do byKey[r.key]=r end
+        assert(byKey.food.item==249870 and byKey.food.count==20,"holy reminder must use carried Sage Tea during tank preview")
+        assert(byKey.heal and byKey.mp5 and byKey.int and not byKey.agi and not byKey.ap and not byKey.arthas)
+        assert(loadfile("AllSet_Buffs/Display.lua"))("AllSet_Buffs",B)
+        local attrs={}
+        B.Bind({SetAttribute=function(_,k,v) attrs[k]=v end},byKey.food)
+        assert(attrs.type1=="item" and attrs.item1=="item:249870","actual click must use the healer food")
+        assert(B.raidPack.key=="PALADIN:holy/raid" and B.Profile()==db.buffManager.profiles["PALADIN:holy/raid"])
+        assert(db.prepSpecKey=="PALADIN:protection" and G.prepActivePack==pack and G.BuildRaidPlan()==preview)
+        assert(not next(db.prepRaidChecked) and not db.prepSpecAuto)
+        do
+            -- Switch the live talent tree twice without changing the preview.
+            local oldCT,oldT=C_ClassTalents,C_Traits
+            G.DetectPrepSpecKey=oldDetect
+            local active=1
+            C_ClassTalents={GetActiveConfigID=function()return 17 end}
+            C_Traits={
+                GetConfigInfo=function()return {treeIDs={4}} end,
+                GetTreeNodes=function()return {1,2,3} end,
+                GetNodeInfo=function(_,id)return {posX=id*100,ranksPurchased=active==id and 31 or 0} end,
+            }
+            local function liveFood(tab)
+                active=tab
+                G.InvalidateSpecCache()
+                for _,candidate in ipairs(B.Plan()) do
+                    if candidate.key=="food" then return candidate.item end
+                end
+            end
+            assert(liveFood(1)==249870)
+            assert(liveFood(2)==250068)
+            assert(liveFood(1)==249870 and G.prepActivePack==pack and G.BuildRaidPlan()==preview)
+            C_ClassTalents,C_Traits=oldCT,oldT
+            G.InvalidateSpecCache()
+            G.DetectPrepSpecKey=function() return actual end
+        end
         C_Item.GetItemCount=function() return 3 end
         for _,sp in ipairs(G.PREP_SPECS) do
+            actual=sp.key
             UnitClass=function() return sp.class,sp.class end
             for _,scene in ipairs({"raid","dungeon"}) do
                 reset()
@@ -456,9 +502,18 @@ do
                     if id~=274387 and id~=274388 then assert(items[id],sp.key.." missing reminder "..id) end
                 end
                 assert(not next(db.prepRaidChecked) and p.packKey==G.prepActivePack.key)
+                local other=sp.class=="MAGE" and "ROGUE:combat" or "MAGE:frost"
+                local preview=plan(other,scene)
+                local saved=G.prepActivePack
+                local observed={}
+                for _,r in ipairs(B.Plan()) do
+                    if r.item then observed[r.item]=true;assert(items[r.item],sp.key.." took preview "..r.item) end
+                end
+                for id in pairs(items) do assert(observed[id],sp.key.." lost reminder "..id) end
+                assert(db.prepSpecKey==other and G.prepActivePack==saved and G.BuildRaidPlan()==preview)
             end
         end
-        UnitClass,C_Item.GetItemCount=oldClass,oldCount
+        UnitClass,C_Item.GetItemCount,G.DetectPrepSpecKey=oldClass,oldCount,oldDetect
     end
     for _, strategy in ipairs({"recommended","price"}) do
         for _, sp in ipairs(G.PREP_SPECS) do

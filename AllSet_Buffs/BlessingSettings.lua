@@ -5,6 +5,145 @@ local order={"might","wisdom","kings","skip"}
 local status={missing="|cffffab58缺失|r",soon="|cffffce5a临期|r",ready="|cff68e3b5已覆盖|r",
     skip="跳过",unknown="无法读取",dead="已死亡",offline="离线",far="距离过远",unlearned="尚未学会"}
 local limit=8
+
+-- The hover panel is read-only. Its rows use the last roster survey and
+-- never register actions, change assignments, or re-query other units.
+local hover,owner,tick
+local function buildCoverage()
+    local f=CreateFrame("Frame","AllSetBlessingCoverage",UIParent)
+    f:SetFrameStrata("TOOLTIP")
+    f:SetClampedToScreen(true)
+    f:EnableMouse(false)
+    f:SetWidth(332)
+    UI.RegisterSurface(f,"compact",{alpha=.98})
+    local function line(y,size)
+        local t=UI.MakeLabel(f,size)
+        t:SetPoint("TOPLEFT",12,-y)
+        t:SetPoint("TOPRIGHT",-12,-y)
+        t:SetWordWrap(false)
+        t:SetJustifyH("LEFT")
+        return t
+    end
+    f.title=line(11,14)
+    UI.RegisterTitle(f.title)
+    f.total=UI.MakeLabel(f,13,.55,.94,1)
+    f.total:SetPoint("TOPRIGHT",-12,-12)
+    f.assignment=line(34,12)
+    f.note=line(53,11)
+    f.note:SetTextColor(.72,.80,.9)
+    f.tiles={}
+    for i=1,#P.classes do
+        local tile=CreateFrame("Frame",nil,f)
+        f.tiles[i]=tile
+        tile:EnableMouse(false)
+        tile:SetSize(100,46)
+        tile:SetPoint("TOPLEFT",11+104*((i-1)%3),-74-50*math.floor((i-1)/3))
+        local bg=tile:CreateTexture(nil,"BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(.55,.75,1,.08)
+        tile.edge=tile:CreateTexture(nil,"BORDER")
+        tile.edge:SetPoint("LEFT",4,0)
+        tile.edge:SetSize(39,39)
+        tile.icon=tile:CreateTexture(nil,"ARTWORK")
+        tile.icon:SetPoint("CENTER",tile.edge)
+        tile.icon:SetSize(36,36)
+        tile.icon:SetTexCoord(.08,.92,.08,.92)
+        local shade=tile:CreateTexture(nil,"OVERLAY")
+        shade:SetPoint("BOTTOMLEFT",tile.icon)
+        shade:SetPoint("BOTTOMRIGHT",tile.icon)
+        shade:SetHeight(16)
+        shade:SetColorTexture(0,0,0,.72)
+        tile.timer=UI.MakeLabel(tile,11)
+        tile.timer:SetPoint("BOTTOM",tile.icon,0,2)
+        tile.name=UI.MakeLabel(tile,12)
+        tile.name:SetPoint("TOPLEFT",49,-8)
+        tile.count=UI.MakeLabel(tile,11)
+        tile.count:SetPoint("BOTTOMLEFT",49,8)
+    end
+    f.nextTarget=UI.MakeLabel(f,12)
+    f.nextTarget:SetPoint("BOTTOMLEFT",12,33)
+    f.nextTarget:SetPoint("BOTTOMRIGHT",-12,33)
+    f.nextTarget:SetWordWrap(false)
+    f.nextTarget:SetJustifyH("LEFT")
+    f.footer=UI.MakeLabel(f,11,.71,.83,.96)
+    f.footer:SetPoint("BOTTOMLEFT",12,12)
+    return f
+end
+
+function P.HideCoverage(cell)
+    if not owner or (cell and owner~=cell) then return end
+    owner=nil
+    if tick then tick:Cancel();tick=nil end
+    hover:Hide()
+end
+
+local function updateTime()
+    tick=nil
+    P.RefreshCoverage()
+end
+
+function P.RefreshCoverage()
+    if not owner then return end
+    local r=owner.row
+    if not r or not r.bless or not P.last or InCombatLockdown() then P.HideCoverage();return end
+    local data=P.Coverage(P.last,r.bless)
+    local f=hover
+    f:SetHeight(129+50*math.ceil(#data.classes/3))
+    f.title:SetText(r.label.."祝福")
+    f.total:SetText(("实际覆盖  %d / %d"):format(data.covered,data.total))
+    f.assignment:SetText(r.total==0 and "未分配给我" or ("我负责 %d 人  ·  待补 %d 人"):format(r.total,r.count))
+    f.note:SetText("按职业显示最短剩余时间，含其他骑士"..(data.unknown>0 and (" · %d 人未知"):format(data.unknown) or ""))
+    for i,tile in ipairs(f.tiles) do
+        local row=data.classes[i]
+        tile:SetShown(row~=nil)
+        if row then
+            local color=RAID_CLASS_COLORS and RAID_CLASS_COLORS[row.class]
+            tile.name:SetText(P.names[row.class])
+            tile.name:SetTextColor(color and color.r or 1,color and color.g or 1,color and color.b or 1)
+            tile.icon:SetTexture(B.Icon({iconSpell=row.spell or r.iconSpell}))
+            tile.icon:SetDesaturated(row.covered==0)
+            local label=row.remaining and B.Time(row.remaining)
+                or (row.covered>0 and "生效" or row.missing>0 and "缺失" or "未知")
+            tile.timer:SetText(label)
+            tile.count:SetText(("%d/%d%s"):format(row.covered,row.total,row.unknown>0 and " ?" or ""))
+            local a,b,c=.35,.9,.69
+            if row.missing>0 then a,b,c=1,.54,.34
+            elseif row.soon then a,b,c=1,.78,.29
+            elseif row.unknown>0 then a,b,c=.65,.72,.83 end
+            tile.edge:SetColorTexture(a,b,c,1)
+            tile.count:SetTextColor(a,b,c)
+        end
+    end
+    local info
+    if r.unit then
+        info=("下一位  %s · %s · %s"):format(r.name,P.names[r.class] or r.class,
+            r.targets>1 and ("强效 ×"..r.targets) or "单体")
+    elseif r.total==0 then info="右键可调整本机分配"
+    elseif not r.learned then info="尚未学会该祝福"
+    elseif r.count>0 then info="当前没有可施放的目标"
+    else info="已补齐负责的祝福" end
+    f.nextTarget:SetText(info)
+    f.footer:SetText((r.free and "已免材料" or "王者印记 ×"..r.symbols).."  ·  左键补祝福  ·  右键分配")
+    if not tick and C_Timer and C_Timer.NewTimer then tick=C_Timer.NewTimer(1,updateTime) end
+end
+
+function P.ShowCoverage(cell)
+    if InCombatLockdown() or not P.last then return end
+    if not hover then hover=buildCoverage() end
+    owner=cell
+    local cells=cell.blessingBar.cells
+    local right=cells[#P.order]
+    local edge=right:GetRight()
+    hover:ClearAllPoints()
+    if edge and edge+hover:GetWidth()+10>UIParent:GetWidth() then
+        hover:SetPoint("TOPRIGHT",cells[1],"TOPLEFT",-9,0)
+    else
+        hover:SetPoint("TOPLEFT",right,"TOPRIGHT",9,0)
+    end
+    P.RefreshCoverage()
+    if owner then hover:Show() end
+end
+
 local function redraw()
     if B.running then B.Invalidate() else B.RefreshSettings() end
 end
@@ -110,7 +249,7 @@ function P.BuildSettings(parent,label,button,protect)
     local foot=UI.MakeLabel(right,11,.68,.77,.87)
     foot:SetPoint("BOTTOMLEFT",16,17);foot:SetPoint("BOTTOMRIGHT",-142,17)
     foot:SetJustifyH("LEFT");foot:SetWordWrap(false)
-    foot:SetText("点击悬浮条补祝福，数字为待补人数。")
+    foot:SetText("悬停看各职业覆盖和时间，数字为你待补的人数。")
 end
 
 function P.RefreshSettings()

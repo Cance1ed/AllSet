@@ -418,7 +418,7 @@ function B.RefreshSettings()
         end
         if (tab=="已追踪" and r.enabled) or tab==r.group.category then filtered[#filtered+1]=r end
     end
-    local pack=G.prepActivePack
+    local pack=B.raidPack
     c.title:SetText(levelMode and ("练级 · Lv "..B.Level().." · 背包补给")
         or ("团本 · "..(pack and pack.meta and (pack.meta.name or pack.meta.short) or "当前补给套餐")))
     c.total:SetText(("待补 %d / %d"):format(missing,chosen))
@@ -447,7 +447,9 @@ function B.RefreshSettings()
             row.icon:SetDesaturated(not r.enabled)
             row.name:SetText(B.Name(r))
             local detail=r.item and (" · 背包 "..r.count) or ""
-            if r.key=="tent" and r.restedPercent then
+            if r.state=="eating" then
+                detail=" · 正在进食"
+            elseif r.key=="tent" and r.restedPercent then
                 detail=(" · 休息经验 %d%% / 20%%"):format(r.restedPercent)
             elseif r.key=="sleepingBag" then
                 detail=(" · %d/3 层"):format(r.stacks)..(r.remaining and (" · "..B.Time(r.remaining)) or "")

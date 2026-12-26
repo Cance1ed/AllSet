@@ -10,6 +10,8 @@ local function cancel()
 end
 
 local enteredCombat
+local talentEvents={ACTIVE_TALENT_GROUP_CHANGED=true,PLAYER_SPECIALIZATION_CHANGED=true,
+    PLAYER_TALENT_UPDATE=true,TRAIT_CONFIG_UPDATED=true,TRAIT_CONFIG_CREATED=true,CHARACTER_POINTS_CHANGED=true}
 local function refresh()
     cancel()
     if not B.running then return end
@@ -107,14 +109,28 @@ function B.RefreshBlessingsSoon()
 end
 
 listener:SetScript("OnEvent",function(_,event,unit,_,spell)
+    if talentEvents[event] or event=="PLAYER_ENTERING_WORLD" then
+        if event=="PLAYER_SPECIALIZATION_CHANGED" and unit and unit~="player" then return end
+        if G.InvalidateSpecCache then G.InvalidateSpecCache() end
+    end
     if event=="UNIT_SPELLCAST_SUCCEEDED" then
-        if unit=="player" and not (issecretvalue and issecretvalue(spell)) and spell==B.sleepingBag.unroll then
+        if unit~="player" or (issecretvalue and issecretvalue(spell)) or InCombatLockdown() then return end
+        if spell==B.sleepingBag.unroll then
             B.ResetSleep(GetTime())
+            queue()
+        elseif B.NoteMeal(spell) then
             queue()
         end
         return
     end
-    if event=="PLAYER_ENTERING_WORLD" or event=="ZONE_CHANGED_NEW_AREA" or event=="PLAYER_DEAD" then B.ResetSleep() end
+    if event=="BAG_UPDATE_DELAYED" then
+        if not InCombatLockdown() then B.CheckMealStock() else B.ClearMealStock() end
+    end
+    if event=="PLAYER_ENTERING_WORLD" or event=="ZONE_CHANGED_NEW_AREA" or event=="PLAYER_DEAD" then
+        B.ResetSleep()
+        B.ResetMeal()
+        B.ClearMealStock()
+    elseif event=="PLAYER_REGEN_DISABLED" then B.ResetMeal() end
     -- The secure visibility driver can switch before the lockdown flag.
     if event=="PLAYER_REGEN_DISABLED" then enteredCombat=true
     elseif event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_ENTERING_WORLD" then enteredCombat=nil end
@@ -164,10 +180,13 @@ function B.ApplyEnabled()
     if B.Debuffs then B.Debuffs.Apply() end
     if not B.running then
         B.ResetSleep()
+        B.ResetMeal()
+        B.ClearMealStock()
         if P then P.last=nil;P.Clear() end
         cancel()
         B.ClearRoster()
         plan,B.rows,B.catalog,watched=nil,nil,nil,{}
+        B.raidPack=nil
         B.activeMode=nil
         B.HideBars()
         return
@@ -178,18 +197,17 @@ function B.ApplyEnabled()
     end
     if P and P.IsPaladin() then listener:RegisterEvent("UNIT_AURA")
     else listener:RegisterUnitEvent("UNIT_AURA","player") end
-    if B.Level()<60 then
-        listener:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED","player")
-        if B.TentRegion() then
-            listener:RegisterEvent("UPDATE_EXHAUSTION")
-            listener:RegisterEvent("PLAYER_XP_UPDATE")
-            pcall(listener.RegisterEvent,listener,"NEW_TOY_ADDED")
-        end
+    listener:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED","player")
+    if B.Level()<60 and B.TentRegion() then
+        listener:RegisterEvent("UPDATE_EXHAUSTION")
+        listener:RegisterEvent("PLAYER_XP_UPDATE")
+        pcall(listener.RegisterEvent,listener,"NEW_TOY_ADDED")
     end
     pcall(listener.RegisterEvent,listener,"ADDON_RESTRICTION_STATE_CHANGED")
+    for event in pairs(talentEvents) do pcall(listener.RegisterEvent,listener,event) end
     for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED","PLAYER_DEAD",
         "PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_EQUIPMENT_CHANGED","BAG_UPDATE_DELAYED","GROUP_ROSTER_UPDATE",
-        "SPELLS_CHANGED","MODIFIER_STATE_CHANGED","PLAYER_LEVEL_UP","ACTIVE_TALENT_GROUP_CHANGED",
+        "SPELLS_CHANGED","MODIFIER_STATE_CHANGED","PLAYER_LEVEL_UP",
         "PLAYER_UPDATE_RESTING","ZONE_CHANGED_NEW_AREA","BAG_UPDATE_COOLDOWN"}) do
         listener:RegisterEvent(event)
     end

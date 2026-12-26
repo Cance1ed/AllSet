@@ -34,6 +34,16 @@ local temp=icon("TempEnchant")
 local debuff=icon("Debuff")
 BuffFrame={auraFrames={buff,temp,{}}}
 DebuffFrame={auraFrames={debuff}}
+local events={}
+function CreateFrame()
+    return {
+        RegisterEvent=function(_,ev) events[ev]=true end,
+        RegisterUnitEvent=function(_,ev) events[ev]=true end,
+        UnregisterAllEvents=function() events={} end,
+        SetScript=function(_,name,fn) if name=="OnEvent" then G.onEvent=fn end end
+    }
+end
+C_Timer={After=function(_,fn) restyles[#restyles+1]=fn end}
 AllSetCore=G
 assert(loadfile("AllSet_Buffs/BuffMinutes.lua"))("AllSet_Buffs",{})
 local function toggle(on)
@@ -69,7 +79,33 @@ assert(label.text=="2H","restore current hours without reload")
 local n=hooks
 toggle(true)
 assert(hooks==n and label.text=="120m")
+local later=icon("Buff")
+function later:UpdateDuration() self.Duration:SetText("2h") end
+later.timeLeft=7200
+later:UpdateDuration()
+BuffFrame.auraFrames[4]=later
+assert(events.UNIT_AURA and events.PLAYER_ENTERING_WORLD)
+G.onEvent(nil,"UNIT_AURA","player")
+flush()
+assert(later.Duration.text=="120m","native buttons created after login")
+later.timeLeft=6900
+later:UpdateDuration()
+assert(later.Duration.text=="115m","stock path can read timeLeft when no argument was supplied")
+local inFight=false
+function InCombatLockdown() return inFight end
+inFight=true
+local combatButton=icon("Buff")
+combatButton:UpdateDuration(7200,"2h")
+BuffFrame.auraFrames[5]=combatButton
+G.onEvent(nil,"UNIT_AURA","player")
+flush()
+assert(combatButton.Duration.text=="2h","defer attaching new buttons in combat")
+inFight=false
+G.onEvent(nil,"PLAYER_REGEN_ENABLED")
+flush()
+assert(combatButton.Duration.text=="120m")
 toggle(false)
+assert(later.Duration.text=="2h" and not next(events))
 -- Simulate the engine consuming a rule formatter and a separate color binding.
 local up,down,nearest=1,2,3
 Enum={NumericRuleFormatRounding={Up=up,Down=down,Nearest=nearest}}
@@ -139,7 +175,12 @@ function AK.MakeInitializer(k)
         b.data.durationFmtS="b"
     end
 end
+-- The player buff style can load later than All Set.
+EllesmereUI=nil
 toggle(true)
+EllesmereUI={AuraKit=AK}
+G.onEvent(nil,"ADDON_LOADED","EllesmereUIUnitFrames")
+flush()
 assert(main.opts.textFormatter~=original,"EUI must bind the default player buff bar")
 assert(main.opts.textColor==style.durationColorCurve and negative.opts.textFormatter==original)
 local fmt=main.opts.textFormatter

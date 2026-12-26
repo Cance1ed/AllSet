@@ -363,6 +363,38 @@ local function run(mask, coldStart)
                 local might,wisdom=bar.cells[1],bar.cells[2]
                 assert(might.attrs.unit=="party1" and might.attrs.spell1==25291)
                 assert(wisdom.attrs.unit=="player" and wisdom.attrs.spell1==25290)
+                do
+                    local kings=bar.cells[3]
+                    local oldAura=C_UnitAuras.GetAuraDataByIndex
+                    local warriorPresent=true
+                    C_UnitAuras.GetAuraDataByIndex=function(unit,i,filter)
+                        if i==1 and filter=="HELPFUL" and (unit=="player" or warriorPresent) then
+                            return {spellId=25898,expirationTime=GetTime()+(unit=="player" and 1500 or 7200)}
+                        end
+                    end
+                    B.Invalidate()
+                    assert(#bar.cells==3 and not kings.attrs.type1 and kings.row.total==0)
+                    local before=writes
+                    kings.scripts.OnEnter(kings)
+                    local hover=assert(named.AllSetBlessingCoverage,"missing class overview")
+                    assert(hover:IsShown() and hover.total.text:find("2 / 2") and hover.assignment.text:find("未分配"))
+                    assert(hover.tiles[1].name.text=="潜行者" and hover.tiles[1].timer.text=="120m")
+                    assert(hover.tiles[2].name.text=="圣骑士" and hover.tiles[2].timer.text=="25m")
+                    assert(writes==before and not kings.attrs.type1)
+                    warriorPresent=false
+                    B.Invalidate()
+                    assert(hover.total.text:find("1 / 2") and hover.tiles[1].timer.text=="缺失")
+                    kings.scripts.OnLeave(kings)
+                    assert(not hover:IsShown())
+                    might.scripts.OnEnter(might)
+                    assert(hover:IsShown() and hover.assignment.text:find("待补 1"))
+                    combat=true
+                    B.Render(B.rows,B.rows,true,false)
+                    assert(not hover:IsShown())
+                    combat=false
+                    C_UnitAuras.GetAuraDataByIndex=oldAura
+                    B.Invalidate()
+                end
                 local open=B.panel.controls.blessings
                 assert(open and open:IsShown() and open.label.text=="祝福分配")
                 SlashCmdList.ALLSET("bless")
@@ -530,6 +562,29 @@ local function run(mask, coldStart)
                 food={key="food",label="饱食",item=13928,count=1,group=B.byKey.food,state="missing"}
                 B.Render({food},{food},false,false)
                 assert(pending.stopped and cell.timer.text=="" and cell.attrs.item1=="item:13928")
+                local readAura,labels=C_UnitAuras.GetAuraDataByIndex,B.DB().labels
+                B.DB().labels=true
+                C_UnitAuras.GetAuraDataByIndex=function(unit,index,kind)
+                    if unit=="player" and index==1 and kind=="HELPFUL" then
+                        return {spellId=435,icon=133950,duration=24,expirationTime=119}
+                    end
+                end
+                local fish={key="food",label="饱食",item=21217,count=16,group=B.byKey.food,enabled=true}
+                local aura,hands=B.Snapshot(clock)
+                local rows=B.Evaluate({fish},aura,hands,clock)
+                B.Render(rows,B.Visible(rows,false,false),false,false)
+                assert(cell.timer.text=="4s" and cell.caption.text=="进食" and cell.stock.text=="")
+                assert(not cell.attrs.type1 and cell.edge.color[2]==.94)
+                assert(cell.mealFill:IsShown() and math.abs(cell.mealFill:GetWidth()-(cell.iconSize-4)*.6)<.01)
+                local before=writes
+                clock=102;cell.tick.run()
+                assert(cell.timer.text=="3s" and writes==before)
+                assert(math.abs(cell.mealFill:GetWidth()-(cell.iconSize-4)*.7)<.01)
+                C_UnitAuras.GetAuraDataByIndex=readAura
+                local interrupted=B.Evaluate({fish},{},hands,clock)
+                B.Render(interrupted,interrupted,false,false)
+                assert(not cell.mealFill:IsShown() and cell.stock.text=="16" and cell.attrs.item1=="item:21217")
+                B.DB().labels=labels
                 GetTime,C_Timer.NewTimer=oldTime,oldTimer
                 B.Invalidate()
             end

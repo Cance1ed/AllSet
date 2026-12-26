@@ -24,10 +24,11 @@ end
 
 function B.Icon(r)
     if r.key=="tent" then return B.tent.icon end
-    if r.progressIcon and not r.item then return r.progressIcon end
-    if r.item then
-        if C_Item.GetItemIconByID then return C_Item.GetItemIconByID(r.item) or question end
-        return select(5,C_Item.GetItemInfoInstant(r.item)) or question
+    local item=r.progressItem or r.item
+    if r.progressIcon and not item then return r.progressIcon end
+    if item then
+        if C_Item.GetItemIconByID then return C_Item.GetItemIconByID(item) or r.progressIcon or question end
+        return select(5,C_Item.GetItemInfoInstant(item)) or r.progressIcon or question
     end
     local spell=r.iconSpell or r.spell
     if spell and C_Spell and C_Spell.GetSpellTexture then return C_Spell.GetSpellTexture(spell) or question end
@@ -37,10 +38,11 @@ end
 function B.Name(r)
     if r.key=="tent" then return B.tent.name end
     if r.key=="sleepingBag" then return r.label end
-    local def=r.item and B.ItemDef(r.item)
+    local item=r.progressItem or r.item
+    local def=item and B.ItemDef(item)
     if def then return def.name end
     local id=r.spell or r.iconSpell
-    if r.item and C_Item.GetItemNameByID then return C_Item.GetItemNameByID(r.item) or "物品 "..r.item end
+    if item and C_Item.GetItemNameByID then return C_Item.GetItemNameByID(item) or "物品 "..item end
     return id and C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
         or (r.custom and "增益 "..r.custom) or r.label
 end
@@ -55,7 +57,21 @@ local function progressText(finish)
     return left>0 and left.."s" or "…"
 end
 
--- Refresh the label only. Aura changes and completion go through Events.lua.
+-- The thin fill shares the countdown's tick. There is no per-frame work or
+-- extra aura scan, and no click binding changes until an actual state change.
+local function drawMealProgress(cell,finish)
+    if not cell.mealFill then
+        local fill=cell:CreateTexture(nil,"OVERLAY",nil,2)
+        fill:SetPoint("BOTTOMLEFT",cell,"BOTTOMLEFT",2,2)
+        fill:SetHeight(3)
+        fill:SetColorTexture(.28,.94,.81,1)
+        cell.mealFill=fill
+    end
+    local fraction=math.max(0,math.min(1,1-(finish-GetTime())/B.mealSeconds))
+    cell.mealFill:SetWidth(math.max(1,(cell.iconSize-4)*fraction))
+    cell.mealFill:Show()
+end
+
 local function stopProgress(cell)
     if cell.tick then cell.tick:Cancel();cell.tick=nil end
 end
@@ -70,6 +86,7 @@ local function tickProgress(cell)
         cell.tick=nil
         if not cell.row or cell.row.progressEnd~=finish or InCombatLockdown() then return end
         cell.timer:SetText(progressText(finish))
+        if cell.row.state=="eating" then drawMealProgress(cell,finish) end
         tickProgress(cell)
     end)
 end
@@ -106,6 +123,7 @@ end
 
 function B.Tip(cell,r,settings)
     if not r then return end
+    if r.bless then return P.ShowCoverage(cell) end
     local t=GameTooltip
     t:SetOwner(cell,"ANCHOR_RIGHT")
     if r.key=="tent" then
@@ -139,22 +157,16 @@ function B.Tip(cell,r,settings)
         t:Show()
         return
     end
-    if r.bless then
-        t:SetText(r.label.."祝福",1,.84,.32)
-        t:AddLine(("已覆盖 %d / %d · 待补 %d"):format(r.ready,r.total,r.count),.72,.89,1)
-        if r.unit then
-            t:AddLine(("下一位  %s · %s"):format(r.name,P.names[r.class] or r.class),.48,1,.78)
-            t:AddLine(r.targets>1 and ("强效祝福 · 同职业 "..r.targets.." 人") or "单体祝福 · 每次点击施放一次",1,.84,.4)
-        else
-            t:AddLine(not r.learned and "尚未学会" or r.count>0 and "当前没有可施放的目标" or "当前无需补充",.82,.85,.90)
-        end
-        t:AddLine(r.free and "已学免材料传承" or ("王者印记 ×"..r.symbols),.74,.82,.94)
-        t:AddLine("左键补祝福 · 右键打开本机分配",.62,.8,1)
+    t:SetText(B.Name(r),1,.85,.46)
+    if r.state=="eating" then
+        t:AddLine("进食中 · 距离餐食加成 "..progressText(r.progressEnd),.54,1,.84)
+        t:AddLine("进食期间暂停重复使用，站起后取消计时。",.7,.83,.94,true)
         t:Show()
         return
     end
-    t:SetText(B.Name(r),1,.85,.46)
-    t:AddLine((B.Mode()=="level" and "练级" or "团本")..(B.DB().mode and " · 手动固定" or " · 自动切换"),.59,.8,.97)
+    local pack=B.raidPack
+    local source=B.Mode()=="level" and "练级" or "团本 · "..(pack and pack.meta and pack.meta.name or "当前专精")
+    t:AddLine(source..(B.DB().mode and " · 模式固定" or " · 自动切换"),.59,.8,.97)
     if r.item then
         local def=B.ItemDef(r.item)
         if def then t:AddLine(def.desc or def.fallbackDesc or "",.9,.92,.97,true) end
@@ -271,6 +283,8 @@ local function cellFor(holder,index,secure)
         cell=CreateFrame("Button",nil,holder,"SecureActionButtonTemplate")
         cell:RegisterForClicks("AnyUp","AnyDown")
         if holder.blessings then
+            cell.blessingBar=holder
+            cell:HookScript("OnHide",function(self) P.HideCoverage(self) end)
             cell:HookScript("PreClick",function(self,button)
                 if button~="LeftButton" or InCombatLockdown() or not self.row then return end
                 if not P.Valid(self.row) then
@@ -280,7 +294,9 @@ local function cellFor(holder,index,secure)
             end)
         end
         cell:SetScript("OnEnter",function(self) B.Tip(self,self.row) end)
-        cell:SetScript("OnLeave",function() GameTooltip:Hide() end)
+        cell:SetScript("OnLeave",function(self)
+            if self.blessingBar then P.HideCoverage(self) else GameTooltip:Hide() end
+        end)
         cell:HookScript("OnClick",function(self,button,down)
             if down or InCombatLockdown() or not self.row then return end
             if self.row.bless then
@@ -341,8 +357,8 @@ local function paint(cell,r,cfg)
     local caption=r.state=="camping" and "休息中" or r.key=="sleepingBag" and "睡袋" or r.state=="eating" and "进食" or r.label
     cell.caption:SetText(cfg.labels and caption or "")
     if r.bless then
-        cell.icon:SetDesaturated(not r.unit)
-        cell.stock:SetText(r.count)
+        cell.icon:SetDesaturated(not r.unit and (r.covered or 0)==0)
+        cell.stock:SetText(r.count>0 and r.count or "")
         cell.stock:SetTextColor(1,r.unit and .95 or .65,r.unit and .8 or .58)
         cell.hand:SetText(r.targets and r.targets>1 and "|cffffd968强|r" or "")
         cell.caption:SetText(r.label)
@@ -400,7 +416,11 @@ local function layout(h,rows,secure)
             cell.invalid=nil
         end
         paint(cell,r,cfg)
-        if h==normal and (cell.tick or r.progressEnd) then tickProgress(cell) end
+        if h==normal then
+            if r.state=="eating" and r.progressEnd then drawMealProgress(cell,r.progressEnd)
+            elseif cell.mealFill then cell.mealFill:Hide() end
+            if cell.tick or r.progressEnd then tickProgress(cell) end
+        end
         if not previous then cell:Show() end
     end
     for index=#rows+1,#h.cells do
@@ -581,6 +601,7 @@ function B.Render(rows,visible,combat,dead,watched)
             place(blessings,{x=cfg.x,y=(cfg.y or 145)+(cfg.size or 36)+18})
             layout(blessings,choices,true)
         elseif blessings then layout(blessings,{},true) end
+        if P and P.RefreshCoverage then P.RefreshCoverage() end
         mover.offset=34+(#choices>0 and (cfg.size or 36)+18 or 0)
     elseif cfg.bar~=false and IsAltKeyDown and IsAltKeyDown() then
         -- Timers and counts may change, never the item's identity or binding.
@@ -597,6 +618,7 @@ function B.Render(rows,visible,combat,dead,watched)
             end
         end
     end
+    if combat and P and P.HideCoverage then P.HideCoverage() end
     local urgent=dead or (combat and cfg.combatAlerts~=false)
     local pending=nativeVisibility(urgent and cfg.combatAlerts~=false and rows,watched)
     if pending and next(pending) and not dead then
@@ -622,6 +644,7 @@ end
 
 function B.HideBars()
     if not normal or InCombatLockdown() then return end
+    if P and P.HideCoverage then P.HideCoverage() end
     nativeVisibility(nil)
     layout(normal,{},true)
     layout(deck,{},true)

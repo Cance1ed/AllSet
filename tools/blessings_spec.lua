@@ -214,3 +214,31 @@ units.party3={class="MAGE",guid="three",aura=25916}
 p=survey()
 assert(p.might.spell==25916 and p.members[4].active=="力量" and p.members[4].status=="missing",
     "distinguish an existing blessing from the one assigned")
+
+-- Everyone has Kings from a different paladin, but this player is assigned
+-- only Might and Wisdom. No assignment must not be displayed as 0/0 coverage.
+known[20217],known[25898]=true,true
+P.Assign("PALADIN","wisdom")
+P.Assign("WARRIOR","might")
+P.Assign("MAGE","skip")
+for _,u in pairs(units) do u.aura,u.expires=25898,now+7200 end
+units.party2.aura,units.party2.expires=20217,now+1500
+p=survey()
+local summary=P.Coverage(p,"kings")
+assert(summary.covered==4 and summary.total==4 and summary.unknown==0)
+assert(summary.byClass.PALADIN.covered==1 and summary.byClass.MAGE.covered==1)
+assert(B.Time(summary.byClass.PALADIN.remaining)=="120m")
+local warriors=summary.byClass.WARRIOR
+assert(warriors.total==2 and warriors.covered==2 and B.Time(warriors.remaining)=="25m")
+assert(p.kings.total==0 and p.kings.due==0 and not p.kings.unit)
+assert(p.might.due==2 and p.wisdom.due==1)
+units.party2.aura=nil
+units.party3.hidden=true
+units.player.expires=now+45
+p=survey()
+summary=P.Coverage(p,"kings")
+assert(summary.covered==2 and summary.unknown==1 and summary.missing==1)
+assert(summary.byClass.WARRIOR.covered==1 and summary.byClass.WARRIOR.missing==1)
+assert(summary.byClass.MAGE.unknown==1 and summary.byClass.MAGE.missing==0)
+assert(summary.byClass.PALADIN.remaining==45 and summary.byClass.PALADIN.soon)
+assert(P.Coverage(p,"wisdom").covered==0)
