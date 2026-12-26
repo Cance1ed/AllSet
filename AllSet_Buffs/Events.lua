@@ -34,6 +34,7 @@ local function refresh()
             end
         end
         plan=active
+        if B.SupportSubscriptions then B.SupportSubscriptions(listener,plan) end
     end
     if not plan then return end
     local now=GetTime()
@@ -61,11 +62,12 @@ local function refresh()
         local left=r.cooldown or r.remaining
         if r.recheck then
             delay=math.min(delay or r.recheck,r.recheck)
-        elseif r.progressEnd then
+        end
+        if r.progressEnd then
             local wait=r.progressEnd-now
             if wait>0 then delay=math.min(delay or wait,wait) end
         elseif left then
-            local wait=left-(r.cooldown and 0 or threshold)
+            local wait=left-(r.cooldown and 0 or r.warn or threshold)
             if wait<=0 or cfg.always then
                 wait=left<=60 and 1 or math.min(wait>0 and wait or 60,(left-0.01)%60+0.02)
             end
@@ -115,10 +117,14 @@ listener:SetScript("OnEvent",function(_,event,unit,_,spell)
     end
     if event=="UNIT_SPELLCAST_SUCCEEDED" then
         if unit~="player" or (issecretvalue and issecretvalue(spell)) or InCombatLockdown() then return end
-        if spell==B.sleepingBag.unroll then
+        if B.teamCasts[spell] or (B.ownershipIDs and B.ownershipIDs[spell]) then
+            B.ClearRoster();queue()
+        elseif B.RememberCast(spell) then
+            dirty=true;queue()
+        elseif spell==B.sleepingBag.unroll then
             B.ResetSleep(GetTime())
             queue()
-        elseif B.NoteMeal(spell) then
+        elseif B.NoteMeal(spell) or spell==1225469 or spell==19566 or spell==18560 or spell==17187 then
             queue()
         end
         return
@@ -143,7 +149,12 @@ listener:SetScript("OnEvent",function(_,event,unit,_,spell)
     elseif P and (event=="GROUP_ROSTER_UPDATE" or event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_REGEN_ENABLED") then
         P.Clear()
     end
-    if event=="GROUP_ROSTER_UPDATE" or event=="PLAYER_ENTERING_WORLD" then B.ClearRoster() end
+    if event=="GROUP_ROSTER_UPDATE" or event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_REGEN_ENABLED"
+        or event=="PLAYER_ROLES_ASSIGNED" then B.ClearRoster() end
+    if B.SupportEvents and B.SupportEvents[event] then
+        if not InCombatLockdown() then queue() end
+        return
+    end
     if event=="PLAYER_LEVEL_UP" then B.newLevel=tonumber(unit) end
     if event=="PLAYER_ENTERING_WORLD" then B.newLevel=nil end
     if event=="UPDATE_EXHAUSTION" or event=="PLAYER_XP_UPDATE" or event=="NEW_TOY_ADDED" then
@@ -205,6 +216,7 @@ function B.ApplyEnabled()
     end
     pcall(listener.RegisterEvent,listener,"ADDON_RESTRICTION_STATE_CHANGED")
     for event in pairs(talentEvents) do pcall(listener.RegisterEvent,listener,event) end
+    pcall(listener.RegisterEvent,listener,"PLAYER_ROLES_ASSIGNED")
     for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED","PLAYER_DEAD",
         "PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_EQUIPMENT_CHANGED","BAG_UPDATE_DELAYED","GROUP_ROSTER_UPDATE",
         "SPELLS_CHANGED","MODIFIER_STATE_CHANGED","PLAYER_LEVEL_UP",

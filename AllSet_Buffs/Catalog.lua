@@ -29,12 +29,12 @@ buff("food","饱食",{250068,250081,21023,286152,250071,250070,20452,250069,2500
     {18125}) -- Instant Blessed Sunfruit. Timed effects are added below.
 buff("flask","合剂",{13510,13511,13512,13513,274273,274274,274275,274276},
     {17626,17627,17628,17629,1293740,1293741,1293742,1293743})
-buff("drink","酒类",{21151,18284,18269,21114,227286},{25804,22790,22789,25722,20875,25037})
+buff("drink","酒类",{21151,18284,18269,21114,227286,287972,17048,20709},{25804,22790,22789,25722,20875,25037,460332})
 buff("agi","敏捷",{13452,9187,250328},{17538,11334,1250918,1250985})
 buff("str","力量",{250351,9206,13453,250350,12451},{1250986,11405,17537,1250985,16323})
 buff("ap","攻强",{12820,246948,12460},{17038,16329})
 buff("melee","物伤",{247755,5206},{1245249,5665})
-buff("power","法伤",{13454,9155,250342,247754},{17539,11390,1250971,1245244})
+buff("power","法伤",{13454,9155,250342,217398,247754},{17539,11390,1250971,439959,1245244})
 buff("shadow","暗伤",{9264},{11474})
 buff("holy","神伤",{21546},{1310077})
 buff("fire","火伤",{6373},{7844})
@@ -52,7 +52,8 @@ buff("zone","诅咒之地",{8410,8411,8412,8423,8424,20079,20081,20080},{10667,1
 buff("chili","红椒",{12217},{15852})
 buff("ember","火抗",{12455},{16326})
 buff("chill","冰抗",{12457},{16325})
-buff("familiar","魔宠",{277493,277483,275069},{1302303})
+buff("familiar","魔宠",{277493,277483,275069},{1302303,1302285,1296202})
+B.byKey.familiar.class="MAGE"
 -- Forever scroll ranks, highest first: item, required level, aura, bonus.
 -- Keep the existing keys and the original rank IV raid list.
 local scrolls={
@@ -76,13 +77,89 @@ for i,series in ipairs(scrolls) do
     end
 end
 
+-- The item, the spell on the player and the numerical bonus are different
+-- identifiers. Compare only the stats useful to this spec, never localized names.
+local sources={}
+B.bonuses={}
+local function stat(key,rows)
+    local values=sources[key] or {}
+    sources[key]=values
+    for _,r in ipairs(rows) do
+        local item,aura,value=unpack(r)
+        values[aura]=value
+        if item~=0 then
+            local bonuses=B.bonuses[item] or {}
+            B.bonuses[item]=bonuses
+            bonuses[key]=value
+        end
+    end
+end
+for _,series in ipairs(scrolls) do
+    for j=4,7 do
+        local id,_,aura,amount=unpack(series[j])
+        stat(series[1],{{id,aura,amount}})
+    end
+end
+stat("int",{{3383,3166,3},{250353,1250988,6},{250354,1250989,10},{13447,17535,18},{9179,11396,25},
+    {250328,1250918,25},{250337,1250940,25},{0,1459,2},{0,1460,7},{0,1461,15},{0,10156,22},{0,10157,31},{0,23028,31},{0,1229513,31}})
+stat("spirit",{{250344,1250974,3},{250345,1250976,6},{250346,1250978,10},{13447,17535,18},
+    {250347,1250979,18},{250338,1250941,25},{250348,1250981,25},
+    {0,14752,17},{0,14818,23},{0,14819,33},{0,27841,40},{0,27681,40},{0,1229718,40}})
+stat("agi",{{2457,2374,4},{3390,3160,8},{8949,11328,15},{9187,11334,25},{13452,17538,25},{250328,1250918,25},{250350,1250985,18}})
+stat("str",{{2454,2367,4},{3391,3164,8},{6662,8212,8},{250349,1250984,10},{13453,17537,18},
+    {250350,1250985,18},{9206,11405,25},{250351,1250986,25},{12451,16323,30}})
+stat("sta",{{13453,17537,18},{0,1243,4},{0,1244,10},{0,1245,26},{0,2791,42},{0,10937,56},
+    {0,10938,70},{0,21562,56},{0,21564,70},{0,1230124,70}})
+stat("armor",{{5997,673,50},{3389,3220,150},{8951,11349,250},{13445,11348,450},{250329,1250920,500}})
+stat("power",{{247754,1245244,5},{250342,1250971,15},{217398,439959,14},{9155,11390,20},{13454,17539,35}})
+stat("crit",{{13452,17538,2},{250351,1250986,2},{250337,1250940,2},{250338,1250941,2},{250348,1250981,2}})
+local matching={}
+function B.AtLeast(key,value)
+    local index=matching[key] or {}
+    matching[key]=index
+    if not index[value] then
+        local ids={}
+        for aura,bonus in pairs(sources[key]) do
+            if bonus>=value then ids[#ids+1]=aura end
+        end
+        table.sort(ids)
+        index[value]=ids
+    end
+    return index[value]
+end
+
 -- An item/slot can be tracked without a local recipe or auction quote.
 B.manualOnly = {[12217]=true, [3824]=true, [3829]=true}
 
 -- A weapon oil and a class imbue/poison have independent enchant records.
-local coatings={18262,12404,12643,20750,20747,20746,20749,20748,3824,3829,23122,23123}
+local coatings={18262,12404,12643,20750,20747,20746,20749,20748,3824,3829,23122,23123,287978,287979,287980}
+B.extraDefs,B.itemFamily={},{}
+B.variants={[2862]=287978,[20746]=287979,[18262]=287980}
+B.extraDefs[287978]={id=287978,name="劣质磨刀石",cat="stone",tag="sharp",estLv=1}
+B.extraDefs[287979]={id=287979,name="次级巫师之油",cat="oil",tag="wiz_oil",estLv=1}
+B.extraDefs[287980]={id=287980,name="元素磨刀石",cat="stone",tag="any",estLv=1}
 local oils={2623,2624,2625,2626,2627,2628,2629,25,26,1643,1703,2506,13,14,19,20,21,40,483}
-local poisons={8928,20844,8985,10922,3776,9186}
+-- Reminder-only alternatives never become new shopping list entries.
+local function family(label,kind,ids,levels)
+    local suffix={""," II"," III"," IV"," V"," VI"}
+    for j,id in ipairs(ids) do
+        B.extraDefs[id]={id=id,name=type(label)=="table" and label[j] or label..suffix[#ids-j+1],
+            estLv=levels[j],cat="other"}
+        B.itemFamily[id]=kind
+    end
+    return ids
+end
+family({"黑暗美味朗姆酒","奇特的朗姆酒","光明美味朗姆酒"},"rum",{287972,17048,20709},{1,1,1})
+family("次级奥法药剂","power",{217398},{28})
+local instant=family("速效毒药","instant",{8928,8927,8926,6950,6949,6947},{60,52,44,36,28,20})
+local deadly=family("致命毒药","deadly",{20844,8985,8984,2893,2892},{60,54,46,38,30})
+local wound=family("致伤毒药","wound",{10922,10921,10920,10918},{56,48,40,32})
+local slow=family("致残毒药","slow",{3776,3775},{50,20})
+local numb=family("麻痹毒药","numb",{9186,6951,5237},{52,38,24})
+local poisons={}
+for _,list in ipairs({instant,deadly,wound,slow,numb}) do
+    for _,id in ipairs(list) do poisons[#poisons+1]=id end
+end
 local toxins={323,324,325,623,624,625,626,627,2630,603,643,706,703,704,705,22,23,35}
 -- Match the effect on the requested hand. Lower ranks of the same poison
 -- or oil count, but unrelated coatings on that hand must not mask a gap.
@@ -90,11 +167,11 @@ B.coatingIDs={}
 local function coating(items,enchants)
     for _,id in ipairs(items) do B.coatingIDs[id]=enchants end
 end
-coating({8928},{323,324,325,623,624,625})
-coating({20844,8985},{7,8,626,627,2630})
-coating({10922},{703,704,705,706})
-coating({3776},{22,603})
-coating({9186},{35,23,643})
+coating(instant,{323,324,325,623,624,625})
+coating(deadly,{7,8,626,627,2630})
+coating(wound,{703,704,705,706})
+coating(slow,{22,603})
+coating(numb,{35,23,643})
 coating({12404,7964,2871,2863,2862},{1643,483,14,13,40})
 coating({12643,7965,3241,3240,3239},{1703,484,21,20,19})
 coating({18262},{2506})
@@ -104,16 +181,36 @@ coating({3824},{25})
 coating({3829},{26})
 coating({23122},{2684})
 coating({23123},{2685})
-coating({13603},{8059,8060,8061})
-coating({13701},{1803,1823,1824,1825})
+for original,variant in pairs(B.variants) do B.coatingIDs[variant]=B.coatingIDs[original] end
+local stones=family({"特效法术石","强效法术石","法术石"},"spellstone",{13603,13602,5522},{60,48,36})
+local flames=family({"特效火焰石","强效火焰石","火焰石","次级火焰石"},"firestone",{13701,13700,13699,1254},{56,46,36,28})
+coating(stones,{8059,8060,8061})
+coating(flames,{1803,1823,1824,1825})
+family({"猫魔宠卷轴","青蛙魔宠卷轴","老鼠魔宠卷轴"},"familiar",B.byKey.familiar.items,{25,16,5})
+local infusions={}
+B.infusionHands={}
+local function infuse(subclass,kind,ids,levels,names)
+    family(names,kind,ids,levels)
+    for _,id in ipairs(ids) do
+        B.infusionHands[id]=subclass
+        infusions[#infusions+1]=id
+    end
+end
+infuse(10,"arcane",{277502,277494,277495,277486},{46,25,25,16},
+    {"精确注入卷轴","精准注入卷轴","加速注入卷轴","打击注入卷轴"})
+infuse(10,"fire",{277500,277497,277487,277503,274947},{46,25,16,46,5},
+    {"强效烈焰注入卷轴","烈焰注入卷轴","灾厄烈焰注入卷轴","破法注入卷轴","次级烈焰注入卷轴"})
+infuse(10,"frost",{277501,277496,277485},{46,25,16},{"强效冰霜注入卷轴","灾厄冰霜注入卷轴","冰霜注入卷轴"})
+infuse(15,"dagger",{277498,277488,275067},{25,16,5},{"法力之刃注入卷轴","寒冰之刃注入卷轴","寒冰小刀注入卷轴"})
+infuse(7,"sword",{277489},{16},{"火花注入卷轴"})
 for slot=16,17 do
     local hand=slot==16 and "主手" or "副手"
     register{key="coat"..slot,label=hand.."强化",category="武器",items=coatings,enchant=oils,slot=slot}
     register{key="poison"..slot,label=hand.."毒药",category="武器",items=poisons,enchant=toxins,slot=slot,class="ROGUE"}
 end
-register{key="imbue",label="法术石",category="武器",items={13603,13701},
+register{key="imbue",label="武器石",category="武器",items={13603,13602,5522,13701,13700,13699,1254},
     enchant={8059,8060,8061,1803,1823,1824,1825},slot=16,class="WARLOCK"}
-register{key="infuse",label="魔法注入",category="武器",items={277500,277501,277502,277503,277494,277495,277498,277489},
+register{key="infuse",label="魔法注入",category="武器",items=infusions,
     enchant={8700,8701,8702,8703,8704,8705,8706,8707,8708,8709,8710,8711,8712,8713,8714,8715,8716,8717,8718,8719},slot=16,class="MAGE"}
 
 
@@ -130,20 +227,30 @@ spell("fort","耐力","PRIEST",{10938,10937,2791,1245,1244,1243},{21564,21562,12
 spell("intellect","奥术智慧","MAGE",{10157,10156,1461,1460,1459},{23028,1229513},true)
 spell("wild","野性印记","DRUID",{9885,9884,8907,5234,6756,5232,1126},{21850,21849,1230653},true)
 spell("divineSpirit","神圣之灵","PRIEST",{27841,14819,14818,14752},{27681,1229718},true)
+spell("shadowWard","暗影防护","PRIEST",{10958,10957,976},{27683},true)
+B.byKey.shadowWard.optional=true
+B.groupSpells={[10938]=21564,[10937]=21562,[10157]=23028,[9885]=21850,[9884]=21849,
+    [27841]=27681,[10958]=27683}
+B.teamCasts={}
+for _,key in ipairs({"fort","wild","divineSpirit","intellect","shadowWard"}) do
+    B.byKey[key].canBuffTeam=true
+    for _,id in ipairs(B.byKey[key].auras) do B.teamCasts[id]=true end
+end
 spell("blessing","祝福","PALADIN",{20217,25291,19838,19837,19836,19835,19834,19740,25290,19854,19853,19852,19850,19742},
     {25916,25782,25918,25894,25898,19979,19978,19977,25890,20914,20913,20912,20911,25899},true)
 spell("mageArmor","法师护甲","MAGE",{22783,22782,6117,10220,10219,7320,7302,7301,7300,168})
 spell("innerFire","心灵之火","PRIEST",{10952,10951,1006,602,7128,588})
 spell("shadowform","暗影形态","PRIEST",{15473})
 spell("shout","战斗怒吼","WARRIOR",{25289,11551,11550,11549,6192,5242,6673})
-spell("aspect","守护","HUNTER",{25296,14322,14321,14320,14319,14318,13165,13163,5118,13159,1299447,1299446,1299445,13161,20190,20043})
+spell("aspect","守护","HUNTER",{25296,14322,14321,14320,14319,14318,13165,13163,5118,13159,1299447,1299446,1299445,13161,20190,20043,415423,34074,469145})
 spell("trueshot","强击光环","HUNTER",{20906,20905,19506,1299348,1299346})
 spell("demon","恶魔护甲","WARLOCK",{11735,11734,11733,1086,706,696,687,403619})
 spell("thorns","荆棘术","DRUID",{9910,9756,8914,1075,782,467})
+for _,id in ipairs(B.byKey.thorns.ranks) do B.teamCasts[id]=true end
 spell("aura","骑士光环","PALADIN",{10293,10292,1032,10291,643,10290,465,10301,10300,10299,10298,7294,19746,
     19876,19895,19896,19888,19897,19898,19891,19899,19900,20218})
 spell("fury","正义之怒","PALADIN",{25780})
-spell("shield","闪电之盾","SHAMAN",{408510,10432,10431,8134,945,905,325,324})
+spell("shield","护盾","SHAMAN",{408510,10432,10431,8134,945,905,325,324})
 register{key="shaman",label="武器灌注",class="SHAMAN",category="职业",slot=16,
     ranks={16362,10486,8235,8232,16342,16341,16339,8030,8027,8024,16316,16315,16314,10399,8019,8018,8017,16356,16355,10456,8038,8033},
     enchant={1,2,3,4,5,6,12,29,283,284,503,523,524,525,683,1663,1664,1665,1666,1667,1668,1669,7566,7567,7568,7569}}
@@ -152,6 +259,20 @@ B.selectedEffects={}
 local function ranks(spells,effects)
     for _,id in ipairs(spells) do B.selectedEffects[id]=effects or spells end
 end
+B.ownOnly={}
+for _,key in ipairs({"aspect","aura"}) do
+    for _,id in ipairs(B.byKey[key].auras) do B.ownOnly[id]=true end
+end
+B.byKey.shout.short=true
+ranks({408510})
+ranks({10432,10431,8134,945,905,325,324})
+ranks({22783,22782,6117})
+ranks({10220,10219,7320,7302,7301,7300,168})
+ranks({25296,14322,14321,14320,14319,14318,13165})
+ranks({1299447,1299446,1299445,13161})
+ranks({20190,20043})
+ranks({415423,34074})
+for _,id in ipairs({13163,5118,13159,469145}) do ranks({id}) end
 ranks({465,10290,643,10291,1032,10292,10293})
 ranks({7294,10298,10299,10300,10301})
 ranks({19746})
@@ -163,6 +284,20 @@ ranks({16362,10486,8235,8232},{283,284,525,1669,7569})
 ranks({16342,16341,16339,8030,8027,8024},{3,4,5,523,1665,1666,7567})
 ranks({16316,16315,16314,10399,8019,8018,8017},{1,6,29,503,683,1663,1664,7568})
 ranks({16356,16355,10456,8038,8033},{2,12,524,1667,1668,7566})
+
+local seals={}
+for _,line in ipairs({
+    {20293,20292,20291,20290,20289,20288,20287,21084,20154},{20920,20919,20918,20915,20375},
+    {20423,20422,20421,20419,20163,1311656,1311649},{20308,20307,20306,20305,20162,21082},
+    {20164},{20349,20348,20347,20165},{20357,20356,20166},
+}) do
+    ranks(line)
+    for _,id in ipairs(line) do seals[#seals+1]=id end
+end
+spell("seal","圣印","PALADIN",seals)
+B.byKey.seal.optional=true
+B.byKey.seal.short=true
+B.byKey.seal.category="更多"
 
 
 -- Short combat consumables only join the Alt bar. They must never ask the

@@ -465,7 +465,7 @@ function G.AddLevelingAlchemy(lists, chosen, overview, profile, level, class, ba
     local candidates, used = {}, {}
     for i = 6, #G.supplyCategories do lists[i] = {} end
     for _, group in ipairs(groups) do
-        local auto = allowed[group.audience]
+        local auto = allowed[group.audience] or (bag and not bag.shopping and group.audience=="hybrid" and allowed.spell)
         if auto or alternatives[group.audience] or group.audience == "armor" then
             local list = lists[group.purpose]
             for _, def in ipairs(group.items) do

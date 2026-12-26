@@ -1,3 +1,25 @@
+# All Set 2.5.25
+
+## 中文
+
+- 增益管理补齐潜行者毒药、法师注入卷轴和术士武器石的低等级选项。根据实际武器、等级和背包库存选择，修复青蛙与老鼠魔宠生效后仍提示的问题。
+- 练级时比较药剂和卷轴的属性强度，双属性药剂按当前专精分别判断收益。保留手动换选和购物清单。
+- 脱战后，队友缺少你会施放的增益时，可点击图标为范围内的队友补齐。可在「提醒规则」中关闭。群体施法和优先给坦克补荆棘术默认关闭，群体法术可能消耗材料。
+- 优化光环、守护、护盾与护甲识别。战斗怒吼、圣印等短效增益默认提前 20 秒提醒，可调整为 5 至 30 秒。
+- 「个人增益 → 更多」新增圣印、圣光誓约、灵魂石、法力宝石、宠物、追踪、专业冷却和特殊道具等可选提醒，默认关闭。标为「仅提示」的项目需手动处理。
+
+适用于魔兽世界无限服 1.60.1。Auctionator 为可选依赖。
+
+## English
+
+- Added lower ranks of rogue poisons, mage weapon imbues and warlock weapon stones. Reminders check your weapon, level and inventory. Fixed reminders persisting with a frog or rat familiar active.
+- Leveling reminders compare the strength of elixirs and scrolls and check both stats of dual-effect elixirs for your active spec. Manual choices and shopping lists are preserved.
+- Out of combat, click to buff a nearby teammate who is missing a spell you know. You can disable this in the reminder rules. Group casts and tank priority for Thorns are off by default. Group spells may consume reagents.
+- Improved detection of auras, aspects, shields and armor. Short buffs such as Battle Shout and seals default to a 20-second warning, adjustable from 5 to 30 seconds.
+- Personal Buffs → More now offers optional reminders for seals, Oath of Light, Soulstones, mana gems, pets, tracking, profession cooldowns and special items. These start disabled. Information-only reminders require manual action.
+
+For WoW Forever 1.60.1. Auctionator is optional.
+
 # All Set 2.5.24
 
 ## 中文

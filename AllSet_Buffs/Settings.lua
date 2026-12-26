@@ -3,7 +3,7 @@ local G,UI=AllSetCore,AllSetCore.UI
 local P=B.Blessings
 local D=B.Debuffs
 local panel,c,tab,page
-local tabs={"已追踪","消耗品","武器","职业","团队","战斗","自定义"}
+local tabs={"已追踪","消耗品","武器","职业","团队","战斗","自定义","更多"}
 local pageSize=7
 local function optionsFor(key)
     if key=="always" or key=="stockOnly" or key=="threshold" or key=="team" then return B.Options() end
@@ -132,6 +132,14 @@ end
 local function status(r)
     if B.Mutes()[r.key] then return "|cff9aabbc已忽略|r" end
     if not r.enabled then return "|cff9aabbc未追踪|r" end
+    if r.missingCount then return ("|cffffcf64待补 %d 人|r"):format(r.missingCount) end
+    if r.state=="satisfied" then return "|cff60e4b4已满足|r" end
+    if r.support then
+        if r.state=="unavailable" then return "暂不适用" end
+        if r.state=="missing" then
+            return r.group.profession and "冷却就绪" or r.infoOnly and "待处理" or "可补充"
+        end
+    end
     if r.key=="tent" then
         if r.state=="camping" then return "|cff60e4b4休息中|r" end
         if r.state=="rested" then return "|cff60e4b4已达标|r" end
@@ -155,6 +163,33 @@ local function status(r)
     if r.item and r.count==0 then return "|cffec967b缺货|r" end
     if not r.item and not r.spell then return "需队友" end
     return "|cffffcf64缺失|r"
+end
+
+local function ruleMenu(owner)
+    local opts=B.Options()
+    local entries={}
+    local function setting(key,text,sub,default)
+        local on=opts[key]
+        if on==nil then on=default end
+        entries[#entries+1]={text=text,sub=sub,checked=on,onClick=protect(function()
+            opts[key]=not on
+            B.ClearRoster()
+            update()
+        end)}
+    end
+    setting("teamGaps","队友缺少我的增益时提醒","脱战后，点击为范围内的队友补齐",true)
+    setting("groupCast","多人待补时使用群体法术","需开启队友提醒，可能消耗施法材料",false)
+    if select(2,UnitClass("player"))=="DRUID" then
+        setting("thornsTank","优先给坦克补荆棘术","队伍有坦克时，提示为坦克施放",false)
+    end
+    for _,n in ipairs({5,10,15,20,30}) do
+        entries[#entries+1]={text=("短效增益提前 %d 秒"):format(n),
+            checked=(opts.shortSeconds or 20)==n,onClick=protect(function()
+                opts.shortSeconds=n
+                update()
+            end)}
+    end
+    UI.ShowDropdown(owner,entries,298)
 end
 
 local function buildList(right)
@@ -187,7 +222,10 @@ local function buildList(right)
         c.spell:ClearFocus();c.item:ClearFocus()
     end))
     c.hint=label(right,16,78,11,nil,true)
-    c.hint:SetPoint("TOPRIGHT",right,"TOPRIGHT",-12,-78)
+    c.hint:SetPoint("TOPRIGHT",right,"TOPRIGHT",-126,-78)
+    c.rules=UI.AddChevron(UI.MakeButton(right,104,25,"提醒规则","default"))
+    c.rules:SetPoint("TOPRIGHT",-14,-72)
+    c.rules:SetScript("OnClick",ruleMenu)
     c.rows={}
     c.list=CreateFrame("Frame",nil,right)
     c.list:SetPoint("TOPLEFT",10,-106)
@@ -223,7 +261,7 @@ local function buildList(right)
             local r=row.data
             B.Mutes()[r.key]=nil
             if on and r.default then B.SetChoice(r.key,nil)
-            elseif on then B.SetChoice(r.key,r.item or r.spell or true)
+            elseif on then B.SetChoice(r.key,r.support or r.item or r.spell or true)
             else B.SetChoice(r.key,false) end
         end))
         row.toggle:SetPoint("RIGHT",-12,0)
@@ -426,9 +464,11 @@ function B.RefreshSettings()
         or cfg.bar==false and (cfg.combatAlerts~=false and "仅战斗提醒 · 点击条已关闭" or "增益条与战斗提醒已关闭")
         or not cfg.mode and "满级或进团本自动切换" or "已固定 · 战斗中按住 Alt 展开")
     c.hint:SetShown(tab~="自定义")
+    c.rules:SetShown(tab~="自定义")
     c.custom:SetShown(tab=="自定义")
     c.hint:SetText(tab=="战斗" and "有库存时加入战斗 Alt 栏，实际可用性和冷却以游戏为准。"
-        or tab=="团队" and "悬停查看队友覆盖情况，左键仅为自己施放已学技能。"
+        or tab=="团队" and "悬停查看覆盖人数。提醒规则可调整队友补齐和群体施法。"
+        or tab=="更多" and "按需开启。悬停查看条件，标为「仅提示」的项目不会施法。"
         or levelMode and ("野外睡袋未满 3 层或剩余 %d 分钟时提醒。睡觉、进食时显示倒计时。"):format(c.threshold.current)
         or "修改只影响本套餐的提醒，背包缺货时优先使用同类替代品。")
     c.foot:SetText(tab=="自定义" and "填写生效后的增益 ID，物品 ID 留空可仅追踪。" or "左键使用 · 右键换选 · 中键暂时忽略至重载")
@@ -458,8 +498,13 @@ function B.RefreshSettings()
                 local n,missing=B.Coverage(r.group)
                 if n>0 then detail=(" · 队友 %d/%d"):format(n-#missing,n) end
             end
-            row.desc:SetText((r.custom and ("增益 #"..r.custom) or r.label)..detail..(r.manual and " · 自选" or ""))
+            if r.support then
+                row.desc:SetText((r.infoOnly and "仅提示 · " or "")..(r.note or r.group.help))
+            else
+                row.desc:SetText((r.custom and ("增益 #"..r.custom) or r.label)..detail..(r.manual and " · 自选" or ""))
+            end
             row.state:SetText(status(r))
+            row.change:SetShown(not r.support)
             row.change.label:SetText(r.custom and "删除" or (r.key=="sleepingBag" or r.key=="tent") and "设置" or "换选")
             row.toggle:SetChecked(r.enabled,false)
             row.toggle:SetShown(not r.custom and not muted[r.key])

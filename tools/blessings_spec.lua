@@ -122,10 +122,14 @@ assert(attrs.unit=="player","normal self-cast unaffected")
 
 
 G.RaidWeaponHands=function() return "blunt" end
+G.RaidWeaponSlots=function() return false,false end
 G.prepActivePack={key="current",itemSet={}}
 G.RAID_CONSUMABLES={}
 function G.RaidClassAllowed() return true end
 function GetItemCount() return 0 end
+-- Planning now checks lower-rank consumables even with an empty raid catalog.
+-- Keep the symbol-only assertion for the isolated blessing survey above.
+C_Item.GetItemCount=function(id) return id==21177 and symbols or 0 end
 -- The paladin's dedicated assignments replace the undifferentiated self button.
 local function lookup(list,key) for _,r in ipairs(list) do if r.key==key then return r end end end
 assert(not lookup(B.Plan(),"blessing"))

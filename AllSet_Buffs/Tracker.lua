@@ -46,6 +46,11 @@ function B.Threshold(options)
     return options.threshold or (options==B.DB().levelOptions and 120 or 300)
 end
 
+function B.Warning(row,normal)
+    if row.group.short then return math.min(B.Options().shortSeconds or 20,normal) end
+    return normal
+end
+
 function B.Mutes()
     if B.Mode()=="raid" then return B.muted end
     B.levelMuted=B.levelMuted or {}
@@ -65,6 +70,9 @@ end
 
 function B.SetChoice(key, value)
     B.Profile()[key] = value
+    if value and (key=="link" or key=="sacrifice") then
+        B.Profile()[key=="link" and "sacrifice" or "link"]=false
+    end
     if B.Invalidate then B.Invalidate() end
 end
 
@@ -75,16 +83,17 @@ end
 B.Count = count
 
 function B.ItemDef(id)
-    return G.RAID_CONSUMABLES[id] or (G.supplyByID and G.supplyByID[id]) or B.levelScrollDefs[id]
+    return G.RAID_CONSUMABLES[id] or (G.supplyByID and G.supplyByID[id]) or B.levelScrollDefs[id] or B.extraDefs[id]
 end
 
 local function minLevel(def)
+    local fallback=B.extraDefs[def.id]
     if C_Item and C_Item.GetItemInfo and (not C_Item.IsItemDataCachedByID or C_Item.IsItemDataCachedByID(def.id)) then
         local required=select(5,C_Item.GetItemInfo(def.id))
-        if type(required)=="number" then return required end
+        if type(required)=="number" and (required>0 or not fallback) then return required end
     end
     local leveling=def.cat=="elixir" and G.supplyByID and G.supplyByID[def.id]
-    return def.estLv or (leveling and leveling.estLv) or B.scrollLevels[def.id] or 1
+    return def.estLv or (leveling and leveling.estLv) or B.scrollLevels[def.id] or (fallback and fallback.estLv) or 1
 end
 
 local mealStock
@@ -107,7 +116,23 @@ local function inventory(recordMeals)
 end
 
 local function carriedSet(has)
-    if G.CarriedLevelingSupplies then return G.CarriedLevelingSupplies(B.Level(),has,minLevel) end
+    if G.CarriedLevelingSupplies then
+        local aliases
+        for original,variant in pairs(B.variants) do
+            if has(variant)>0 and has(original)==0 then
+                aliases=aliases or {}
+                aliases[original]=variant
+            end
+        end
+        if not aliases then return G.CarriedLevelingSupplies(B.Level(),has,minLevel) end
+        local picked=G.CarriedLevelingSupplies(B.Level(),
+            function(id) return has(aliases[id] or id) end,
+            function(def) return minLevel(B.extraDefs[aliases[def.id]] or def) end)
+        for id,variant in pairs(aliases) do
+            if picked[id] then picked[id],picked[variant]=nil,true end
+        end
+        return picked
+    end
     -- The buff manager can run even when the optional Supplies addon is absent.
     local best
     for _,def in ipairs(G.supplyCatalog or {}) do
@@ -117,14 +142,20 @@ local function carriedSet(has)
     return best and {[best.id]=true} or {}
 end
 
-local function eligible(g,id,main,off)
+local function mainSubclass()
+    local id=GetInventoryItemID and GetInventoryItemID("player",16)
+    if id and C_Item and C_Item.GetItemInfoInstant then
+        local sub=select(7,C_Item.GetItemInfoInstant(id))
+        if sub then return sub end
+    end
+    return G.equipped and G.equipped[15] and G.equipped[15].subClassID
+end
+
+local function eligible(g,id,main,off,subclass)
     local def=B.ItemDef(id)
     if not def then return false end
     if not G.RaidClassAllowed(def,select(2,UnitClass("player"))) then return false end
-    if g.key=="infuse" then
-        local w=G.equipped and G.equipped[15]
-        if w and w.subClassID~=(id==277498 and 15 or id==277489 and 7 or 10) then return false end
-    end
+    if g.key=="infuse" and subclass and B.infusionHands[id]~=subclass then return false end
     if (def.cat=="weapon" or def.cat=="stone" or def.cat=="oil") and not g.class then
         local mh,oh=G.RaidWeaponSlots(def,main,off)
         if not (g.slot==16 and mh or g.slot==17 and oh) then return false end
@@ -136,11 +167,15 @@ local comparable = {
     [13933]="spell",[13935]="spell",[13931]="spell",[250068]="stamina",[250081]="stamina",
     [250070]="strength",[250071]="strength",[20452]="strength",[13928]="agility",[250072]="agility",
     [21151]="rum",[18269]="rum",[21114]="rum",[227286]="rum",
+    [287972]="rum",[17048]="rum",[20709]="rum",
     [20750]="wizard",[20746]="wizard",[20749]="wizard",[20748]="mana",[20747]="mana",
     [18262]="stone",[12404]="stone",[12643]="stone",[20844]="deadly",[8985]="deadly",
 }
 
 local function substitute(g,want,items)
+    if B.variants[want] then
+        for _,id in ipairs(items) do if id==B.variants[want] and count(id)>0 then return id end end
+    end
     for _,id in ipairs(items) do
         local compatible = (comparable[want] and comparable[want]==comparable[id])
             or (g.category=="消耗品" and g.key~="zone" and g.key~="flask" and g.key~="food" and g.key~="drink")
@@ -149,12 +184,68 @@ local function substitute(g,want,items)
     return want
 end
 
+local function classItem(g,items,want,levelMode,specKey,set)
+    local family=B.itemFamily
+    if want and count(want)>0 then return want end
+    if not want and not levelMode then
+        -- A staff preset may not fit the equipped sword or dagger. Only
+        -- replace it when this pack actually requests an infusion.
+        if g.key~="infuse" then return end
+        local requested
+        for _,id in ipairs(g.items) do if set[id] then requested=true;break end end
+        if not requested then return end
+    end
+    if g.key=="poison16" or g.key=="poison17" then
+        local target=family[want] or (g.slot==16 and "instant" or "deadly")
+        local second
+        for _,id in ipairs(items) do
+            if count(id)>0 then
+                if family[id]==target then return id end
+                if family[id]=="instant" or family[id]=="deadly" then second=second or id end
+            end
+        end
+        return want or second
+    end
+    local target=family[want]
+    if g.key=="imbue" then
+        target=target or (specKey=="WARLOCK:destruction" and "firestone" or "spellstone")
+    elseif g.key=="infuse" then
+        target=target or (specKey=="MAGE:fire" and "fire" or specKey=="MAGE:frost" and "frost" or "arcane")
+    end
+    local fallback
+    for _,id in ipairs(items) do
+        if count(id)>0 then
+            if not target or family[id]==target then return id end
+            fallback=fallback or id
+        end
+    end
+    return fallback or want
+end
+
 local function known(id)
     if IsPlayerSpell and IsPlayerSpell(id) then return true end
     if IsSpellKnown and IsSpellKnown(id) then return true end
-    return C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(id)
+    if C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(id) then return true end
+    return C_SpellBook and C_SpellBook.IsSpellInSpellBook and Enum and Enum.SpellBookSpellBank
+        and C_SpellBook.IsSpellInSpellBook(id,Enum.SpellBookSpellBank.Player,false)
 end
 B.KnownSpell=known
+
+-- Automatic mode remembers the last family used by this spec. An explicit
+-- choice always wins. Resolve its current highest known rank on the next plan.
+local recent={}
+function B.RememberCast(spell)
+    if not B.selectedEffects[spell] then return end
+    local spec=G.DetectPrepSpecKey and G.DetectPrepSpecKey() or "player"
+    for _,key in ipairs({"aura","aspect","mageArmor","shield","shaman","seal"}) do
+        for _,id in ipairs(B.byKey[key] and B.byKey[key].ranks or {}) do
+            if spell==id then
+                recent[spec..key]=B.selectedEffects[id]
+                return true
+            end
+        end
+    end
+end
 
 local function validID(v)
     return v and v>0 and v==math.floor(v) and v<2147483648
@@ -228,9 +319,11 @@ function B.Plan()
     local out, choices, catalog = {}, B.Profile(), {}
     local _,class=UnitClass("player")
     local covered=levelMode and {}
-    local profile
+    local profile=levelMode and G.DetectBestProfileKey and G.DetectBestProfileKey()
+    local picks=(AllSetDB.levelAlchemyPicks or {})[(specKey or class).."/"..(profile or "")]
     local main,off=G.RaidWeaponHands()
-    local _,providers=B.Roster()
+    local subclass=class=="MAGE" and mainSubclass()
+    local units,providers=B.Roster()
     if levelMode and B.Level()<60 then
         local bag=B.sleepingBag
         local n=count(bag.id)
@@ -249,14 +342,18 @@ function B.Plan()
         if g.key=="blessing" and class=="PALADIN" and B.Blessings then return end
         if g.slot and not main then return end
         local learned,action={}
+        local last=recent[(specKey or "player")..g.key]
+        local preferred
         if class==g.class then
             for _,id in ipairs(g.ranks) do
                 if known(id) then
                     learned[#learned+1]=id
+                    if not preferred and last and last==B.selectedEffects[id] then preferred=id end
                     if not action or choices[g.key]==id then action=id end
                 end
             end
         end
+        if preferred and not choices[g.key] then action=preferred end
         if not action and (not g.team or not providers[g.class]) then return end
         local mana=class~="WARRIOR" and class~="ROGUE"
         local wanted=(mana or (g.key~="intellect" and g.key~="divineSpirit"))
@@ -265,10 +362,13 @@ function B.Plan()
             local gearSpec=not specKey and G.GetActiveGearSpec and G.GetActiveGearSpec()
             local key=specKey or (gearSpec and gearSpec.key)
             wanted=key==(g.key=="fury" and "PALADIN:protection" or "PRIEST:shadow")
+            if g.key=="fury" and UnitGroupRolesAssigned and UnitGroupRolesAssigned("player")=="TANK" then wanted=true end
         end
-        local enabled=choices[g.key]~=false and (choices[g.key]~=nil or wanted)
+        local enabled=choices[g.key]~=false and (choices[g.key]~=nil or (wanted and not g.optional))
         local r={key=g.key,label=g.label,group=g,spell=action,spells=learned,
-            iconSpell=action or g.ranks[1],slot=g.slot,enabled=enabled,manual=choices[g.key]~=nil}
+            iconSpell=action or g.ranks[1],slot=g.slot,enabled=enabled,manual=choices[g.key]~=nil,
+            teamSpell=action and (g.canBuffTeam or g.key=="thorns" and B.Options().thornsTank)
+                and #units>0 and action or nil}
         catalog[#catalog+1]=r
         if enabled and (not g.team or B.Options().team~=false) then out[#out+1]=r end
     end
@@ -276,14 +376,14 @@ function B.Plan()
         if (g.class and g.class~=class) or (g.slot==16 and not main) or (g.slot==17 and not off) then return end
         local want,alt,items,first=nil,nil,{},nil
         for _,id in ipairs(g.items) do
-            if (not levelMode or has(id)>0 or choices[g.key]==id) and eligible(g,id,main,off) then
+            if (not levelMode or has(id)>0 or choices[g.key]==id) and eligible(g,id,main,off,subclass) then
                 items[#items+1]=id
                 if set[id] then
                     local def=B.ItemDef(id)
                     if g.key=="poison17" then
-                        if id~=8928 and not want then want=id end
+                        if B.itemFamily[id]~="instant" and not want then want=id end
                     elseif g.key=="poison16" then
-                        if id==8928 then want=id end
+                        if B.itemFamily[id]=="instant" then want=id end
                     elseif not want or (g.key=="coat16" and def.tags and def.tags.weapon_oil) then want=id end
                 end
                 if not alt and not B.manualOnly[id] and count(id)>0 then alt=id end
@@ -291,34 +391,57 @@ function B.Plan()
             end
         end
         if #items==0 then return end
-        if g.scrollStat and alt and not covered[g.scrollStat] then
-            profile=profile or (G.DetectBestProfileKey and G.DetectBestProfileKey())
-            if wantsScroll(g.scrollStat,profile,class) then want=alt end
+        local requested=want
+        if g.class and not first then want=classItem(g,items,want,levelMode,specKey,set) end
+        if levelMode and g.key=="power" and has(217398)>0 and B.Level()>=28
+            and profile=="caster_dps" and (not want or want==247754) and not (want and picks and picks[12]==want) then
+            want=217398
+            requested=nil
+        end
+        if g.scrollStat and alt and choices[g.key]~=false and wantsScroll(g.scrollStat,profile,class) then
+            local stat=g.scrollStat
+            local prev=covered[stat]
+            if not prev then want=alt
+            elseif not prev.manual and prev.single and (first or B.bonuses[alt][stat]>prev.single) then
+                prev.enabled,prev.default=false,nil
+                for j,x in ipairs(out) do if x==prev then table.remove(out,j);break end end
+                want=alt
+            end
         end
         local preferred=first or want
         local id = preferred
         if not id then id=alt or items[1]
         elseif not first and not B.manualOnly[id] and count(id)==0 then id=substitute(g,id,items) end
         local enabled=choices[g.key]~=false and preferred~=nil
-        local r={key=g.key,label=g.label,item=id,requested=preferred,count=count(id),group=g,slot=g.slot,
+        local r={key=g.key,label=g.label,item=id,requested=first or requested or preferred,count=count(id),group=g,slot=g.slot,
             enabled=enabled,items=items,manual=choices[g.key]~=nil,default=want}
+        if levelMode and B.bonuses[id] then
+            local def=G.supplyByID and G.supplyByID[id]
+            local locked=picks and def and def.slot and picks[def.slot]==id
+            r.checks={}
+            for stat,value in pairs(B.bonuses[id]) do
+                if stat==g.scrollStat or stat=="crit" or stat=="power" or stat==g.key and id~=250328
+                    or wantsScroll(stat,profile,class) then
+                    r.checks[#r.checks+1]=B.AtLeast(stat,value)
+                    if not locked and #r.checks==1 then r.single=value else r.single=nil end
+                end
+            end
+        end
         catalog[#catalog+1]=r
         if enabled and (not g.quick or r.count>0) then
             out[#out+1]=r
             -- Elixirs precede scrolls. Do not also prompt for either stat
             -- supplied by the same dose, even before the aura appears.
             if covered and r.count>0 and not g.scrollStat then
-                covered[g.key]=true
-                local def=G.RAID_CONSUMABLES[id]
-                if def and def.cat=="elixir" then
-                    for effect in pairs(def.effects or {}) do covered[effect]=true end
-                end
+                covered[g.key]=r
+                for stat in pairs(B.bonuses[id] or {}) do covered[stat]=r end
             end
         end
     end
     for _,g in ipairs(levelMode and B.LevelGroups() or B.groups) do
         if g.ranks then spellRow(g) else itemRow(g) end
     end
+    if B.SupportPlan then B.SupportPlan(out,catalog,choices,class,specKey,units) end
     local ids={}
     for id in pairs(choices.custom or {}) do
         -- Keep older manual sleep entries saved, but never show a duplicate
@@ -473,10 +596,29 @@ local function expires(ids, source, now)
 end
 
 function B.AuraIDs(r)
-    return (r.manual and B.selectedEffects[r.spell]) or r.group.auras
+    return (r.manual and B.selectedEffects[r.spell]) or (r.checks and #r.checks==1 and r.checks[1]) or r.group.auras
 end
 
-local function rememberAura(scan,id,t,stacks,instance,duration,icon)
+local function rememberAura(scan,id,t,stacks,instance,duration,icon,source,mine)
+    if B.ownershipIDs and B.ownershipIDs[id] then
+        if accessible(source) and accessible(mine) and (source=="player" or mine) then
+            scan.mine=scan.mine or {}
+            scan.mine[id]=accessible(t) and type(t)=="number" and t or 0
+        elseif not accessible(source) or not accessible(mine) or (not source and not mine) then scan.ownerUnknown=true end
+    end
+    -- Shared raid buffs accept any caster. Only personal selections like
+    -- hunter aspects and paladin auras need a known source on the player.
+    if scan.checked and B.ownOnly[id] then
+        if not accessible(source) or not accessible(mine) then
+            scan.unknown=true;scan.checked[id]=false;return
+        end
+        if source and source~="player" and not mine then
+            local selfCast=UnitIsUnit and UnitIsUnit(source,"player")
+            if not accessible(selfCast) then scan.unknown=true;scan.checked[id]=false;return end
+            if not selfCast then return end
+        end
+        if not source and mine==false then return end
+    end
     scan[id]=accessible(t) and type(t)=="number" and t or 0
     if id==B.sleepingBag.auras[1] then
         if accessible(stacks) then scan.bagStacks=math.max(1,tonumber(stacks) or 1)
@@ -518,14 +660,14 @@ byID=function(scan, id)
     if not ok or not accessible(a) then return false end
     if a then
         if type(a)~="table" then return false end
-        rememberAura(scan,id,a.expirationTime,a.applications,a.auraInstanceID,a.duration,a.icon)
+        rememberAura(scan,id,a.expirationTime,a.applications,a.auraInstanceID,a.duration,a.icon,a.sourceUnit,a.isFromPlayerOrPlayerPet)
+        if B.ownOnly[id] and (not accessible(a.sourceUnit) or not accessible(a.isFromPlayerOrPlayerPet)) then return false end
     end
     scan.checked[id]=true
     return true
 end
 
-local function playerExpiration(r,scan,now)
-    local ids=B.AuraIDs(r)
+local function checkExpiration(r,ids,scan,now)
     local t=expires(ids,scan,now)
     if t or not scan.unknown then return t,false end
     if not scan.checked or not ids or r.group.quick then return nil,true end
@@ -534,6 +676,17 @@ local function playerExpiration(r,scan,now)
         if not byID(scan,id) then uncertain=true end
     end
     return expires(ids,scan,now),uncertain
+end
+
+local function playerExpiration(r,scan,now)
+    if not r.checks or #r.checks<2 then return checkExpiration(r,B.AuraIDs(r),scan,now) end
+    local earliest=0
+    for _,ids in ipairs(r.checks) do
+        local t,unknown=checkExpiration(r,ids,scan,now)
+        if not t then return nil,unknown end
+        if t>0 and (earliest==0 or t<earliest) then earliest=t end
+    end
+    return earliest,false
 end
 
 local function foodSpell(item)
@@ -642,6 +795,7 @@ function B.Evaluate(plan, auras, enchants, now)
         if row.slot then
             local hand=enchants[row.slot] or {}
             untilTime=expires(selected or B.coatingIDs[row.item] or row.group.enchant,hand,now)
+            if row.key=="infuse" and not untilTime then untilTime=hand.imbue end
             if not untilTime and row.requested and row.requested~=row.item then
                 untilTime=expires(B.coatingIDs[row.requested],hand,now)
             end
@@ -650,10 +804,13 @@ function B.Evaluate(plan, auras, enchants, now)
         end
         row.expires=untilTime
         row.remaining=untilTime and untilTime>0 and (untilTime-now) or nil
-        row.state=not untilTime and "missing" or (row.remaining and row.remaining<=threshold and "soon" or "active")
+        row.warn=B.Warning(row,threshold)
+        row.state=not untilTime and "missing" or (row.remaining and row.remaining<=row.warn and "soon" or "active")
         if not untilTime and ((row.slot and enchants[row.slot] and enchants[row.slot].unknown)
             or uncertain) then row.state="unknown" end
         if row.group.quick then row.state="quick" end
+        if row.support then B.CheckSupport(row,auras,enchants,now) end
+        if row.teamSpell and row.enabled and row.state~="unknown" then B.TeamReminder(row) end
         if row.key=="sleepingBag" then evaluateBag(row,auras,now)
         elseif row.key=="tent" then evaluateTent(row,auras,now) end
         if row.key=="food" then food=row end
@@ -669,6 +826,12 @@ end
 
 function B.Visible(rows, combat, dead, watched)
     local c, visible=B.Options(),{}
+    local making
+    if not combat and not dead and select(2,UnitClass("player"))=="WARLOCK" then
+        for _,r in ipairs(rows) do
+            if r.key=="makeStone" and r.state=="missing" then making=true;break end
+        end
+    end
     for _,r in ipairs(rows) do
         -- Track the pre-pull list plus any effects seen during combat.
         local tracked=watched and watched[r.key]
@@ -681,6 +844,8 @@ function B.Visible(rows, combat, dead, watched)
             show=not dead and show
         end
         local outOfStock=c.stockOnly and r.item and r.count==0
+        if r.support and (combat or dead) then show=false end
+        if making and r.key=="imbue" and r.count==0 then show=false end
         if (r.progressEnd and not dead) or (show and not outOfStock) then
             visible[#visible+1]=r
         end
@@ -702,22 +867,23 @@ function B.ReadAuras(unit)
     end
     local get=C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
     for i=1,128 do
-        local id,expiration,name,stacks,instance,duration,icon
+        local id,expiration,name,stacks,instance,duration,icon,source,mine
         if get then
             local ok,a=pcall(get,unit,i,"HELPFUL")
             if not ok or not accessible(a) then found.unknown=true; break end
             if not a then break end
             id,expiration,stacks=a.spellId,a.expirationTime,a.applications
             instance,duration,icon=a.auraInstanceID,a.duration,a.icon
+            source,mine=a.sourceUnit,a.isFromPlayerOrPlayerPet
         elseif UnitBuff then
             local _
-            name,icon,stacks,_,duration,expiration,_,_,_,id=UnitBuff(unit,i)
+            name,icon,stacks,_,duration,expiration,source,_,_,id=UnitBuff(unit,i)
             if not accessible(name) then found.unknown=true; break end
             if not name then break end
         else found.unknown=true; break end
         if accessible(id) and type(id)=="number" then
             -- The ID itself confirms presence even if its timer is private.
-            rememberAura(found,id,expiration,stacks,instance,duration,icon)
+            rememberAura(found,id,expiration,stacks,instance,duration,icon,source,mine)
         else found.unknown=true end
     end
     return found
@@ -777,6 +943,10 @@ function B.Snapshot(now)
                 for _,e in pairs(records) do
                     if accessible(e) and type(e)=="table" then
                         storeEnchant(hands[hand],e.hasEnchant,e.enchantID,e.timeLeft,now)
+                        if Enum.ItemEnchantType and Enum.ItemEnchantType.Imbue~=nil and accessible(e.enchantType)
+                            and e.enchantType==Enum.ItemEnchantType.Imbue then
+                            storeEnchant(hands[hand],e.hasEnchant,"imbue",e.timeLeft,now)
+                        end
                     else hands[hand].unknown=true end
                 end
             end
@@ -791,33 +961,111 @@ function B.Snapshot(now)
     return scan,hands
 end
 
--- Read teammates only on the team page or a tooltip. Reuse one roster
--- snapshot for all coverage counters; no group UNIT_AURA subscriptions.
+-- Reuse a bounded, out-of-combat snapshot across all team reminders.
+-- A roster event or a successful cast invalidates it immediately.
 local lastTeam,roster
 function B.ClearRoster()
     roster=nil
 end
-function B.Coverage(g)
+local function validUnit(u)
+    return UnitExists(u) and UnitIsConnected(u) and not UnitIsDeadOrGhost(u)
+        and (not UnitIsVisible or UnitIsVisible(u))
+end
+local function inRange(spell,u)
+    if not C_Spell or not C_Spell.IsSpellInRange then
+        if not UnitInRange then return false end
+        local near=UnitInRange(u)
+        return accessible(near) and near==true
+    end
+    local ok,near=pcall(C_Spell.IsSpellInRange,spell,u)
+    return ok and accessible(near) and (near==true or near==1)
+end
+local function teammates()
     local now=GetTime()
     if not roster or now-lastTeam>=4 then
         roster,lastTeam={},now
         local units=B.Roster()
         for _,unit in ipairs(units) do
-            if not UnitIsDeadOrGhost(unit) and (not UnitIsVisible or UnitIsVisible(unit)) then
+            if validUnit(unit) then
                 local a=B.ReadAuras(unit)
-                if not a.unknown then
+                local guid=UnitGUID and UnitGUID(unit)
+                if not a.unknown and accessible(guid) then
                     local _,class=UnitClass(unit)
-                    roster[#roster+1]={auras=a,name=UnitName(unit) or "?",mana=class~="WARRIOR" and class~="ROGUE"}
+                    roster[#roster+1]={unit=unit,guid=guid,auras=a,name=UnitName(unit) or "?",mana=class~="WARRIOR" and class~="ROGUE"}
                 end
             end
         end
     end
-    local total,missing=0,{}
-    for _,member in ipairs(roster) do
-        if member.mana or (g.key~="intellect" and g.key~="divineSpirit") then
+    return roster
+end
+function B.TeamAura(ids,scan,now)
+    local found=expires(ids,scan.mine or {},now)
+    local unknown=scan.unknown or scan.ownerUnknown
+    if found then return found end
+    for _,member in ipairs(teammates()) do
+        found=expires(ids,member.auras.mine or {},now)
+        if found then return found end
+        unknown=unknown or member.auras.ownerUnknown
+    end
+    return nil,unknown
+end
+
+local function eligibleRole(g,u)
+    return g.key~="thorns" or (UnitGroupRolesAssigned and UnitGroupRolesAssigned(u)=="TANK")
+end
+function B.Coverage(g,spell)
+    if InCombatLockdown and InCombatLockdown() then return 0,{} end
+    local total,missing,first=0,{}
+    local now=GetTime()
+    for _,member in ipairs(teammates()) do
+        if eligibleRole(g,member.unit) and (member.mana or (g.key~="intellect" and g.key~="divineSpirit"))
+            and (not spell or (member.guid and inRange(spell,member.unit))) then
             total=total+1
-            if not expires(g.auras,member.auras,now) then missing[#missing+1]=member.name end
+            if not expires(g.auras,member.auras,now) then
+                missing[#missing+1]=member.name
+                first=first or member
+            end
         end
     end
-    return total,missing
+    return total,missing,first
+end
+
+function B.TeamReminder(r)
+    if not UnitGUID or InCombatLockdown() or UnitIsDeadOrGhost("player") then return end
+    local cfg=B.Options()
+    if cfg.teamGaps==false or cfg.team==false or B.DB().bar==false then return end
+    r.recheck=4
+    local total,missing,first=B.Coverage(r.group,r.teamSpell)
+    local tankOnly=r.key=="thorns" and total>0 and not eligibleRole(r.group,"player")
+    if tankOnly and not first then r.state,r.remaining="satisfied",nil;return end
+    if not first then return end
+    local selfMissing=not tankOnly and r.state=="missing"
+    local group=cfg.groupCast and B.groupSpells[r.teamSpell]
+    r.missingCount=#missing+(selfMissing and 1 or 0)
+    if group and r.missingCount>=2 and known(group) then
+        r.spell,r.iconSpell,r.unit,r.mass=group,group,"player",true
+    elseif not selfMissing then
+        r.unit,r.guid,r.recipient=first.unit,first.guid,first.name
+    end
+    r.state,r.remaining="missing",nil
+end
+
+function B.ValidTarget(r)
+    if not r or not r.teamSpell or not r.missingCount then return true end
+    if InCombatLockdown() then return false end
+    if r.mass then
+        B.ClearRoster()
+        local _,missing=B.Coverage(r.group,r.teamSpell)
+        local a=B.ReadAuras("player")
+        return not a.unknown and #missing+(expires(r.group.auras,a,GetTime()) and 0 or 1)>=2
+    end
+    if not r.guid then
+        local a=B.ReadAuras("player")
+        return not a.unknown and not expires(r.group.auras,a,GetTime())
+    end
+    local guid=UnitGUID(r.unit)
+    if not accessible(guid) or guid~=r.guid or not validUnit(r.unit) or not eligibleRole(r.group,r.unit)
+        or not inRange(r.teamSpell,r.unit) then return false end
+    local current=B.ReadAuras(r.unit)
+    return not current.unknown and not expires(r.group.auras,current,GetTime())
 end

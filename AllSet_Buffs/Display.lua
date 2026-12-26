@@ -6,6 +6,7 @@ local question="Interface\\Icons\\INV_Misc_QuestionMark"
 -- Secure actions never run from an event or timer. Clear every old target
 -- before reusing the cell for another item, spell or information-only icon.
 local function blocked(r)
+    if r.infoOnly then return true end
     if r.progressEnd then return true end
     return r.key=="sleepingBag" and (r.state=="cooldown" or r.state=="active" or r.state=="unavailable" or r.state=="unknown")
 end
@@ -23,6 +24,7 @@ function B.Bind(button,r)
 end
 
 function B.Icon(r)
+    if r.supportIcon and C_Item and C_Item.GetItemIconByID then return C_Item.GetItemIconByID(r.supportIcon) or question end
     if r.key=="tent" then return B.tent.icon end
     local item=r.progressItem or r.item
     if r.progressIcon and not item then return r.progressIcon end
@@ -36,6 +38,7 @@ function B.Icon(r)
 end
 
 function B.Name(r)
+    if r.support then return r.label end
     if r.key=="tent" then return B.tent.name end
     if r.key=="sleepingBag" then return r.label end
     local item=r.progressItem or r.item
@@ -101,6 +104,10 @@ function B.Menu(owner,r)
         UI.ShowDropdown(owner,{{text="删除此提醒",onClick=function() B.RemoveCustom(r.custom) end}},180)
         return
     end
+    if r.support then
+        UI.ShowDropdown(owner,{{text="不再提醒",sub=r.label,onClick=function() B.SetChoice(r.key,false) end}},210)
+        return
+    end
     local options={}
     local function option(label,sub,value,selected)
         options[#options+1]={text=label,sub=sub,checked=selected,onClick=function() B.SetChoice(r.key,value) end}
@@ -158,6 +165,20 @@ function B.Tip(cell,r,settings)
         return
     end
     t:SetText(B.Name(r),1,.85,.46)
+    if r.support then
+        t:AddLine(r.group.help,.85,.92,1,true)
+        if r.note then t:AddLine(r.note,1,.85,.4,true) end
+        if r.remaining then t:AddLine("剩余 "..B.Time(r.remaining),.55,.88,1) end
+        if not settings then
+            t:AddLine(r.infoOnly and "仅提示，不执行操作" or "左键使用",.65,.94,.86)
+            t:AddLine("右键关闭此项 · 中键暂时忽略",.64,.72,.85)
+        end
+        t:Show()
+        return
+    end
+    if r.missingCount then
+        t:AddLine(("待补 %d 人 · %s"):format(r.missingCount,r.mass and "群体施放，可能消耗材料" or ("下一位 "..(r.recipient or "自己"))),1,.84,.4,true)
+    end
     if r.state=="eating" then
         t:AddLine("进食中 · 距离餐食加成 "..progressText(r.progressEnd),.54,1,.84)
         t:AddLine("进食期间暂停重复使用，站起后取消计时。",.7,.83,.94,true)
@@ -200,6 +221,7 @@ function B.Tip(cell,r,settings)
     end
     if not settings then
         if r.progressEnd then t:AddLine("计时中，已暂停使用。",.7,.83,.94)
+        elseif r.missingCount then t:AddLine("左键补充 · 点击前会再次核对目标",.6,1,.8)
         elseif r.spell then t:AddLine("左键为自己施放",.6,1,.8)
         elseif r.item and r.count>0 and not blocked(r) then t:AddLine("左键使用"..(r.slot==17 and "到副手" or r.slot==16 and "到主手" or ""),.6,1,.8)
         elseif not r.item then t:AddLine(r.custom and "仅追踪" or "需队友施放",.88,.8,.6) end
@@ -276,12 +298,24 @@ function B.PaintEdge(cell,cfg,missing,target,r,g,b)
     end
 end
 
+local normal,deck,alerts,mover,blessings
 local function cellFor(holder,index,secure)
     local cell=holder.cells[index]
     if cell then return cell end
     if secure then
         cell=CreateFrame("Button",nil,holder,"SecureActionButtonTemplate")
         cell:RegisterForClicks("AnyUp","AnyDown")
+        if holder==normal then
+            cell:HookScript("PreClick",function(self,button)
+                if button~="LeftButton" or InCombatLockdown() or not self.row then return end
+                if not B.ValidTarget(self.row) then
+                    B.Bind(self,{})
+                    self.invalid=true
+                    B.ClearRoster()
+                    if C_Timer and C_Timer.After then C_Timer.After(.1,B.Invalidate) end
+                end
+            end)
+        end
         if holder.blessings then
             cell.blessingBar=holder
             cell:HookScript("OnHide",function(self) P.HideCoverage(self) end)
@@ -356,6 +390,11 @@ local function paint(cell,r,cfg)
     cell.hand:SetText(r.slot==16 and "主" or r.slot==17 and "副" or "")
     local caption=r.state=="camping" and "休息中" or r.key=="sleepingBag" and "睡袋" or r.state=="eating" and "进食" or r.label
     cell.caption:SetText(cfg.labels and caption or "")
+    if r.missingCount then
+        cell.stock:SetText(r.missingCount)
+        if cfg.labels then cell.caption:SetText(r.mass and "群体" or r.recipient or "自己") end
+        if r.mass then cell.hand:SetText("群") end
+    end
     if r.bless then
         cell.icon:SetDesaturated(not r.unit and (r.covered or 0)==0)
         cell.stock:SetText(r.count>0 and r.count or "")
@@ -367,7 +406,6 @@ end
 
 -- Alerts are siblings of the protected bars. They never become a parent
 -- or anchor for a secure button, and never intercept a mouse click.
-local normal,deck,alerts,mover,blessings
 local function holder(name,driver)
     local h=CreateFrame("Frame",name,UIParent,driver and "SecureHandlerStateTemplate" or nil)
     h:SetFrameStrata("MEDIUM")
@@ -527,7 +565,7 @@ local function prepareNative(rows,cfg)
     for _,classFirst in ipairs({true,false}) do
         for _,r in ipairs(rows) do
             local ids=B.AuraIDs(r)
-            if ids and not r.slot and not r.group.quick and B.CombatBuff(r)==classFirst then
+            if ids and not r.support and not r.slot and not r.group.quick and B.CombatBuff(r)==classFirst then
                 count=count+1
                 local ok=pcall(configure,count,r,ids,cfg)
                 if not ok and native[count] then native[count].key=nil end
@@ -583,7 +621,12 @@ function B.Render(rows,visible,combat,dead,watched)
         local actions,monitorCount={},0
         for _,r in ipairs(rows) do
             if not r.group.quick then monitorCount=monitorCount+1 end
-            if cfg.bar~=false and not r.group.noCombatAction then actions[#actions+1]=r end
+            if cfg.bar~=false and not r.group.noCombatAction then
+                -- Never retain a party slot or a group reagent cast in the Alt deck.
+                if r.teamSpell and r.missingCount then
+                    actions[#actions+1]={key=r.key,group=r.group,spell=r.teamSpell,iconSpell=r.teamSpell,label=r.label}
+                else actions[#actions+1]=r end
+            end
         end
         -- Reserve the maximum height of the monitor before lockdown. The
         -- separate Alt deck then never needs moving when effects expire.

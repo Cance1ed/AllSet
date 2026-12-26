@@ -5,13 +5,14 @@
 ## Group: AllSet
 ## IconTexture: Interface\Icons\INV_Chest_Chain_04
 ## Notes: 增益提醒、快捷补给、祝福分配与目标团队减益。输入 /prep buffs 或 /prep debuff 设置。
-## Version: 2.5.24
+## Version: 2.5.25
 ## Dependencies: AllSet
 ## LoadOnDemand: 1
 
 BuffMinutes.lua
 Catalog.lua
 Tracker.lua
+Support.lua
 Blessings.lua
 Display.lua
 BlessingSettings.lua

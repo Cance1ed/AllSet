@@ -457,6 +457,25 @@ local function run(mask, coldStart)
                 assert(tent.row.key=="tent" and not tent.attrs.type1 and tent.stock.text=="12%")
                 local option=controls.rows[2]
                 assert(option.name.text=="资深冒险者的探险帐篷" and option.state.text:find("小队"))
+                assert(controls.rules and controls.tabs[8],"more reminders and per-mode rules")
+                controls.tabs[8].scripts.OnClick(controls.tabs[8])
+                local extra=controls.rows[1]
+                assert(extra.data and extra.data.group.category=="更多" and not extra.data.enabled)
+                assert(controls.rules:IsShown())
+                local groupKey=extra.data.key
+                extra.toggle.scripts.OnClick(extra.toggle)
+                assert(extra.data.enabled and B.Profile()[groupKey],"optional reminder enables from list")
+                extra.toggle.scripts.OnClick(extra.toggle)
+                assert(not extra.data.enabled,"optional reminder disables from list")
+                local oldMenu,ruleEntries=G.UI.ShowDropdown
+                G.UI.ShowDropdown=function(_,entries) ruleEntries=entries end
+                controls.rules.scripts.OnClick(controls.rules)
+                G.UI.ShowDropdown=oldMenu
+                assert(ruleEntries[1].checked and not ruleEntries[2].checked,"default team policy")
+                ruleEntries[#ruleEntries].onClick()
+                assert(B.Options().shortSeconds==30 and not B.DB().shortSeconds)
+                B.Options().shortSeconds=nil
+                controls.tabs[1].scripts.OnClick(controls.tabs[1])
                 assert(option.desc.text:find("12%%") and option.desc.text:find("20%%"))
                 local oldTip=GameTooltip
                 local lines={}
