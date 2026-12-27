@@ -14,7 +14,9 @@ function B.Bind(button,r)
     if InCombatLockdown() then return false end
     if blocked(r) then r={} end
     button:SetAttribute("type1",nil)
-    button:SetAttribute("unit",r.unit or ((r.spell or (r.item and not r.slot)) and "player" or nil))
+    local unit=r.unit or ((r.spell or (r.item and not r.slot)) and "player" or nil)
+    button:SetAttribute("unit",unit)
+    button:SetAttribute("unit1",r.item and unit or nil)
     button:SetAttribute("spell1",r.spell)
     button:SetAttribute("toy1",r.toy)
     button:SetAttribute("item1",r.item and ("item:"..r.item) or nil)
@@ -124,6 +126,8 @@ function B.Menu(owner,r)
                     if not B.running and B.RefreshSettings then B.RefreshSettings() end
                 end}
         end
+    elseif r.group.quick then
+        option("取消常驻","战斗中不再固定显示此物品",nil,not r.enabled)
     else
         option("跟随推荐","清除本项手动设置",nil,not r.manual)
     end
@@ -138,7 +142,9 @@ function B.Menu(owner,r)
         local name=B.Name({spell=id,label=r.label})
         if not seen[name] then option(name,"使用已学最高等级",id,r.manual and r.spell==id);seen[name]=true end
     end
-    option("不再提醒",B.Mode()=="level" and "仅影响练级提醒" or "仅影响当前套餐的增益管理",false,not r.enabled)
+    if not r.group.quick then
+        option("不再提醒",B.Mode()=="level" and "仅影响练级提醒" or "仅影响当前套餐的增益管理",false,not r.enabled)
+    end
     UI.ShowDropdown(owner,options,290,"TOPLEFT")
 end
 
@@ -243,7 +249,9 @@ function B.Tip(cell,r,settings)
         end
     end
     if not settings then
-        if r.progressEnd then t:AddLine("计时中，已暂停使用。",.7,.83,.94)
+        if r.item and r.count==0 then t:AddLine("背包中已用完",1,.54,.3)
+        elseif r.group.quick and r.cooldown then t:AddLine("冷却剩余 "..B.Time(r.cooldown),1,.78,.3)
+        elseif r.progressEnd then t:AddLine("计时中，已暂停使用。",.7,.83,.94)
         elseif r.missingCount then t:AddLine("左键补充 · 点击前会再次核对目标",.6,1,.8)
         elseif r.spell then t:AddLine("左键为自己施放",.6,1,.8)
         elseif r.item and r.count>0 and not blocked(r) then t:AddLine("左键使用"..(r.slot==17 and "到副手" or r.slot==16 and "到主手" or ""),.6,1,.8)
@@ -327,7 +335,16 @@ local function cellFor(holder,index,secure)
     if cell then return cell end
     if secure then
         cell=CreateFrame("Button",nil,holder,"SecureActionButtonTemplate")
+        cell:EnableMouse(true)
         cell:RegisterForClicks("AnyUp","AnyDown")
+        if holder==deck then
+            -- A transparent secure button still takes clicks. Cover just
+            -- that slot until its effect is due again or lockdown ends.
+            cell.cover=CreateFrame("Frame",nil,cell)
+            cell.cover:SetAllPoints()
+            cell.cover:EnableMouse(true)
+            cell.cover:Hide()
+        end
         if holder==normal then
             cell:HookScript("PreClick",function(self,button)
                 if button~="LeftButton" or InCombatLockdown() or not self.row then return end
@@ -408,7 +425,9 @@ local function paint(cell,r,cfg)
         cell.stock:SetPoint("BOTTOMRIGHT",-3,lift and 1 or 3)
         cell.lift=lift
     end
-    cell.timer:SetText(r.state=="unknown" and "?" or r.progressEnd and progressText(r.progressEnd) or B.Time(r.cooldown or r.remaining))
+    -- Pre-pull actions keep their icon when a timer becomes unreadable.
+    local unknownTimer=cell.cover and "" or "?"
+    cell.timer:SetText(r.state=="unknown" and unknownTimer or r.progressEnd and progressText(r.progressEnd) or B.Time(r.cooldown or r.remaining))
     cell.timer:SetTextColor(1,soon and .78 or 1,soon and .23 or 1)
     cell.hand:SetText(r.slot==16 and "主" or r.slot==17 and "副" or "")
     local caption=r.state=="camping" and "休息中" or r.key=="sleepingBag" and (r.state=="sleeping" and r.stacks==3 and "刷新中" or "睡袋") or r.state=="eating" and "进食" or r.label
@@ -449,6 +468,13 @@ local function place(h,cfg)
     h:SetPoint("CENTER",UIParent,"CENTER",cfg.x or 0,cfg.y or 145)
 end
 
+local function setCovered(cell,covered)
+    if cell.covered==covered then return end
+    cell.covered=covered
+    cell.cover:SetShown(covered)
+    cell:SetAlpha(covered and 0 or 1)
+end
+
 local function layout(h,rows,secure)
     local cfg=B.DB()
     local size,cols=cfg.size or 36,cfg.columns or 8
@@ -458,6 +484,7 @@ local function layout(h,rows,secure)
         local cell=cellFor(h,index,secure)
         local previous=cell.row
         cell.row=r
+        if h==deck then setCovered(cell,false) end
         local x=(index-1)%cols
         local y=math.floor((index-1)/cols)
         local width=math.min(cols,#rows-y*cols)
@@ -498,7 +525,7 @@ end
 local function init()
     if normal then return end
     normal=holder("AllSetBuffBar","[combat][@player,dead] hide; show")
-    deck=holder("AllSetBuffCombat","[@player,combat,mod:alt,nodead] show; hide")
+    deck=holder("AllSetBuffCombat","[@player,combat,nodead] show; hide")
     alerts=holder("AllSetBuffAlerts")
     alerts.note=text(alerts,12,"CENTER",0,30)
     mover=CreateFrame("Button","AllSetBuffMover",UIParent)
@@ -619,11 +646,20 @@ local function prepareNative(rows,cfg)
     end
 end
 
-local function nativeVisibility(rows,watched)
+local function boundCell(r)
+    local i=deck.keys and deck.keys[r.key]
+    local cell=i and deck.cells[i]
+    local old=cell and cell.row
+    if old and old.item==r.item and old.slot==r.slot and old.spell==r.spell and old.toy==r.toy
+        and old.unit==r.unit and not blocked(r) then return cell end
+end
+
+local function nativeVisibility(rows,watched,dead)
     local pending
     if rows then
         for _,r in ipairs(rows) do
-            if r.state=="unknown" and (B.CombatBuff(r) or (watched and watched[r.key])) then
+            if r.state=="unknown" and (dead or not boundCell(r))
+                and (B.CombatBuff(r) or (watched and watched[r.key])) then
                 pending=pending or {}
                 pending[r.key]=r
             end
@@ -662,6 +698,38 @@ local function showMover(visible,choices,cfg)
     mover:Show()
 end
 
+-- Build the combat strip before lockdown. Keep the key of each binding:
+-- a missing reminder, a new aura or the last dose must never shift a click.
+local function prepareCombat(rows,visible,cfg)
+    local actions,keys={},{}
+    local function add(r)
+        if keys[r.key] or r.group.noCombatAction or blocked(r) then return end
+        if r.teamSpell and r.missingCount then
+            -- Do not carry a party slot or group reagent cast into combat.
+            r={key=r.key,group=r.group,spell=r.teamSpell,iconSpell=r.teamSpell,label=r.label,state=r.state}
+        end
+        if r.spell or r.toy or (r.item and (r.count or 0)>0) then
+            actions[#actions+1]=r
+            keys[r.key]=#actions
+        end
+    end
+    if cfg.bar~=false and cfg.combatAlerts~=false then
+        -- The normal bar may include healthy buffs for out-of-combat
+        -- inspection. Never arm those or unknown auras as missing.
+        for _,r in ipairs(visible) do
+            if r.state=="missing" or r.state=="soon" then add(r) end
+        end
+        for _,r in ipairs(rows) do
+            if r.group.quick then add(r) end
+        end
+    end
+    deck.keys=keys
+    local pitch=(cfg.size or 36)+(cfg.gap or 2)+(cfg.labels and 14 or 0)
+    deck.height=math.ceil(#actions/(cfg.columns or 8))*pitch
+    place(deck,cfg)
+    layout(deck,actions,true)
+end
+
 function B.Render(rows,visible,combat,dead,watched)
     if not normal then
         if combat or not RegisterStateDriver then return end
@@ -670,25 +738,9 @@ function B.Render(rows,visible,combat,dead,watched)
     local cfg=B.DB()
     if not combat then
         prepareNative(rows,cfg)
-        place(normal,cfg);place(alerts,cfg)
+        place(normal,cfg)
         layout(normal,(dead or cfg.bar==false or B.unlocked) and {} or visible,true)
-        local actions,monitorCount={},0
-        for _,r in ipairs(rows) do
-            if not r.group.quick then monitorCount=monitorCount+1 end
-            if cfg.bar~=false and not r.group.noCombatAction then
-                -- Never retain a party slot or a group reagent cast in the Alt deck.
-                if r.teamSpell and r.missingCount then
-                    actions[#actions+1]={key=r.key,group=r.group,spell=r.teamSpell,iconSpell=r.teamSpell,label=r.label}
-                else actions[#actions+1]=r end
-            end
-        end
-        -- Reserve the maximum height of the monitor before lockdown. The
-        -- separate Alt deck then never needs moving when effects expire.
-        local step=(cfg.size or 36)+(cfg.gap or 2)+(cfg.labels and 14 or 0)
-        local reserve=cfg.combatAlerts~=false and math.ceil(monitorCount/(cfg.columns or 8))*step or 0
-        place(deck,{x=cfg.x,y=(cfg.y or 145)-reserve})
-        deck.hasActions=#actions>0
-        layout(deck,actions,true)
+        prepareCombat(rows,visible,cfg)
         local choices=P and P.Actions(P.last) or {}
         if #choices>0 then
             if not blessings then
@@ -700,36 +752,45 @@ function B.Render(rows,visible,combat,dead,watched)
         elseif blessings then layout(blessings,{},true) end
         if B.unlocked and not dead then showMover(visible,choices,cfg) end
         if P and P.RefreshCoverage then P.RefreshCoverage() end
-    elseif cfg.bar~=false and IsAltKeyDown and IsAltKeyDown() then
+    elseif not dead and cfg.bar~=false and cfg.combatAlerts~=false then
         -- Timers and counts may change, never the item's identity or binding.
-        local i=0
         for _,r in ipairs(rows) do
-            if not r.group.noCombatAction then
-                i=i+1
-                local cell=deck.cells[i]
-                if cell and cell.row and cell.row.key==r.key then
-                    if blocked(cell.row)~=blocked(r) then cell.invalid=true end
-                    cell.row=r
-                    paint(cell,r,cfg)
+            local cell=boundCell(r)
+            if cell then
+                local covered=false
+                if not r.group.quick then
+                    local spent=r.item and cell.row.count and r.count and r.count<cell.row.count
+                    covered=r.state=="active" or r.state=="satisfied" or
+                        (r.state=="unknown" and (cell.covered or spent)) or false
                 end
+                setCovered(cell,covered)
+                cell.row=r
+                if not covered then paint(cell,r,cfg) end
             end
         end
     end
     if combat and P and P.HideCoverage then P.HideCoverage() end
     local urgent=dead or (combat and cfg.combatAlerts~=false)
-    local pending=nativeVisibility(urgent and cfg.combatAlerts~=false and rows,watched)
+    local pending=nativeVisibility(urgent and cfg.combatAlerts~=false and rows,watched,dead)
     if pending and next(pending) and not dead then
         -- When neither API can report a status, keep the previously shown
         -- icon neutral. Never treat an unreadable effect as missing.
         for _,cell in ipairs(normal.cells) do
             local r=cell.row and pending[cell.row.key]
-            if r then visible[#visible+1]=r end
+            if r and cell.row.state~="active" then visible[#visible+1]=r end
         end
     end
+    if urgent and not dead and deck.height and deck.height>0 then
+        local remaining={}
+        for _,r in ipairs(visible) do
+            if not boundCell(r) then remaining[#remaining+1]=r end
+        end
+        visible=remaining
+    end
     if urgent and #visible>0 then
+        place(alerts,{x=cfg.x,y=(cfg.y or 145)-(dead and 0 or deck.height or 0)})
         layout(alerts,visible,false)
-        local hint=deck.hasActions and not (IsAltKeyDown and IsAltKeyDown())
-        alerts.note:SetText(dead and "复活后补增益" or hint and "增益提醒 · 按住 Alt 展开" or "")
+        alerts.note:SetText(dead and "复活后补增益" or "")
         alerts:Show()
     else alerts:Hide() end
     if not B.unlocked or combat or dead then mover:Hide() end
@@ -747,6 +808,7 @@ function B.HideBars()
     nativeVisibility(nil)
     layout(normal,{},true)
     layout(deck,{},true)
+    deck.keys,deck.height=nil,0
     if blessings then layout(blessings,{},true) end
     alerts:Hide()
     B.HideMover()

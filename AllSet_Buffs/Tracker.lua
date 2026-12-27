@@ -383,7 +383,9 @@ function B.Plan()
         for _,id in ipairs(g.items) do
             if (not levelMode or has(id)>0 or choices[g.key]==id) and eligible(g,id,main,off,subclass) then
                 items[#items+1]=id
-                if set[id] then
+                -- Instant actions have no aura to maintain. Only the player's
+                -- explicit combat shortcut selection should pin one.
+                if not g.quick and set[id] then
                     local def=B.ItemDef(id)
                     if g.key=="poison17" then
                         if B.itemFamily[id]~="instant" and not want then want=id end
@@ -590,8 +592,7 @@ local function bagTimeLeft(now,read,id,idle)
     return math.max(0,math.min(duration,start+duration-now))
 end
 
-local function bagCooldown(now)
-    local id=B.sleepingBag.id
+function B.ItemCooldown(now,id,spell)
     local primary=C_Container and C_Container.GetItemCooldown
     local secondary=C_Item and C_Item.GetItemCooldown
     local left,idle=bagTimeLeft(now,primary,id)
@@ -604,7 +605,9 @@ local function bagCooldown(now)
         left,idle=bagTimeLeft(now,GetItemCooldown,id,idle)
         if left or idle=="private" then return left end
     end
-    left,idle=bagTimeLeft(now,C_Spell and C_Spell.GetSpellCooldown or GetSpellCooldown,B.sleepingBag.unroll,idle)
+    if spell then
+        left,idle=bagTimeLeft(now,C_Spell and C_Spell.GetSpellCooldown or GetSpellCooldown,spell,idle)
+    end
     return left or (idle==true and 0 or nil)
 end
 
@@ -618,7 +621,7 @@ local function evaluateBag(row,auras,now)
     if row.count==0 then row.state="unavailable";return end
     if IsResting and IsResting() then row.state="unavailable";row.atRest=true;return end
     local left
-    if row.state~="unknown" and not auras.bagUnknown then left=bagCooldown(now) end
+    if row.state~="unknown" and not auras.bagUnknown then left=B.ItemCooldown(now,B.sleepingBag.id,B.sleepingBag.unroll) end
     if not left then
         row.state="unknown"
         if not InCombatLockdown() and not auras.restricted then row.recheck=3 end
@@ -895,9 +898,9 @@ function B.Visible(rows, combat, dead, watched)
         local tracked=watched and watched[r.key]
         local show = r.state=="soon" or (r.state=="missing" and
             (not combat or dead or B.CombatBuff(r) or tracked))
-        if c.always and r.state=="active" and (not combat or tracked) and not dead then show=true end
+        if c.always and r.state=="active" and not combat and not dead then show=true end
         if r.key=="sleepingBag" then
-            show=not dead and (show or r.state=="partial" or ((c.always or r.showBagCooldown) and r.state=="cooldown"))
+            show=not dead and (show or r.state=="partial" or ((c.always and not combat or r.showBagCooldown) and r.state=="cooldown"))
         elseif r.key=="tent" then
             show=not dead and show
         end

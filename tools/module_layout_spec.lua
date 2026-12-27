@@ -337,6 +337,9 @@ local function run(mask, coldStart)
                 if template=="SecureActionButtonTemplate" then
                     assert(not combat)
                     f.attrs={}
+                    f.SetAlpha=function(self,value) self.alpha=value end
+                    f.EnableMouse=function(self,on) assert(not combat);self.mouse=on end
+                    f.RegisterForClicks=function(self,...) assert(not combat);self.clicks=table.concat({...}," ") end
                     f.SetAttribute=function(self,k,v) assert(not combat);self.attrs[k]=v;writes=writes+1 end
                     for _,method in ipairs({"Show","Hide","SetPoint","ClearAllPoints","SetSize"}) do
                         local orig=f[method]
@@ -345,6 +348,8 @@ local function run(mask, coldStart)
                 end
                 return f
             end
+            local beforeCombatStock=C_Item.GetItemCount
+            C_Item.GetItemCount=function(id) return (id==13928 or id==13452) and 2 or 0 end
             G.prepActivePack={key="buff-fixture",itemSet={[13452]=true,[13928]=true}}
             B.DB().combatAlerts=nil
             local sw=B.panel.controls.bar
@@ -424,7 +429,109 @@ local function run(mask, coldStart)
                 assert(not guide:IsShown() and AllSetWindow:IsShown(),"preserve coordinates saved before the guide existed")
                 assert(controls.unlock._kind~="primary")
             end
-            assert(main and deck.driver:find("mod:alt") and main.cells[1].attrs.item1=="item:13928")
+            assert(main and main.cells[1].attrs.item1=="item:13928")
+            assert(deck.driver=="[@player,combat,nodead] show; hide","combat buttons must appear without a modifier and hide on death")
+            do
+                -- Leveling balance druid: only the missing elixir should
+                -- be visible, even when combat makes other auras unreadable.
+                local oil={key="coat16",item=20745,slot=16,count=5,state="active",remaining=1740,group=B.byKey.coat16}
+                local food={key="food",item=13928,count=19,state="active",remaining=840,group=B.byKey.food}
+                local mark={key="thorns",spell=9910,state="active",remaining=450,group=B.byKey.thorns}
+                local sages={key="int",item=13447,count=19,state="missing",group=B.byKey.int}
+                local buffed={food,oil,mark,sages}
+                B.Render(buffed,{sages},false,false)
+                assert(deck.cells[1].attrs.item1=="item:13447" and not deck.cells[2]:IsShown(),
+                    "the combat deck must start from missing effects, not all tracked items and spells")
+                local saved=writes
+                combat=true
+                food.state,mark.state="unknown","unknown"
+                B.Render(buffed,{sages},true,false,{food=true,coat16=true,thorns=true,int=true})
+                assert(not alerts:IsShown() and deck.cells[1].attrs.item1=="item:13447" and writes==saved)
+                oil.state,oil.remaining="soon",90
+                B.Render(buffed,{sages,oil},true,false,{coat16=true})
+                assert(alerts:IsShown() and alerts.cells[1].row==oil and not alerts.cells[1].attrs and writes==saved)
+                local first=deck.cells[1]
+                local covered={key="int",item=13447,count=18,state="active",remaining=3599,group=B.byKey.int}
+                B.Render({covered},{},true,false,{int=true})
+                assert(first.alpha==0 and first.cover:IsShown() and writes==saved,"hide a replenished effect and block a second dose")
+                covered.state="unknown"
+                B.Render({covered},{},true,false,{int=true})
+                assert(first.alpha==0,"restricted reads must not bring back the spent action")
+                covered.state="missing"
+                B.Render({covered},{covered},true,false,{int=true})
+                assert(first.alpha==1 and not first.cover:IsShown() and not alerts:IsShown() and writes==saved)
+                combat=false
+                B.Render(buffed,{sages,oil},false,false)
+                assert(deck.cells[2].attrs.item1=="item:20745" and deck.cells[2].attrs["target-slot1"]==16)
+                local consumed={key="int",item=13447,count=18,state="unknown",group=B.byKey.int}
+                combat=true
+                B.Render({consumed},{},true,false,{int=true})
+                assert(first.alpha==0 and first.cover:IsShown(),"hide on stock decrease even when the aura is restricted")
+                combat=false
+                B.Invalidate()
+                assert(first.alpha==1 and not first.cover:IsShown(),"restore recycled buttons after combat")
+            end
+            do
+                local potion={key="quick13446",item=13446,count=2,state="quick",label="战斗",group=B.byKey.quick13446}
+                B.Render({potion},{},false,false)
+                local btn=deck.cells[1]
+                assert(btn.mouse and btn.clicks:find("AnyUp") and btn.clicks:find("AnyDown"))
+                assert(btn.attrs.type1=="item" and btn.attrs.item1=="item:13446" and btn.attrs.unit1=="player")
+                local bound=writes
+                combat=true
+                local used={key=potion.key,item=potion.item,count=1,state="quick",label=potion.label,group=potion.group}
+                B.Render({used},{},true,false)
+                assert(btn.stock.text=="1" and not alerts:IsShown() and writes==bound and not pressed)
+                combat=false
+                local mana={key="quick13444",item=13444,count=2,state="quick",label="战斗",group=B.byKey.quick13444}
+                local empty={key="agi",item=13452,count=0,state="missing",label="敏捷",group=B.byKey.agi}
+                local info={key="fort",state="missing",label="耐力",group=B.byKey.fort}
+                B.Render({empty,potion,info,mana},{empty,info},false,false)
+                local blue=assert(deck.cells[2])
+                assert(btn.attrs.item1=="item:13446" and blue.attrs.item1=="item:13444","only usable bindings occupy the combat strip")
+                bound=writes
+                combat=true
+                used.count=0
+                local cooling={key=mana.key,item=mana.item,count=1,state="quick",label=mana.label,group=mana.group,cooldown=42}
+                B.Render({cooling,used,info},{info},true,false)
+                assert(blue.stock.text=="1" and blue.timer.text=="42s" and btn.stock.text=="0")
+                assert(btn.attrs.item1=="item:13446" and blue.attrs.item1=="item:13444" and writes==bound)
+                local other={key=mana.key,item=3827,count=5,state="quick",label=mana.label,group=mana.group}
+                B.Render({other},{},true,false)
+                assert(blue.row.item==13444 and blue.attrs.item1=="item:13444" and writes==bound,"never paint a different potion over a bound one")
+                combat=false
+                B.DB().combatAlerts=false
+                B.Render({potion},{},false,false)
+                assert(not btn:IsShown() and not btn.attrs.type1 and not btn.attrs.unit1)
+                B.DB().combatAlerts=nil
+                local controls=B.panel.controls
+                local getCount=C_Item.GetItemCount
+                C_Item.GetItemCount=function(id) return id==13446 and 3 or getCount(id) end
+                B.Invalidate()
+                controls.tabs[6].scripts.OnClick(controls.tabs[6])
+                assert(controls.hint.text:find("左键") and not controls.hint.text:find("Alt"),"explain direct clicks in the combat tab")
+                local health
+                for _,row in ipairs(controls.rows) do
+                    if row.data and row.data.key=="quick13446" then health=row end
+                end
+                assert(health and not health.toggle._checked)
+                health.toggle.scripts.OnClick(health.toggle)
+                local button
+                for _,cell in ipairs(deck.cells) do
+                    if cell.attrs.item1=="item:13446" then button=cell end
+                end
+                assert(button and button:IsShown() and button.mouse and button.stock.text=="3","checking a carried potion must arm a combat button")
+                bound=writes
+                combat=true
+                B.Invalidate()
+                assert(button.attrs.type1=="item" and button.attrs.item1=="item:13446" and button.attrs.unit1=="player" and writes==bound)
+                combat=false
+                health.toggle.scripts.OnClick(health.toggle)
+                assert(not button.attrs.item1 and not button:IsShown(),"unchecking the potion removes its action")
+                C_Item.GetItemCount=getCount
+                controls.tabs[1].scripts.OnClick(controls.tabs[1])
+                B.Invalidate()
+            end
             local function gold(cell)
                 local color=cell.edge.color
                 return color[1]==1 and color[2]>.75 and color[3]<.4 and color[4]==1
@@ -439,20 +546,24 @@ local function run(mask, coldStart)
             B.Render(B.rows,B.rows,false,false)
             assert(writes==before,"countdown refresh must not rewrite secure bindings")
             combat=true
-            B.Render(B.rows,{B.rows[1]},true,false)
-            assert(alerts:IsShown() and gold(alerts.cells[1]))
+            B.Render(B.rows,{B.rows[2]},true,false)
+            assert(not alerts:IsShown() and gold(deck.cells[2]),"a clickable elixir must not have a second read-only icon")
+            assert(deck.anchorY==B.DB().y and deck.anchorX==B.DB().x,"combat clicks use the position chosen by the player")
             pressed=true
-            B.Render(B.rows,{B.rows[1]},true,false)
-            assert(alerts:IsShown() and not alerts.cells[1].attrs and deck.anchorY<(alerts.anchorY or 145),
-                "Alt actions must not replace or cover read-only alerts")
+            local teamOnly={key="fort",label="耐力",group=B.byKey.fort,state="missing"}
+            B.Render(B.rows,{B.rows[2],teamOnly},true,false)
+            assert(alerts:IsShown() and not alerts.cells[1].attrs and alerts.cells[1].row==teamOnly and deck.anchorY>alerts.anchorY)
+            assert(alerts.note.text=="" and writes==before)
             B.Render(B.rows,{B.rows[1]},true,true)
-            assert(alerts:IsShown())
+            assert(alerts:IsShown() and alerts.cells[1].row==B.rows[1] and alerts.note.text:find("复活"))
             combat=false
+            C_Item.GetItemCount=beforeCombatStock
             do
                 pressed=false
                 local spell={key="thorns",label="荆棘术",spell=9910,group=B.byKey.thorns,state="missing"}
                 local flask={key="flask",label="合剂",item=13510,count=1,group=B.byKey.flask,state="missing"}
-                B.Render({spell,flask},{spell,flask},false,false)
+                spell.state,flask.state="active","active"
+                B.Render({spell,flask},{},false,false)
                 local thorn,drink
                 for _,f in ipairs(feeds) do
                     if f.ids[9910] then thorn=f.viewport;assert(f.ids[467]) end
@@ -470,12 +581,21 @@ local function run(mask, coldStart)
                 pressed=true
                 B.Render({spell,flask},{},true,false,{flask=true})
                 assert(thorn.alpha==1 and drink.alpha==1)
+                combat=false
+                spell.state,flask.state="missing","missing"
+                B.Render({spell,flask},{spell,flask},false,false)
+                before=writes
+                combat=true
+                spell.state,flask.state="unknown","unknown"
+                B.Render({spell,flask},{},true,false,{flask=true})
+                assert(thorn.alpha==0 and drink.alpha==0 and not alerts:IsShown(),"one icon per pre-pull action even while auras are restricted")
+                assert(deck.cells[1].timer.text~="?" and deck.cells[2].timer.text~="?","keep only confirmed pre-pull reminders")
                 pressed=false;spell.state="missing"
                 B.Render({spell,flask},{spell},true,false,{})
-                assert(alerts:IsShown() and thorn.alpha==0 and writes==before)
+                assert(not alerts:IsShown() and thorn.alpha==0 and writes==before and gold(deck.cells[1]))
                 spell.state="soon"
                 B.Render({spell,flask},{spell},true,false,{})
-                assert(not gold(alerts.cells[1]),"a reused cell must clear its missing highlight")
+                assert(not gold(deck.cells[1]),"a reused cell must clear its missing highlight")
                 combat=false
             end
             do
@@ -607,6 +727,20 @@ local function run(mask, coldStart)
                 assert(cell:IsShown() and controls.threshold.label.text=="2 分钟")
                 left=780;B.Invalidate()
                 assert(cell:IsShown() and cell.timer.text=="13m")
+                do
+                    local secrets,clock=C_Secrets,GetTime
+                    local start=clock()
+                    C_Secrets={ShouldAurasBeSecret=function()return true end}
+                    combat=true
+                    GetTime=function() return start+65 end
+                    B.Invalidate()
+                    assert(alerts:IsShown() and alerts.cells[1].stock.text=="3/3" and alerts.cells[1].timer.text=="12m",
+                        "keep counting a confirmed expiring sleeping bag instead of showing a question mark")
+                    GetTime=function() return start+128 end
+                    B.Invalidate()
+                    assert(alerts.cells[1].timer.text=="11m")
+                    C_Secrets,GetTime,combat=secrets,clock,false
+                end
                 left=901;B.Invalidate()
                 assert(not cell:IsShown(),"hide above the sleeping bag threshold")
                 B.Options().bagThreshold=nil
@@ -924,6 +1058,30 @@ local function run(mask, coldStart)
         now=now+3599
         timer()
         assert(I.hud.count:GetText()=="0 / 2" and not timer,"stop ticker at recovery")
+        do
+            local oldDate=date
+            date=function(fmt,stamp) return os.date("!"..fmt,stamp) end
+            local midnight=math.ceil(now/86400)*86400
+            now=midnight+48*60+35
+            I.Visit({map=2994,name="奥卡兹监狱",kind="party",difficulty=1})
+            now=midnight+3600+20*60+36
+            I.Visit({kind="none"})
+            I.Refresh()
+            local command="guard split 奥卡兹监狱 01:07:56 01:08:39"
+            SlashCmdList.ALLSET("guard split 黑石塔 01:07:56 01:08:39")
+            SlashCmdList.ALLSET("guard split 奥卡兹监狱 01:08:39 01:07:56")
+            assert(I.Status().used==1)
+            SlashCmdList.ALLSET(command)
+            local state=I.Status()
+            assert(state.used==2 and state.remaining==0 and I.hud.count:GetText()=="2 / 2","repair the merged run via the slash command")
+            assert(state.readyAt==midnight+2*3600+7*60+56)
+            assert(state.history[1].entered==midnight+3600+8*60+39 and state.history[1].left==now)
+            SlashCmdList.ALLSET(command)
+            assert(I.Status().used==2,"a repeated split cannot add a third entry")
+            assert(I.Correct(-1) and I.Status().used==1 and I.Status().history[1].left==now,"undo restores both original timestamps")
+            date=oldDate
+            now=now+3601;timer()
+        end
         click(I.hud)
         click(c.plus)
         click(c.minus)

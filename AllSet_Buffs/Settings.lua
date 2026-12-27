@@ -177,9 +177,9 @@ end
 
 local switches={
     {"bar","显示可点击的增益条",true},
-    {"combatAlerts","战斗中保留增益提醒（只读）",true},
+    {"combatAlerts","战斗中显示提醒和快捷补给",true},
     {"buffMinutes","右上角小时转分钟  ·  2h → 120m",false},
-    {"always","平时也显示已生效的增益",false},
+    {"always","脱战时也显示已生效的增益",false},
     {"stockOnly","只提醒背包中有的物品",false},
     {"team","团队增益提醒与覆盖统计",true},
     {"labels","图标下方显示名称",false},
@@ -231,7 +231,7 @@ local function status(r)
     end
     if r.state=="partial" then return "|cffffcf64待叠层|r" end
     if r.state=="unavailable" then return r.count==0 and "未携带" or "仅野外" end
-    if r.state=="quick" then return r.count>0 and "Alt 快捷" or "|cffec967b缺货|r" end
+    if r.state=="quick" then return r.count>0 and "战斗常驻" or "|cffec967b缺货|r" end
     if r.state=="sleeping" then return "睡眠中" end
     if r.state=="eating" then return "进食中" end
     if r.state=="unknown" then return "暂不可读" end
@@ -555,11 +555,12 @@ function B.RefreshSettings()
     c.total:SetText(("待补 %d / %d"):format(missing,chosen))
     c.note:SetText(not G.IsModuleEnabled("buffs") and "预览模式 · 右侧开启后生效"
         or cfg.bar==false and (cfg.combatAlerts~=false and "仅战斗提醒 · 点击条已关闭" or "增益条与战斗提醒已关闭")
-        or not cfg.mode and "满级或进团本自动切换" or "已固定 · 战斗中按住 Alt 展开")
+        or cfg.combatAlerts==false and "战斗提醒和快捷补给已关闭"
+        or not cfg.mode and "满级或进团本自动切换" or "已固定 · 进战自动展开")
     c.hint:SetShown(tab~="自定义")
     c.rules:SetShown(tab~="自定义")
     c.custom:SetShown(tab=="自定义")
-    c.hint:SetText(tab=="战斗" and "有库存时加入战斗 Alt 栏，实际可用性和冷却以游戏为准。"
+    c.hint:SetText(tab=="战斗" and "即时补给默认不显示。手动勾选后战斗中常驻，左键使用。"
         or tab=="团队" and "悬停查看覆盖人数。提醒规则可调整队友补齐和群体施法。"
         or tab=="更多" and "按需开启。悬停查看条件，标为「仅提示」的项目不会施法。"
         or levelMode and ("野外睡袋未满 3 层时提醒，满层提前 %d 分钟。点睡袋旁的「设置」调整。"):format(B.BagThreshold()/60)

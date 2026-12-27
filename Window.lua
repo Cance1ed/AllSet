@@ -2332,6 +2332,16 @@ SlashCmdList.ALLSET = function(msg)
         G.OpenBuffPage("blessings")
     elseif cmd == "buffs" or cmd == "buff" or cmd == "增益" then
         G.OpenBuffPage("personal")
+    elseif cmd:match("^guard%s+split%f[%W]") then
+        local name,leave,enter=cmd:match("^guard%s+split%s+(.+)%s+(%S+)%s+(%S+)$")
+        if not G.IsModuleEnabled("guard") then
+            G.Toast("请先开启防爆本。","warn")
+        elseif G.InstanceGuard.SplitLast(name,leave,enter) then
+            G.InstanceGuard.Refresh()
+            G.InstanceGuard.Alert("split","已按出本和重进时间拆分记录。可在进本记录中撤销。")
+        else
+            G.InstanceGuard.Alert("split","未修改。请核对当前角色最近一次已结束的小队本名称和时间，已拆分的记录无需重复操作。")
+        end
     elseif cmd == "guard" or cmd == "防爆本" or cmd == "别爆本" then
         G.Tabs.settings.OpenGuard()
     elseif cmd == "water" or cmd == "stone" or cmd == "做糖" or cmd == "做水" then

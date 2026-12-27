@@ -491,7 +491,14 @@ do
                 reset()
                 if sp.class=="ROGUE" then equippedOff="sharp" end
                 local p=plan(sp.key,scene)
-                local actions,items=B.Plan(),{}
+                local actions,catalog=B.Plan()
+                local items,shortcuts={},{}
+                for _,r in ipairs(catalog) do
+                    if r.group.quick then
+                        assert(not r.enabled,sp.key.." pinned an instant item without a manual selection")
+                        shortcuts[r.item]=true
+                    end
+                end
                 for _,r in ipairs(actions) do
                     if r.item then
                         assert(G.prepActivePack.itemSet[r.item],sp.key.." injected supply "..r.item)
@@ -499,7 +506,11 @@ do
                     end
                 end
                 for id in pairs(G.prepActivePack.itemSet) do
-                    if id~=274387 and id~=274388 then assert(items[id],sp.key.." missing reminder "..id) end
+                    if B.items[id] and B.items[id].quick then
+                        assert(shortcuts[id] and not items[id],sp.key.." missing optional combat shortcut "..id)
+                    elseif id~=274387 and id~=274388 then
+                        assert(items[id],sp.key.." missing reminder "..id)
+                    end
                 end
                 assert(not next(db.prepRaidChecked) and p.packKey==G.prepActivePack.key)
                 local other=sp.class=="MAGE" and "ROGUE:combat" or "MAGE:frost"

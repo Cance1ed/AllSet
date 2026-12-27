@@ -251,8 +251,7 @@ zone=brd
 send("PLAYER_ENTERING_WORLD")
 send("ZONE_CHANGED_NEW_AREA")
 assert(I.Status().used==1)
-send("PLAYER_TARGET_CHANGED")
-assert(I.Status().inside.uid=="527")
+assert(I.Status().inside.uid=="527" and not events.PLAYER_TARGET_CHANGED,"sample an existing target on entry")
 send("CHAT_MSG_SYSTEM",fakeSecret)
 send("UI_ERROR_MESSAGE",0,fakeSecret)
 zone=outside
@@ -284,6 +283,101 @@ zone=outside; clock=clock+3700
 send("PLAYER_ENTERING_WORLD")
 assert(I.Status().used==0,"an offline exit must not restart a fresh hour on login")
 print("PASS: real event callbacks, secret values, ghost danger, denial dedup, raid snapshots, disable")
+
+-- Same party, no reset text for a non-leader. One wipe and corpse run,
+-- followed by an actual reset. The player never selects a creature.
+do
+    AllSetDB,AllSetInstanceDB={},nil
+    local prison={name="奥卡兹监狱",map=2994,kind="party",difficulty=1}
+    local oldGUID=UnitGUID
+    local plate
+    UnitGUID=function(unit)
+        if unit=="nameplate1" then return plate end
+        if unit~="target" then return oldGUID(unit) end
+    end
+    local function enter(place,elapsed)
+        clock,zone=clock+elapsed,place
+        send("PLAYER_ENTERING_WORLD")
+        send("ZONE_CHANGED_NEW_AREA")
+    end
+    grouped,dead=true,false
+    enter(prison,30)
+    local firstEntry=clock
+    assert(events.NAME_PLATE_UNIT_ADDED,"capture a copy ID without changing target")
+    plate=fakeSecret
+    send("NAME_PLATE_UNIT_ADDED","nameplate1")
+    plate="Creature-0-1-229-909-7850-0001"
+    send("NAME_PLATE_UNIT_ADDED","nameplate1")
+    assert(not I.Status().inside.uid,"ignore protected and unrelated IDs")
+    plate="Creature-0-1-2994-3079024-100-0001"
+    send("NAME_PLATE_UNIT_ADDED","nameplate1")
+    assert(I.Status().inside.uid=="3079024" and not events.NAME_PLATE_UNIT_ADDED)
+    dead=true
+    send("PLAYER_DEAD")
+    enter(outside,186)
+    grouped=false -- transient empty roster on the loading screen, no GROUP_LEFT
+    enter(prison,95)
+    dead,grouped=false,true
+    send("PLAYER_UNGHOST")
+    if events.UNIT_SPELLCAST_SENT then send("UNIT_SPELLCAST_SENT","player","","Cast-3-1-2994-3079024-123-0002",123) end
+    assert(I.Status().used==1 and I.Status().inside.entered==firstEntry,"a wipe does not consume another entry")
+    enter(outside,620)
+    local firstExit=clock
+    plate=nil
+    enter(prison,20)
+    local secondEntry=clock
+    assert(I.Status().used==1,"wait for evidence before splitting a return")
+    clock=clock+4
+    send("UNIT_SPELLCAST_SENT","player","","Cast-3-1-2994-3079025-123-0003",123)
+    local state=I.Status()
+    assert(state.used==2 and state.remaining==0 and state.inside.entered==secondEntry)
+    assert(state.readyAt==firstExit+3600 and state.history[2].left==firstExit and alerts[#alerts]=="full")
+    assert(not events.PLAYER_TARGET_CHANGED and not events.UNIT_SPELLCAST_SENT)
+    enter(outside,610)
+    assert(I.Status().used==2 and I.Status().readyAt==firstExit+3600 and alerts[#alerts]=="wait")
+    clock=firstExit+3600
+    assert(I.Status().used==1 and I.Status().nextAt==secondEntry+614+3600)
+    UnitGUID=oldGUID
+end
+print("PASS: Alcaz wipe, same group reset, no target, two independent recovery clocks")
+do
+    AllSetDB,AllSetInstanceDB={},nil
+    local prison={kind="party",name="奥卡兹监狱",map=2994,difficulty=1}
+    local function move(place)
+        zone,clock=place,clock+25
+        send("PLAYER_ENTERING_WORLD")
+    end
+    move(prison)
+    send("ENCOUNTER_END",710,"首领一",1,5,0)
+    move(outside)
+    dead=true;move(prison);dead=false
+    send("BOSS_KILL",710,"首领一")
+    send("ENCOUNTER_END",710,"首领一",1,5,1)
+    assert(I.Status().used==1,"a wipe then a first kill is one run")
+    move(outside)
+    move(prison)
+    send("BOSS_KILL",711,"首领二")
+    send("BOSS_KILL",711,"首领二")
+    assert(I.Status().used==1,"progress on the next boss is not proof of reset")
+    move(outside)
+    local firstExit=clock
+    move(prison)
+    local secondEntry=clock
+    send("UNIT_SPELLCAST_START","player","Cast-3-1-2994-333-123-0001",123)
+    assert(I.Status().used==1,"an ID from the second visit alone is inconclusive")
+    clock=clock+100
+    send("ENCOUNTER_END",710,"首领一",1,5,1)
+    send("BOSS_KILL",710,"首领一")
+    local s=I.Status()
+    assert(s.used==2 and s.inside.uid=="333" and s.inside.entered==secondEntry and not s.history[2].uid,
+        "repeat kill after a real return proves reset even if the first copy ID was unavailable")
+    assert(s.readyAt==firstExit+3600 and alerts[#alerts]=="full")
+    move(outside);move(prison)
+    send("UNIT_SPELLCAST_START","player","Cast-3-1-2994-333-123-0002",123)
+    send("BOSS_KILL",710,"首领一")
+    assert(I.Status().used==2,"a matched copy ID overrides repeated boss notifications")
+    move(outside)
+end
 
 AllSetDB,AllSetInstanceDB={},nil
 local _,cfg=I.DB()
@@ -371,6 +465,32 @@ send("PLAYER_ENTERING_WORLD")
 advance()
 assert(alerts[#alerts]=="wait","warn on leaving at the hourly limit")
 print("PASS: early group leave event and warning before a fresh reset")
+do
+    AllSetDB,AllSetInstanceDB={},nil
+    local oldSuccess,oldFailed=INSTANCE_RESET_SUCCESS,INSTANCE_RESET_FAILED
+    INSTANCE_RESET_SUCCESS="已重设副本：%s。"
+    INSTANCE_RESET_FAILED="无法重设副本：%s。"
+    zone={name="奥卡兹监狱",map=2994,kind="party",difficulty=1}
+    local prison=zone
+    grouped,dead=true,false
+    send("PLAYER_ENTERING_WORLD");advance()
+    clock=clock+300
+    zone=outside
+    send("CHAT_MSG_SYSTEM","无法重设副本：奥卡兹监狱。")
+    send("CHAT_MSG_SYSTEM","已重设副本：黑石塔。")
+    assert(not I.Status().reset)
+    -- Server confirms reset before the loading-screen event is received.
+    send("CHAT_MSG_SYSTEM","已重设副本：奥卡兹监狱。")
+    assert(I.Status().reset and not I.Status().inside,"respect the localized success template at the exit boundary")
+    send("UI_INFO_MESSAGE",0,"已重设副本：奥卡兹监狱。")
+    zone=prison;clock=clock+5
+    send("PLAYER_ENTERING_WORLD");advance()
+    assert(I.Status().used==2 and not I.Status().reset and I.Status().inside.reason=="重置后进入")
+    zone=outside
+    send("PLAYER_ENTERING_WORLD");advance()
+    assert(not events.UNIT_SPELLCAST_START and not events.NAME_PLATE_UNIT_ADDED)
+    INSTANCE_RESET_SUCCESS,INSTANCE_RESET_FAILED=oldSuccess,oldFailed
+end
 
 -- One account ledger and settings, separate character visits and raid lockouts.
 enabled=false; I.ApplyEnabled()

@@ -11,6 +11,7 @@ local function cancel()
 end
 
 local enteredCombat,voiceOnly
+local stockChanged,hasQuick=false,false
 local talentEvents={ACTIVE_TALENT_GROUP_CHANGED=true,PLAYER_SPECIALIZATION_CHANGED=true,
     PLAYER_TALENT_UPDATE=true,TRAIT_CONFIG_UPDATED=true,TRAIT_CONFIG_CREATED=true,CHARACTER_POINTS_CHANGED=true}
 local function refresh()
@@ -42,17 +43,27 @@ local function refresh()
         plan,B.catalog=B.Plan()
         dirty=false
         local active={}
+        hasQuick=false
         local stockOnly=B.Options().stockOnly
         local muted=B.Mutes()
         for _,r in ipairs(plan) do
             if not muted[r.key] and not (stockOnly and r.item and r.count==0) then
                 active[#active+1]=r
+                if r.group.quick then hasQuick=true end
             end
         end
         plan=active
         if B.SupportSubscriptions then B.SupportSubscriptions(listener,plan) end
     end
     if not plan then return end
+    -- The combat plan is frozen. Refresh quantities only when bags change,
+    -- not on every aura event or countdown tick.
+    if combat and stockChanged then
+        for _,entry in ipairs(plan) do
+            if entry.item then entry.count=B.Count(entry.item) end
+        end
+    end
+    stockChanged=false
     local now=GetTime()
     local a,hands=B.Snapshot(now)
     local all=B.Evaluate(plan,a,hands,now)
@@ -72,9 +83,24 @@ local function refresh()
             end
         end
     end
-    for _,r in ipairs(all) do
+    for index,r in ipairs(all) do
+        -- The combat plan keeps its order. An unavailable read must not
+        -- erase a previously observed, still-running Well Rested timer.
+        if combat and not dead and r.key=="sleepingBag" and r.state=="unknown" and r.count>0 then
+            local last=B.rows and B.rows[index]
+            if last and last.key==r.key and last.expires and last.expires>now
+                and (not r.expires or r.expires==last.expires)
+                and (last.state=="soon" or last.state=="partial") then
+                r.expires,r.remaining=last.expires,last.expires-now
+                r.stacks,r.state=last.stacks,last.state
+            end
+        end
         if r.expires then watched[r.key]=true end
-        if combat and r.item and (dirty or (IsAltKeyDown and IsAltKeyDown())) then r.count=B.Count(r.item) end
+        if combat and not dead and r.group.quick and r.item and r.count>0
+            and B.DB().bar~=false and B.DB().combatAlerts~=false then
+            local cd=B.ItemCooldown(now,r.item)
+            if cd and cd>0 then r.cooldown=cd end
+        end
         local left=r.cooldown or r.remaining
         if r.recheck then
             delay=math.min(delay or r.recheck,r.recheck)
@@ -146,6 +172,7 @@ listener:SetScript("OnEvent",function(_,event,unit,_,spell)
         return
     end
     if event=="BAG_UPDATE_DELAYED" then
+        stockChanged=true
         if not InCombatLockdown() then B.CheckMealStock() else B.ClearMealStock() end
     end
     if event=="PLAYER_ENTERING_WORLD" or event=="ZONE_CHANGED_NEW_AREA" or event=="PLAYER_DEAD" then
@@ -155,7 +182,7 @@ listener:SetScript("OnEvent",function(_,event,unit,_,spell)
         B.ClearMealStock()
     elseif event=="PLAYER_REGEN_DISABLED" then B.ResetMeal() end
     -- The secure visibility driver can switch before the lockdown flag.
-    if event=="PLAYER_REGEN_DISABLED" then enteredCombat=true
+    if event=="PLAYER_REGEN_DISABLED" then enteredCombat,stockChanged=true,true
     elseif event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_ENTERING_WORLD" then enteredCombat=nil end
     if P and event=="UNIT_AURA" then
         if not InCombatLockdown() and (unit=="player" or (P.last and type(unit)=="string"
@@ -179,12 +206,12 @@ listener:SetScript("OnEvent",function(_,event,unit,_,spell)
         return
     end
     if event=="BAG_UPDATE_COOLDOWN" then
-        if B.activeMode=="level" and not InCombatLockdown() then queue() end
+        if enteredCombat or InCombatLockdown() then
+            if hasQuick and B.DB().bar~=false and B.DB().combatAlerts~=false then queue() end
+        elseif B.activeMode=="level" then queue() end
         return
     end
-    if event=="MODIFIER_STATE_CHANGED" then
-        if InCombatLockdown() and (unit=="LALT" or unit=="RALT") then refresh() end
-    elseif event=="PLAYER_REGEN_DISABLED" or event=="PLAYER_DEAD" then
+    if event=="PLAYER_REGEN_DISABLED" or event=="PLAYER_DEAD" then
         refresh()
     elseif event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_ALIVE" or event=="PLAYER_UNGHOST" then
         dirty=true
@@ -247,7 +274,7 @@ function B.ApplyEnabled()
     pcall(listener.RegisterEvent,listener,"PLAYER_ROLES_ASSIGNED")
     for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED","PLAYER_DEAD",
         "PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_EQUIPMENT_CHANGED","BAG_UPDATE_DELAYED","GROUP_ROSTER_UPDATE",
-        "SPELLS_CHANGED","MODIFIER_STATE_CHANGED","PLAYER_LEVEL_UP",
+        "SPELLS_CHANGED","PLAYER_LEVEL_UP",
         "PLAYER_UPDATE_RESTING","ZONE_CHANGED_NEW_AREA","BAG_UPDATE_COOLDOWN"}) do
         listener:RegisterEvent(event)
     end

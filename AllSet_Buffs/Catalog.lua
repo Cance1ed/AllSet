@@ -300,7 +300,7 @@ B.byKey.seal.short=true
 B.byKey.seal.category="更多"
 
 
--- Short combat consumables only join the Alt bar. They must never ask the
+-- Short combat consumables only join the combat bar. They must never ask the
 -- player to maintain a health potion, grenade or mana rune as an aura.
 for _,id in ipairs({13446,13444,241650,18253,11951,11952,15723,9421,7676,8008,8007,5513,5514,250943,250937,250949,
     13442,13455,20520,12662,3387,5634,20008,13462,2459,13456,13457,13458,13459,13460,13461}) do

@@ -49,13 +49,35 @@ end
 local function aura(id,time) return {spellId=id,expirationTime=time or 0} end
 
 -- Missing before the pull was formerly dropped unless the buff had been active.
+B.SetChoice("quick13446",13446)
 B.ApplyEnabled()
 assert(find("thorns") and find("fort") and find("agi"))
 fight=true
 trigger("PLAYER_REGEN_DISABLED")
 assert(find("thorns") and find("thorns").state=="missing","missing Thorns must survive combat entry")
 assert(find("fort") and not find("fort").spell,"missing teammate-provided Fortitude")
-assert(find("agi") and find("food") and not find("quick13446"),"retain visible consumables, not Alt-only actions")
+assert(find("agi") and find("food") and not find("quick13446"),"quick actions must not create a second reminder")
+do
+    local count,cd=2,0
+    local previous=C_Item.GetItemCount
+    C_Item.GetItemCount=function(id) return id==13446 and count or previous(id) end
+    C_Container={GetItemCooldown=function(id) if id==13446 then return now,cd,1 end end}
+    count,cd=1,120
+    trigger("BAG_UPDATE_DELAYED")
+    local hp=find("quick13446",all)
+    assert(hp.count==1 and hp.cooldown==120,"consuming a potion updates count and cooldown without Alt")
+    cd=0
+    trigger("BAG_UPDATE_COOLDOWN")
+    assert(not find("quick13446",all).cooldown,"a ready potion is no longer dimmed")
+    cd=60
+    trigger("BAG_UPDATE_COOLDOWN")
+    assert(find("quick13446",all).cooldown==60,"a shared potion cooldown updates without a bag change")
+    count=0
+    trigger("BAG_UPDATE_DELAYED")
+    assert(find("quick13446",all).count==0,"keep the depleted slot reserved until combat ends")
+    C_Item.GetItemCount=previous
+    C_Container=nil
+end
 current={aura(467,now+700),aura(21564,now+700),aura(17538,now+600),aura(1250948,now+25)}
 trigger("UNIT_AURA","player")
 assert(not find("thorns") and not find("fort") and not find("agi") and find("mp5").state=="soon")

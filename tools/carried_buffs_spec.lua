@@ -48,6 +48,23 @@ inventory[13447]=nil
 assert(not item(visible(),13447))
 print("PASS: leveling inventory reminders for Elixir of the Sages")
 
+-- A caster carrying physical consumables and instant potions does not need
+-- an attack-power reminder or permanent potion buttons.
+do
+    local old=inventory
+    level=54
+    inventory={[12820]=4,[246948]=1,[13447]=19,[250342]=20,[13446]=1,[13444]=3}
+    for _,p in ipairs({"caster_dps","healer"}) do
+        profile=p
+        spec=p=="caster_dps" and "DRUID:balance" or "DRUID:restoration"
+        local shown,options=visible({[1250971]=now+1700})
+        assert(not item(shown,12820) and not item(shown,246948),"do not suggest Winterfall Firewater for "..profile)
+        assert(not item(options,13446).enabled and not item(options,13444).enabled,"carried potions are not automatic shortcuts")
+        assert(item(shown,13447) and not item(shown,250342))
+    end
+    level,profile,spec,inventory=46,"caster_dps","DRUID:balance",old
+end
+
 -- Other situational, dual-effect elixirs use the same inventory-only rule.
 level=55
 for _,case in ipairs({

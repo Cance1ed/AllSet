@@ -1,3 +1,23 @@
+# All Set 2.5.29
+
+## 中文
+
+- 战斗中只提醒缺失或临期的增益。进战前已显示的可用药剂可直接左键使用，无需按 Alt。补齐后图标隐藏，其他按钮不移位。战斗中新出现的提醒为只读。
+- 红蓝药等即时补给默认不常驻，可在「增益管理 → 个人增益 → 战斗」手动勾选。睡袋临期时，即使战斗中暂时读不到状态，也会按已确认的到期时间继续倒数。
+- 修复原队重置后再次进本可能漏计的问题，减少灭团跑尸时的误计。出本计时模式下，两趟分别恢复次数。
+- 若旧版把两趟小队本合并，可用 `/prep guard split 副本名 HH:MM:SS HH:MM:SS` 按第一趟出本和第二趟重进的时间拆分最近一条匹配记录。仅修正本地估算，可撤销。
+
+适用于魔兽世界无限服 1.60.1。
+
+## English
+
+- Combat reminders now show only missing or expiring buffs. Left-click potions already on the bar before combat without holding Alt. Replenished effects disappear without shifting other buttons. New reminders during combat are read-only.
+- Pin instant items such as health and mana potions in Buff Manager → Personal Buffs → Combat. Sleeping Bag keeps its last confirmed expiry timer when aura data becomes unavailable.
+- Fixed missed entries after a reset with the same group and improved corpse-run detection. In exit-based mode each run has its own recovery timer.
+- To split a merged dungeon record, use `/prep guard split DungeonName HH:MM:SS HH:MM:SS` with the first exit and second entry times. This local correction can be undone.
+
+For WoW Forever 1.60.1.
+
 # All Set 2.5.28
 
 ## 中文

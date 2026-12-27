@@ -61,7 +61,7 @@ function D.BuildSettings(parent,label,button,protect)
         D.Apply()
     end))
     label(left,16,401,11,"仅监控当前存活、可攻击的目标。",true)
-    label(left,16,421,11,"不占用 Alt 点击条，不会自动施放技能。",true)
+    label(left,16,421,11,"不占用战斗补给条，不会自动施放技能。",true)
 
     local right=UI.MakeGlassCard(f)
     right:SetPoint("TOPLEFT",left,"TOPRIGHT",10,0)

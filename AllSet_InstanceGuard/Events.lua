@@ -7,6 +7,7 @@ local lastAlert={}
 
 local function safe(value)
     if issecretvalue and issecretvalue(value) then return nil end
+    if canaccessvalue and not canaccessvalue(value) then return nil end
     return value
 end
 
@@ -123,7 +124,7 @@ local function inRaidInstance()
 end
 
 local function afterKill()
-    if raidQueued or not inRaidInstance() then return end
+    if raidQueued then return end
     raidQueued=true
     local token=generation
     C_Timer.After(1,function()
@@ -164,24 +165,54 @@ local function announce()
     if key then warn(key,message) end
 end
 
+-- Only listen for a copy identifier until one usable sample is found.
+-- In particular, healers may never target an NPC on the first visit.
+local sources={
+    PLAYER_TARGET_CHANGED="target", UPDATE_MOUSEOVER_UNIT="mouseover",
+    NAME_PLATE_UNIT_ADDED="unit", UNIT_SPELLCAST_SENT="sent",
+    UNIT_SPELLCAST_START="cast", UNIT_SPELLCAST_SUCCEEDED="cast",
+    UNIT_SPELLCAST_CHANNEL_START="cast",
+}
 local function watch(map)
     if observing==map then return end
     observing=map
-    if map then
-        listener:RegisterEvent("PLAYER_TARGET_CHANGED")
-    else
-        listener:UnregisterEvent("PLAYER_TARGET_CHANGED")
+    for event,source in pairs(sources) do
+        if not map then
+            pcall(listener.UnregisterEvent,listener,event)
+        elseif (source=="cast" or source=="sent") and listener.RegisterUnitEvent then
+            pcall(listener.RegisterUnitEvent,listener,event,"player")
+        else
+            pcall(listener.RegisterEvent,listener,event)
+        end
     end
 end
 
-local function observe()
-    if not observing then return end
-    local guid=read(UnitGUID,"target")
-    if not guid then return end
+local copyKinds={Creature=true,Vehicle=true,Pet=true,GameObject=true,Cast=true}
+local function observe(guid)
+    if not observing or type(guid)~="string" then return end
     local kind,map,id=guid:match("^(%a+)%-%d+%-%d+%-(%d+)%-(%d+)%-")
-    if (kind=="Creature" or kind=="Vehicle") and tonumber(map)==observing and id~="0" then
-        watch(nil)
-        if I.ObserveInstance(id) then announce(); I.Refresh() end
+    if not copyKinds[kind] or tonumber(map)~=observing or tonumber(id)==0 then return end
+    watch(nil)
+    if I.ObserveInstance(id) then announce(); I.Refresh() end
+end
+
+local function sampleUnit(unit)
+    if observing and type(unit)=="string" then observe(read(UnitGUID,unit)) end
+end
+
+local function sampleEntry()
+    sampleUnit("target")
+    sampleUnit("mouseover")
+    sampleUnit("pet")
+    if not observing then return end
+    -- Some nameplates were added before the delayed zone check finished.
+    local plates=read(C_NamePlate and C_NamePlate.GetNamePlates)
+    if type(plates)~="table" or (canaccesstable and not canaccesstable(plates)) then return end
+    for _,plate in ipairs(plates) do
+        if safe(plate) and type(plate)=="table" and (not canaccesstable or canaccesstable(plate)) then
+            sampleUnit(safe(plate.unitToken))
+        end
+        if not observing then break end
     end
 end
 
@@ -197,6 +228,7 @@ local function visit(zone)
         end
     end
     watch(zone.map)
+    if observing then sampleEntry() end
     I.Refresh()
 end
 
@@ -231,9 +263,16 @@ local function checkParty(event)
     end
 end
 
-local function onEvent(_,event,a,b,difficulty,groupSize,success)
+local function onEvent(_,event,a,b,third,groupSize,success)
     if not active then return end
-    if event=="PLAYER_TARGET_CHANGED" then observe()
+    local source=sources[event]
+    if source then
+        if source=="sent" or source=="cast" then
+            if safe(a)=="player" then
+                if source=="sent" then observe(safe(third)) else observe(safe(b)) end
+            end
+        elseif source=="unit" then sampleUnit(safe(a))
+        else sampleUnit(source) end
     elseif event=="PLAYER_ENTERING_WORLD" or event=="ZONE_CHANGED_NEW_AREA" then
         queueVisit()
         local raiding=inRaidInstance()
@@ -245,18 +284,24 @@ local function onEvent(_,event,a,b,difficulty,groupSize,success)
         if syncRaids() then I.lastRaidSync=I.Now() end
         I.Refresh()
     elseif event=="BOSS_KILL" or event=="ENCOUNTER_END" then
-        if event=="BOSS_KILL" or safe(success)==1 then afterKill() end
+        if event=="BOSS_KILL" or safe(success)==1 then
+            local inside,kind=IsInInstance()
+            if not safe(inside) then return end
+            if safe(kind)=="raid" then afterKill()
+            elseif safe(kind)=="party" and I.DungeonKill(safe(a)) then announce(); I.Refresh() end
+        end
     elseif event=="PLAYER_REGEN_ENABLED" then
         if raidDeferred then I.RequestRaids() end
     elseif event=="PLAYER_LOGOUT" then syncRaids(true); I.Suspend()
     elseif event=="GROUP_LEFT" or event=="PLAYER_DEAD" or event=="PLAYER_UNGHOST" then checkParty(event)
     else
         local msg=event=="CHAT_MSG_SYSTEM" and safe(a) or safe(b)
-        local kind=I.Message(msg,pending and read(IsInInstance)==false)
+        local kind=I.Message(msg,read(IsInInstance)==false)
         if kind=="blocked" then
             warn(kind,"服务器已拒绝进本，恢复时间仅供参考。")
             I.Refresh()
         elseif kind=="reset" then
+            watch(nil)
             warn(kind,"已检测到副本重置，下次进入将计为新本。")
             I.Refresh()
         end

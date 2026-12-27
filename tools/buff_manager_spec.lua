@@ -47,6 +47,10 @@ assert(G.prepActivePack.itemSet[13933] and not G.prepActivePack.itemSet[13935],"
 local buffed=read({[1249520]=now+900,[17538]=now+100})
 assert(row(buffed,"food").state=="active" and row(buffed,"agi").state=="soon")
 assert(#B.Visible(buffed,false,false)==1)
+B.Options().always=true
+assert(#B.Visible(buffed,false,false)==2)
+assert(#B.Visible(buffed,true,false,{food=true,agi=true})==1,"show healthy buffs only outside combat")
+B.Options().always=nil
 assert(#B.Visible(rows,true,false,{})==0,"combat hides ordinary missing buffs")
 assert(#B.Visible(buffed,true,false,{})==1,"new expiry remains visible in combat")
 assert(#B.Visible(rows,true,false,{agi=true})==1,"recently lost effects remain visible")
@@ -136,7 +140,7 @@ G.ApplyBuffMinutes=function() end
 G.prepActivePack.itemSet={[13452]=true}
 loadBuffs("Events")
 B.ApplyEnabled()
-assert(events.UNIT_AURA and row(shown,"mageArmor") and row(shown,"agi"))
+assert(events.UNIT_AURA and not events.MODIFIER_STATE_CHANGED and row(shown,"mageArmor") and row(shown,"agi"))
 do
     local oldInvalidate=G.InvalidateSpecCache
     local changes=0
@@ -175,6 +179,9 @@ assert(not row(read(),"custom123456"))
 
 G.prepActivePack.itemSet={[13446]=true,[13444]=true}
 carried[13446]=2
+assert(not row(read(),"quick13446"),"a shopping pack is not a request for a permanent health potion button")
+B.SetChoice("quick13446",13446)
+B.SetChoice("quick13444",13444)
 local instant=read()
 local hp=row(instant,"quick13446")
 assert(hp and hp.state=="quick" and hp.count==2 and not row(instant,"quick13444"))
@@ -183,6 +190,7 @@ assert(not row(B.Visible(instant,true,true),"quick13446"))
 B.SetChoice("quick13446",false)
 assert(not row(read(),"quick13446"))
 B.SetChoice("quick13446",nil)
+B.SetChoice("quick13444",nil)
 G.prepActivePack.itemSet={[13933]=true}
 local eating=read({[1249500]=now+7})
 local meal=assert(row(B.Visible(eating,false,false),"food"),"show food progress")
@@ -218,7 +226,10 @@ assert(not row(read(),"fort"))
 
 G.prepActivePack={key="emergency",itemSet={[11951]=true,[11952]=true}}
 carried[11951],carried[11952]=1,2
-assert(row(read(),"quick11951") and row(read(),"quick11952"),"carry instant recovery items on the Alt bar")
+assert(not row(read(),"quick11951") and not row(read(),"quick11952"))
+B.SetChoice("quick11951",11951)
+B.SetChoice("quick11952",11952)
+assert(row(read(),"quick11951") and row(read(),"quick11952"),"carry instant recovery items on the combat bar")
 assert(not row(B.Visible(read(),false,false),"quick11952"))
 G.prepActivePack.itemSet={[13452]=true}
 assert(row(read({unknown=true}),"agi").state=="unknown")
@@ -334,7 +345,15 @@ level=29;assert(row(read(),"food").item==21072,"Sagefish Delight requires level 
 level=30;assert(row(read(),"food").item==21217)
 level=27;carried[21072]=nil
 assert(row(leveling,"mp5").item==250340 and row(leveling,"coat16").item==20745)
-assert(row(leveling,"quick3827") and row(leveling,"quick1710") and not row(leveling,"quick13444"))
+assert(not row(leveling,"quick3827") and not row(leveling,"quick1710"),"leveling stock alone is not a missing effect")
+local _,combatChoices=B.Plan()
+assert(not row(combatChoices,"quick3827").enabled and not row(combatChoices,"quick1710").enabled)
+B.SetChoice("quick3827",3827)
+B.SetChoice("quick1710",1710)
+local pinned=read()
+assert(row(pinned,"quick3827") and row(pinned,"quick1710") and not row(pinned,"quick13444"))
+B.SetChoice("quick3827",nil)
+B.SetChoice("quick1710",nil)
 assert(not row(leveling,"flask") and not row(leveling,"custom123456"))
 assert(G.supplyAllRecs==before and AllSetDB.supplySubMode=="raid" and AllSetDB.profileKey=="tank_plate")
 player="ROGUE"

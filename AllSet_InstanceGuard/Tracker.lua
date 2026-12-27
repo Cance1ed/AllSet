@@ -184,35 +184,88 @@ function I.Visit(zone)
     if not same or last.ignored then return start(db,visit,zone,now,"进入副本") end
     if lockout and last.lockout and lockout~=last.lockout then return start(db,visit,zone,now,"新团本进度") end
     if visit.reset then return start(db,visit,zone,now,"重置后进入") end
-    if not (raid and zone.ghost) and (changedParty(visit.group,zone.group) or (visit.departed and zone.group and not next(zone.group))) then
+    -- During corpse recovery the party roster may not have arrived yet.
+    -- Only an actual GROUP_LEFT should make that empty roster meaningful.
+    local group=zone.group
+    if zone.ghost and not visit.departed and group and not next(group) then group=nil end
+    if not (raid and zone.ghost) and (changedParty(visit.group,group) or (visit.departed and group and not next(group))) then
         return start(db,visit,zone,now,"队伍变化")
     end
     if not zone.ghost and last.wing and zone.wing and last.wing ~= zone.wing then
         return start(db,visit,zone,now,"切换分区")
     end
     if not zone.ghost and I.Expires(last,cfg)<=now then return start(db,visit,zone,now,"间隔一小时") end
-    visit.reentry = not (raid and zone.ghost) and {left=last.left,entered=now} or nil
-    visit.group, visit.departed = zone.group or visit.group, nil
+    visit.reentry = not (raid and zone.ghost) and {left=last.left,entered=now,
+        ghost=zone.ghost,unknownCopy=not last.uid} or nil
+    visit.group, visit.departed = group or visit.group, nil
     last.left = nil
     return "return"
 end
 
--- Map IDs identify the dungeon, not the copy. A stable, readable zone UID
--- from the first matching creature is useful only across separate visits.
+-- Restore the first exit and the actual next entry, even if the new
+-- copy is only identified well into the second run.
+local function splitReturn(db,visit,last,uid,reason)
+    local back=visit.reentry
+    last.left=back.left
+    if back.unknownCopy then last.uid=nil end
+    start(db,visit,{map=last.map,name=last.name,kind=last.kind,difficulty=last.difficulty,
+        wing=last.wing,group=visit.group},back.entered,reason)
+    local current=lastRun(db,visit)
+    current.uid=uid
+    for id,at in pairs(last.kills or {}) do
+        if at>=back.entered then
+            current.kills=current.kills or {}
+            current.kills[id],last.kills[id]=at,nil
+        end
+    end
+    return current
+end
+
+-- Map IDs identify the dungeon, not the copy. Compare zone UIDs only
+-- across separate visits, never across individual mobs or spell casts.
 function I.ObserveInstance(uid)
     local db, _, visit = I.DB()
     local last = lastRun(db,visit)
-    if not last or last.left or not uid or uid=="0" then return end
+    if not last or last.left or last.ignored or not uid or uid=="0" then return end
     local reentry=visit.reentry
+    if reentry and reentry.unknownCopy then
+        last.uid=uid
+        return
+    end
     if last.uid and reentry and last.uid~=uid then
-        last.left = reentry.left
-        start(db,visit,{map=last.map,name=last.name,kind=last.kind,difficulty=last.difficulty,
-            wing=last.wing,group=visit.group},reentry.entered,"新实例")
-        lastRun(db,visit).uid=uid
+        splitReturn(db,visit,last,uid,"新实例")
         return true
     end
     if not last.uid then last.uid=uid end
     visit.reentry=nil
+end
+
+-- Fallback for non-leaders when the reset message and a comparable
+-- instance ID are both missing. Wipes and duplicate kill events do not count.
+function I.DungeonKill(id)
+    if type(id)~="number" or id<=0 then return end
+    local db,_,visit=I.DB()
+    local run=lastRun(db,visit)
+    if not run or run.kind~="party" or run.left or run.ignored or run.suspended then return end
+    local back=visit.reentry
+    local previous=run.kills and run.kills[id]
+    local fresh=back and not back.ghost and previous and previous<back.entered
+    if fresh then
+        run=splitReturn(db,visit,run,back.unknownCopy and run.uid or nil,"重新击败首领")
+    end
+    run.kills=run.kills or {}
+    run.kills[id]=I.Now()
+    return fresh
+end
+
+local function resetLine(template,text,last)
+    if type(template)~="string" or template=="" then return false end
+    local function matches(name)
+        local line=template:gsub("%%1%$s",function() return name end)
+        line=line:gsub("%%s",function() return name end)
+        return line==text
+    end
+    return matches(last.name) or (last.series and last.series~=last.name and matches(last.series))
 end
 
 function I.Message(text,leaving)
@@ -231,11 +284,14 @@ function I.Message(text,leaving)
     end
     local last=lastRun(db,visit)
     if not last or (not last.left and not leaving) then return end
-    if text:find("无法重置",1,true) or text:find("重置失败",1,true) or lower:find("cannot reset",1,true) then return end
-    if not (text:find(last.name,1,true) or text:find(last.series,1,true)
-        or text:find("所有副本",1,true) or lower:find("all instances",1,true)) then return end
-    if text:find("已被重置",1,true) or text:find("已经被重置",1,true) or text:find("已经重置",1,true)
-        or text:find("已重置",1,true) or lower:find("has been reset",1,true) then
+    if resetLine(INSTANCE_RESET_FAILED,text,last) or resetLine(INSTANCE_RESET_FAILED_ZONING,text,last)
+        or resetLine(INSTANCE_RESET_FAILED_OFFLINE,text,last)
+        or text:find("无法重置",1,true) or text:find("重置失败",1,true) or lower:find("cannot reset",1,true) then return end
+    local named=text:find(last.name,1,true) or (last.series and text:find(last.series,1,true))
+        or text:find("所有副本",1,true) or lower:find("all instances",1,true)
+    if resetLine(INSTANCE_RESET_SUCCESS,text,last) or (named and (text:find("已被重置",1,true)
+        or text:find("已经被重置",1,true) or text:find("已经重置",1,true)
+        or text:find("已重置",1,true) or lower:find("has been reset",1,true))) then
         -- The server may confirm a reset before the delayed zone callback runs.
         if not last.left then I.Visit({kind="none"}) end
         visit.reset=true
@@ -248,6 +304,38 @@ function I.Expires(run, cfg)
     return start and start + 3600
 end
 
+local function secondsOfDay(value)
+    local h,m,s=value:match("^(%d%d?):(%d%d):(%d%d)$")
+    if not h or tonumber(h)>23 or tonumber(m)>59 or tonumber(s)>59 then return end
+    return tonumber(h)*3600+tonumber(m)*60+tonumber(s)
+end
+
+-- Repair a completed visit when an older version merged two copies. Use
+-- the character's local clock, including runs that cross midnight.
+function I.SplitLast(name,exitTime,entryTime)
+    local db,_,visit=I.DB()
+    local run=lastRun(db,visit)
+    if not run or run.ignored or run.kind~="party" or not run.left or not name
+        or run.name:lower()~=name:lower() or run.entered<=I.Now()-86400 then return false end
+    local first,second=secondsOfDay(exitTime or ""),secondsOfDay(entryTime or "")
+    if not first or not second then return false end
+    local origin=secondsOfDay(date("%H:%M:%S",run.entered))
+    local left=run.entered+(first-origin)%86400
+    local entered=run.entered+(second-origin)%86400
+    if not (run.entered<left and left<entered and entered<run.left) then return false end
+    -- A later manual correction may already have accounted for this run.
+    for i=#db.runs,1,-1 do
+        local other=db.runs[i]
+        if other==run then break end
+        if not other.ignored and mine(other,I.Character(),I.PlayerName()) then return false end
+    end
+    local nextRun=append(db,{owner=run.owner,kind=run.kind,map=run.map,name=run.name,series=run.series,
+        wing=run.wing,difficulty=run.difficulty,entered=entered,left=run.left,splitFrom=run.id,reason="手动拆分"})
+    run.left=left
+    visit.lastID=nextRun.id
+    return true
+end
+
 function I.Correct(delta)
     local db,_,visit=I.DB()
     local owner,now,player=I.Character(),I.Now(),I.PlayerName()
@@ -255,6 +343,16 @@ function I.Correct(delta)
         for i=#db.runs,1,-1 do
             local row=db.runs[i]
             if mine(row,owner,player) and not row.ignored and (row.left or now)>now-86400 then
+                if row.splitFrom and row.left and row.id==visit.lastID then
+                    for j=i-1,1,-1 do
+                        local original=db.runs[j]
+                        if original.id==row.splitFrom and mine(original,owner,player) then
+                            original.left,visit.lastID=row.left,original.id
+                            table.remove(db.runs,i)
+                            return true
+                        end
+                    end
+                end
                 -- Keep a tombstone for the current stay so a reload cannot undo the correction.
                 if row.id==visit.lastID then row.ignored=true else table.remove(db.runs,i) end
                 return true
