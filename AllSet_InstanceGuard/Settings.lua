@@ -55,7 +55,7 @@ local function report()
     local send=C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
     local suffix=s.blocked and "服务器已拒绝进本" or s.readyAt and ("预计 "..I.Duration(s.readyAt-I.Now()).." 后可再开")
         or s.remaining==0 and "等出本后开始计时" or ("还可新开 "..s.remaining.." 次")
-    local text=("[All Set] 本小时预估已用 %d/%d 次，%s。"):format(s.used,s.limit,suffix)
+    local text=("[All Set] 全账号本小时预估已用 %d/%d 次，%s。"):format(s.used,s.limit,suffix)
     if not send or not pcall(send,text,channel) then G.Toast("暂时无法发送队伍消息。","warn") end
 end
 
@@ -84,7 +84,7 @@ function I.BuildSettings(parent,back,onEnable)
     local title=UI.MakeLabel(panel,13)
     title:SetPoint("RIGHT",c.enabled,"LEFT",-10,0)
     title:SetText("全账号启用防爆本")
-    local rules=card(false,48,222,"计数规则")
+    local rules=card(false,48,222,"全账号计数规则")
     label(rules,18,58,13,"每小时上限")
     c.limits={}
     for i,n in ipairs({1,2,3,5}) do
@@ -98,8 +98,8 @@ function I.BuildSettings(parent,back,onEnable)
         c.limits[n]=b
     end
     switch(rules,"fromEnter",92,"进本时开始计时","关闭时从出本开始，每次单独计算 60 分钟。")
-    switch(rules,"shared",136,"账号共享次数","合并各角色的进本次数，团本首领进度仍按角色保存。")
-    switch(rules,"extraWarn",180,"额外限制提醒","同系列 1 小时内重复进本，或近 24 小时达到 30 次时提醒。")
+    switch(rules,"extraWarn",136,"额外限制提醒","同系列 1 小时内重复进本，或近 24 小时达到 30 次时提醒。")
+    label(rules,18,190,11,"各角色共用进本次数和恢复时间，团本进度按角色独立记录。",true)
     local view=card(false,280,230,"显示与提醒")
     local reset=UI.MakeButton(view,88,25,"重置位置","default")
     reset:SetPoint("TOPRIGHT",-15,-8)
@@ -176,9 +176,9 @@ function I.DrawPanel(s,cfg,now)
     if not panel or not panel:IsVisible() then return end
     local on=G.IsModuleEnabled("guard")
     c.enabled:SetChecked(on,false)
-    c.notice:SetText(on and "小队本和团本均计入估算，以服务器提示为准。" or "全账号监控已关闭，已保存的记录会保留。")
+    c.notice:SetText(on and "所有角色共用设置。次数为本机估算，以服务器提示为准。" or "全账号监控已关闭，已保存的记录会保留。")
     for n,b in pairs(c.limits) do b:SetKind(cfg.limit==n and "primary" or "default") end
-    for _,key in ipairs({"shared","fromEnter","showHUD","locked","sound","extraWarn"}) do
+    for _,key in ipairs({"fromEnter","showHUD","locked","sound","extraWarn"}) do
         c[key]:SetChecked(cfg[key]==true,false)
     end
     c.hint:SetText(conflict() and "|cffffc261检测到其他防爆本插件，建议仅保留一个悬浮提示。|r"
@@ -194,7 +194,7 @@ function I.DrawPanel(s,cfg,now)
     c.prev:SetEnabled(page>1)
     c.next:SetEnabled(page<pages)
     c.plus:SetEnabled(on and not raids)
-    c.minus:SetEnabled(on and not raids and #rows>0)
+    c.minus:SetEnabled(on and not raids and s.canUndo)
     c.share:SetEnabled(on and not raids)
     c.plus:SetShown(not raids)
     c.minus:SetShown(not raids)
@@ -213,11 +213,11 @@ function I.DrawPanel(s,cfg,now)
         c.summary:SetText(("已用 %d / %d 次    ·    近 24 小时 %d 次"):format(s.used,s.limit,s.daily))
         c.summary:SetTextColor(I.Color(s))
         local summary=s.blocked and "服务器已拒绝进本，请以游戏实际提示为准。"
-            or cfg.reset and "副本已重置，下次进入计为新本。"
+            or s.reset and "当前角色已重置，下次进入计为新本。"
             or s.readyAt and "预计 "..I.Duration(s.readyAt-now).." 后可再开新本"
             or s.remaining==0 and "额度已用完，出本后开始倒计时"
             or "预计还可新开 "..s.remaining.." 次"
-        c.info:SetText((cfg.shared and "账号" or "当前角色").."  ·  "..summary)
+        c.info:SetText("全账号  ·  "..summary)
     end
     c.empty:SetShown(#rows==0)
     c.empty:SetText(raids and (on and "暂无有效团本进度\n登录打过团本的角色后会自动同步"
@@ -234,7 +234,7 @@ function I.DrawPanel(s,cfg,now)
                 local repeated=run.series and (s.series[run.series] or 0)>1
                 row.name:SetText(I.RunLabel(run)..(repeated and "  ·  同系列 "..s.series[run.series].." 次" or ""))
                 local timing=clock(run.entered)..(run.left and " – "..clock(run.left) or run.suspended and "  暂停" or "  本内")
-                row.sub:SetText(timing.."  ·  "..(run.reason or "")..(cfg.shared and "  ·  "..I.OwnerLabel(run) or ""))
+                row.sub:SetText(I.OwnerLabel(run).."  ·  "..timing.."  ·  "..(run.reason or ""))
                 row.value:SetText(I.RunTime(run,cfg,now))
             end
         end

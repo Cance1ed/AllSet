@@ -217,11 +217,11 @@ local function queueVisit(retry)
 end
 
 local function checkParty(event)
-    local _,cfg=I.DB()
-    if not cfg.group or not next(cfg.group) then return end
+    local _,_,visit=I.DB()
+    if not visit.group or not next(visit.group) then return end
     local s=I.Status()
-    if not s.inside and s.used==0 then return end
-    if event=="GROUP_LEFT" then cfg.departed=true end
+    if not s.inside and not s.ownActive then return end
+    if event=="GROUP_LEFT" then visit.departed=true end
     if event=="GROUP_LEFT" or read(IsInGroup)==false then
         if read(UnitIsDeadOrGhost,"player") then
             warn("ghost","已离队，独自跑尸进门可能新开副本。建议先回原队。")

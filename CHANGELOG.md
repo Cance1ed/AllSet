@@ -1,3 +1,21 @@
+# All Set 2.5.27
+
+## 中文
+
+- 防爆本改为全账号统一统计。切换角色后，每小时已用次数、剩余次数、恢复倒计时和近 24 小时记录保持一致，无需再逐个角色开启「账号共享次数」。
+- 计数规则、提示音和悬浮条设置全账号共享。升级后首次加载防爆本时沿用该角色的设置，保留已有进本记录。记录页与悬浮条提示会标明角色名。
+- 团本首领进度、当前副本和重置状态仍按角色独立记录。撤销只影响当前角色的记录。
+
+防爆本默认关闭，可输入 /prep guard 打开设置。次数为本机估算，以服务器提示为准。适用于魔兽世界无限服 1.60.1。
+
+## English
+
+- Instance Guard now counts entries across the account. Switching characters keeps the same hourly usage, available entries, recovery timers and 24-hour history. The per-character sharing toggle has been removed.
+- Counting rules, alert sounds and floating bar settings are shared. The first character to load Instance Guard after the update supplies the initial settings. Existing visits are preserved. The history and bar tooltip show which character made each visit.
+- Raid boss progress, active visits and resets remain separate for each character. Undo only affects the current character's records.
+
+Instance Guard is off by default. Open its settings with /prep guard. Counts are local estimates. Server messages take precedence. For WoW Forever 1.60.1.
+
 # All Set 2.5.26
 
 ## 中文

@@ -95,18 +95,15 @@ assert(visit(outside,1800).used==0)
 local saved=AllSetDB
 AllSetDB={}
 function UnitName() return "德鲁伊" end
-assert(I.Status().daily==0)
 local _,other=I.DB()
-other.shared=true
-assert(I.Status().daily==3,"shared history across tracked characters")
+assert(I.Status().daily==3 and #I.Status().history==3,"all visits are visible immediately on an alt")
+assert(other==cfg and other.limit==1 and other.fromEnter,"the account owns the counting rule")
 visit(dm)
 function UnitName() return "牧师" end
 AllSetDB=saved
-assert(I.Status().used==0)
-cfg.shared=true
-assert(I.Status().used==1)
+assert(I.Status().used==1 and not I.Status().inside and I.Status().remaining==0)
 assert(visit(outside,86400).daily==0,"stale sessions cannot lock another character forever")
-print("PASS: rolling windows, separate characters, scope and configurable clocks")
+print("PASS: account-wide rolling windows and configurable clocks")
 
 reset()
 local team = {kind="party",map=429,name="厄运之槌：东",group={A=true,B=true},wing="东"}
@@ -164,15 +161,55 @@ assert(I.Status().nextAt==clock+3600)
 local oldDB=AllSetDB
 function UnitName()return "猎人" end
 AllSetDB={}
-local _,options=I.DB()
-options.shared=true
-assert(not I.Correct(-1) and I.Status().used==1,"never remove another character's run")
+assert(not I.Status().canUndo and not I.Correct(-1) and I.Status().used==1,"never remove another character's run")
 I.Correct(1)
-assert(I.Status().used==2)
+assert(I.Status().used==2 and I.Status().canUndo)
 function UnitName()return "牧师" end
 AllSetDB=oldDB
-assert(I.Status().used==1)
+assert(I.Status().used==2 and I.Status().canUndo)
 print("PASS: manual corrections and other-character isolation")
+
+-- Upgrade a character during an active run. A second character has an old
+-- profile of its own, but cannot replace the account policy or resume A's run.
+do
+    reset()
+    local a={instanceGuard={lastID=8,limit=2,group={friend=true},showHUD=false,
+        sound=true,locked=true,extraWarn=true,x=0,y=-42,shared=false}}
+    local b={instanceGuard={fromEnter=true,limit=5,showHUD=true,x=18,y=10,shared=false}}
+    local members={kind="party",name=brd.name,map=brd.map,group={friend=true}}
+    AllSetDB=a
+    AllSetInstanceDB={enabled=true,nextID=9,raids={},runs={
+        {owner=I.Character(),player=I.PlayerName(),name=brd.name,map=brd.map,id=8,
+            kind="party",entered=clock-60,series=brd.name,suspended=clock-1}}}
+    assert(I.Visit(members)=="resume" and I.Status().used==1)
+    local ledger,rules,session=I.DB()
+    assert(not a.instanceGuard and session.lastID==8 and session.group.friend)
+    assert(not rules.lastID and not rules.group and not rules.shared and not rules.showHUD)
+    assert(rules.sound and rules.locked and rules.extraWarn and rules.x==0 and rules.y==-42)
+    visit(outside,10)
+    assert(I.Message("黑石深渊已被重置。")=="reset")
+    assert(I.Message("你最近进入的副本太多了。")=="blocked")
+    local recover=clock+3600
+    AllSetDB=b
+    function UnitName()return "猎人" end
+    loadTracker()
+    local state=I.Status()
+    assert(state.blocked and not state.reset and not state.inside and not state.canUndo)
+    assert(state.limit==2 and state.nextAt==recover and state.used==1 and state.remaining==1)
+    assert(visit(members,20).readyAt==recover and not I.Status().blocked)
+    assert(I.Status().series[brd.name]==2 and I.Status().inside.id==9)
+    I.Suspend()
+    AllSetDB=a
+    function UnitName()return "牧师" end
+    loadTracker()
+    assert(I.Status().reset and not I.Status().inside and I.Status().used==2)
+    assert(visit(members,1).used==3 and I.Status().inside.reason=="重置后进入")
+    assert(ledger.runs[2].suspended and not ledger.runs[2].left,"do not close another character's visit")
+    assert(I.Correct(-1) and I.Status().used==2 and I.Status().readyAt==recover)
+    assert(visit(outside,3579).used==1 and I.Status().nextAt==clock+20)
+    assert(visit(outside,20).used==0 and I.Status().daily==2)
+end
+print("PASS: migrate in progress, account limit, independent reset, suspension and cooldowns")
 
 reset()
 local events,enabled={},true
@@ -335,7 +372,7 @@ advance()
 assert(alerts[#alerts]=="wait","warn on leaving at the hourly limit")
 print("PASS: early group leave event and warning before a fresh reset")
 
--- One account ledger, separate character options and server-side lockouts.
+-- One account ledger and settings, separate character visits and raid lockouts.
 enabled=false; I.ApplyEnabled()
 AllSetDB,AllSetInstanceDB={},nil
 local first,last="晨星","白昼"
@@ -352,7 +389,7 @@ end
 zone=outside
 lockouts={raid(12),{"小队副本",34,3600,1,true,false,0,false,5,"",4,2}}
 I.ApplyEnabled()
-assert(requests==0 and #I.Raids()==0 and not next(events),"opt-in per character")
+assert(requests==0 and #I.Raids()==0 and not next(events),"disabled until account opt-in")
 enabled=true; I.ApplyEnabled(); advance()
 assert(requests==1 and #I.Raids()==1,"use current lockout on enable, also request fresh data")
 send("PLAYER_ENTERING_WORLD"); advance()
@@ -394,13 +431,12 @@ zone=outside
 lockouts={}
 enabled=true; I.ApplyEnabled(); advance()
 send("UPDATE_INSTANCE_INFO")
-assert(#I.Raids()==2 and I.Raids()[1].done==13 and not AllSetDB.instanceGuard.shared)
+assert(#I.Raids()==2 and I.Raids()[1].done==13 and I.Status().used==2 and not I.Status().inside)
 lockouts={raid(3)}
 send("UPDATE_INSTANCE_INFO")
-assert(#I.Raids()==3 and I.Status().daily==0,"same first name, different characters")
+assert(#I.Raids()==3 and I.Status().daily==2,"same first name, separate progress with shared visits")
 assert(not I.Correct(-1),"cannot undo a different character's raid")
-AllSetDB.instanceGuard.shared=true
-assert(I.Status().daily==2 and #I.Raids()==3,"shared counts do not merge raid progress")
+assert(I.Status().remaining==0 and #I.Raids()==3,"shared counts do not merge raid progress")
 lockouts={}
 send("PLAYER_LOGOUT")
 assert(#I.Raids()==3,"empty logout cache cannot erase valid lockouts")

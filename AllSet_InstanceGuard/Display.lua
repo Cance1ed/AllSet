@@ -53,7 +53,7 @@ local function tooltip(s,cfg,now)
     local tip=GameTooltip
     tip:SetOwner(I.hud,"ANCHOR_BOTTOM")
     tip:SetText("防爆本  ·  本地估算")
-    tip:AddDoubleLine(cfg.shared and "账号共享" or "当前角色",
+    tip:AddDoubleLine("全账号合计",
         ("%d / %d 次  ·  近 24 小时 %d 次"):format(s.used,s.limit,s.daily),.8,.85,.9,I.Color(s))
     tip:AddLine(cfg.fromEnter and "从进本起计算 60 分钟" or "每次出本后 60 分钟恢复",.73,.8,.87)
     tip:AddLine("小队本和团本合计，首领进度单独记录。",.73,.8,.87)
@@ -63,13 +63,13 @@ local function tooltip(s,cfg,now)
     for _,run in ipairs(s.history) do
         local expires=I.Expires(run,cfg)
         if not expires or expires>now then
-            local owner=cfg.shared and " · "..I.OwnerLabel(run) or ""
+            local owner=" · "..I.OwnerLabel(run)
             tip:AddDoubleLine(I.RunLabel(run)..owner,I.RunTime(run,cfg,now),.95,.95,.95,.95,.8,.42)
             shown=shown+1
             if shown==5 then break end
         end
     end
-    if cfg.reset then tip:AddLine("已重置，下次进入将计为新本。",1,.75,.34) end
+    if s.reset then tip:AddLine("当前角色已重置，下次进入将计为新本。",1,.75,.34) end
     tip:AddLine("左键查看记录"..(cfg.locked and "  ·  位置已锁定" or "  ·  拖动调整位置"),.6,.78,.91)
     tip:Show()
 end
@@ -145,7 +145,7 @@ end
 local function tick()
     local _,cfg=I.DB()
     local now=I.Now()
-    if snapshot.nextAt and now>=snapshot.nextAt or snapshot.blocked and now>=cfg.blockedUntil
+    if snapshot.nextAt and now>=snapshot.nextAt or snapshot.blocked and now>=snapshot.blockedUntil
         or snapshot.refreshAt and now>=snapshot.refreshAt then
         local old=snapshot.used
         I.Refresh()

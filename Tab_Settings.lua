@@ -13,7 +13,7 @@ local wardrobeOption = {
     description = "试穿外观、收藏玩家穿搭，切换种族和性别。",
 }
 local guardOption = {
-    module = "guard", name = "防爆本（全账号）", description = "估算进本次数和恢复时间，分角色记录团本进度。",
+    module = "guard", name = "防爆本（全账号）", description = "共享进本次数和恢复时间，团本进度分角色记录。",
 }
 local threatOption = {
     module = "threat", name = "屏幕中央仇恨提示",
@@ -136,7 +136,7 @@ function M.Build(page)
     UI.RegisterTitle(title, false)
     local note = UI.MakeLabel(overview, 12, 0.72, 0.78, 0.84)
     note:SetPoint("LEFT", title, "RIGHT", 16, 0)
-    note:SetText("更改自动保存。防爆本总开关全账号生效，其他选项按角色保存。")
+    note:SetText("更改自动保存。防爆本设置全账号共享，其他功能按角色保存。")
     for _, section in ipairs(sections) do
         local card = Section(section.right, section.y, section.height, section.title)
         local step = math.floor((section.height - 48) / #section.options)
