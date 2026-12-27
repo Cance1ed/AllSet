@@ -46,7 +46,12 @@ function B.Threshold(options)
     return options.threshold or (options==B.DB().levelOptions and 120 or 300)
 end
 
+function B.BagThreshold()
+    return B.Options().bagThreshold or 15*60
+end
+
 function B.Warning(row,normal)
+    if row.key=="sleepingBag" then return B.BagThreshold() end
     if row.group.short then return math.min(B.Options().shortSeconds or 20,normal) end
     return normal
 end
@@ -77,7 +82,7 @@ function B.SetChoice(key, value)
 end
 
 local function count(id)
-    local fn = C_Item and C_Item.GetItemCount or GetItemCount
+    local fn = C_Item and C_Item.GetItemCount or C_Container and C_Container.GetItemCount or GetItemCount
     return fn and fn(id,false,false) or 0
 end
 B.Count = count
@@ -561,25 +566,73 @@ local function evaluateTent(row,auras,now)
     end
 end
 
+-- A cooldown that started before the current uptime can come back as
+-- an unsigned millisecond value, even though GetTime() is in seconds.
+local clockPeriod=4294967296/1000
+local function bagTimeLeft(now,read,id,idle)
+    if not read then return nil,idle end
+    local ok,start,duration,enabled=pcall(read,id)
+    if not ok then return nil,idle end
+    if not accessible(start) then return nil,"private" end
+    if type(start)=="table" then
+        start,duration,enabled=start.startTime,start.duration,start.isEnabled
+    end
+    if not accessible(start) or not accessible(duration) or not accessible(enabled) then return nil,"private" end
+    if type(start)~="number" or type(duration)~="number" then return nil,idle end
+    if enabled==0 or enabled==false then
+        -- A disabled action is not itself a cooldown. Let a second public
+        -- source confirm an actual timer before using a zero-duration result.
+        return nil,duration==0 or idle
+    end
+    if duration<=1.5 then return 0 end
+    if start-now>clockPeriod/2 then start=start-clockPeriod end
+    if start>now+1 then return nil,idle end
+    return math.max(0,math.min(duration,start+duration-now))
+end
+
+local function bagCooldown(now)
+    local id=B.sleepingBag.id
+    local primary=C_Container and C_Container.GetItemCooldown
+    local secondary=C_Item and C_Item.GetItemCooldown
+    local left,idle=bagTimeLeft(now,primary,id)
+    if left or idle=="private" then return left end
+    if secondary and secondary~=primary then
+        left,idle=bagTimeLeft(now,secondary,id,idle)
+        if left or idle=="private" then return left end
+    end
+    if GetItemCooldown and GetItemCooldown~=primary and GetItemCooldown~=secondary then
+        left,idle=bagTimeLeft(now,GetItemCooldown,id,idle)
+        if left or idle=="private" then return left end
+    end
+    left,idle=bagTimeLeft(now,C_Spell and C_Spell.GetSpellCooldown or GetSpellCooldown,B.sleepingBag.unroll,idle)
+    return left or (idle==true and 0 or nil)
+end
+
 local function evaluateBag(row,auras,now)
     row.stacks=math.min(3,auras.bagStacks or (row.expires and 1 or 0))
     if not bagAvailable() then row.state="unavailable";return end
-    if auras.sleepEnd and row.stacks<3 then
+    if auras.sleepEnd then
         row.state,row.progressEnd="sleeping",auras.sleepEnd
         return
     end
-    if row.count==0 or (IsResting and IsResting()) then row.state="unavailable";return end
-    if row.state=="unknown" or auras.bagUnknown then row.state="unknown";return end
-    local read=(C_Container and C_Container.GetItemCooldown) or GetItemCooldown
-    if not read then row.state="unknown";return end
-    local ok,start,duration,enabled=pcall(read,row.item)
-    if not ok or not accessible(start) or not accessible(duration) or not accessible(enabled)
-        or type(start)~="number" or type(duration)~="number" then row.state="unknown";return end
-    local left=start+duration-now
-    if duration>0 and left>0 then
+    if row.count==0 then row.state="unavailable";return end
+    if IsResting and IsResting() then row.state="unavailable";row.atRest=true;return end
+    local left
+    if row.state~="unknown" and not auras.bagUnknown then left=bagCooldown(now) end
+    if not left then
+        row.state="unknown"
+        if not InCombatLockdown() and not auras.restricted then row.recheck=3 end
+        return
+    end
+    if left>0 then
         row.cooldown=left
+        if B.Options().bagCooldown then
+            row.showBagCooldown=row.stacks<3 or row.state=="soon"
+            if not row.showBagCooldown and row.remaining and row.remaining>row.warn then
+                row.recheck=row.remaining-row.warn
+            end
+        end
         row.state="cooldown"
-    elseif (enabled==0 or enabled==false) and not InCombatLockdown() then row.state="unavailable"
     elseif not row.expires then row.state="missing"
     elseif row.stacks<3 then row.state="partial" end
     -- At three stacks keep the same expiry state as other leveling buffs.
@@ -620,6 +673,11 @@ local function rememberAura(scan,id,t,stacks,instance,duration,icon,source,mine)
         if not source and mine==false then return end
     end
     scan[id]=accessible(t) and type(t)=="number" and t or 0
+    if scan.checked and B.WorldVoice and B.WorldVoice.tracked[id] and scan[id]>0
+        and accessible(duration) and type(duration)=="number" and duration>0 then
+        scan.worldStarts=scan.worldStarts or {}
+        scan.worldStarts[id]=scan[id]-duration
+    end
     if id==B.sleepingBag.auras[1] then
         if accessible(stacks) then scan.bagStacks=math.max(1,tonumber(stacks) or 1)
         else scan.bagUnknown=true end
@@ -839,7 +897,7 @@ function B.Visible(rows, combat, dead, watched)
             (not combat or dead or B.CombatBuff(r) or tracked))
         if c.always and r.state=="active" and (not combat or tracked) and not dead then show=true end
         if r.key=="sleepingBag" then
-            show=not dead and (show or r.state=="partial" or (c.always and r.state=="cooldown"))
+            show=not dead and (show or r.state=="partial" or ((c.always or r.showBagCooldown) and r.state=="cooldown"))
         elseif r.key=="tent" then
             show=not dead and show
         end
@@ -901,6 +959,9 @@ local function trackSleep(scan,now)
         return
     end
     local tracking=B.sleepingBag.tracking
+    -- The XP aura can be queryable by spell ID even when the indexed
+    -- list omits it. Resolve it before returning from the non-sleep path.
+    if not scan.restricted then byID(scan,B.sleepingBag.auras[1]) end
     if not scan[tracking[1]] and not scan[tracking[2]] and not scan.restricted then
         -- Some clients omit passive tracking auras from the indexed list.
         if not byID(scan,tracking[1]) or not scan[tracking[1]] then byID(scan,tracking[2]) end
@@ -915,16 +976,21 @@ local function trackSleep(scan,now)
             return
         end
     end
-    byID(scan,B.sleepingBag.auras[1])
     local stacks=scan.bagStacks or 0
-    if stacks>=3 or scan.bagUnknown then B.ResetSleep();return end
+    if scan.bagUnknown then B.ResetSleep();return end
+    if stacks>=3 then
+        -- Resting again near expiry refreshes the timer at three stacks.
+        -- As soon as the refreshed aura is reported, stop counting.
+        local expiry=scan[B.sleepingBag.auras[1]]
+        if not expiry or expiry<=now or expiry-now>B.BagThreshold() then B.ResetSleep();return end
+    end
     if not sleep or sleep.stacks~=stacks or (sleep.instance and scan.sleepInstance and sleep.instance~=scan.sleepInstance) then
         sleep={stacks=stacks,ends=now+60}
     end
     unrolled=nil
     sleep.instance=scan.sleepInstance or sleep.instance
     sleep.fallback=not tracked
-    scan.sleepEnd=sleep.ends
+    if sleep.ends>now then scan.sleepEnd=sleep.ends end
 end
 
 local function storeEnchant(hand,active,id,ms,now)

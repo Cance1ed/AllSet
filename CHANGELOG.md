@@ -1,3 +1,23 @@
+# All Set 2.5.26
+
+## 中文
+
+- 新增「增益管理 → 练级语音」，默认关闭，按角色保存。输入 /prep voice 可直接进入。可试听可爱、御姐、男侍、霸总四种中文音色，共 24 条提示。
+- 屠龙者的咆哮、酋长的祝福和暴风城的力量可分别设置获得与临期播报，默认提前 5 分钟提醒。登录和重载不补报已有增益，多条提示依次播放。
+- 暴风城的力量首次获得时正常播报。再次刷新前剩余不足 45 分钟才会再报，临期提醒始终按最新到期时间计算。
+- 舒适的睡袋满 3 层后默认提前 15 分钟提醒，可单独调整。其他练级增益仍默认提前 2 分钟。修复重启后冷却时间异常、过图后漏提醒的问题，增加冷却倒计时选项。
+
+适用于魔兽世界无限服 1.60.1。语音随包安装，无需额外语音插件。
+
+## English
+
+- Added optional leveling voice alerts under Buff Manager. Use /prep voice to preview four Mandarin voices and 24 clips. Automatic speech is off by default and saved per character.
+- Configure gain and expiration alerts separately for Rallying Cry of the Dragonslayer, Warchief's Blessing and Might of Stormwind. The default warning is five minutes. Alerts play in sequence and existing buffs stay silent on login or UI reload.
+- Might of Stormwind announces the first gain. Refreshes only play a gain alert when less than 45 minutes remained beforehand. Expiration warnings always follow the latest timer.
+- At three stacks, Cozy Sleeping Bag now has a separate 15-minute warning. Other leveling buffs keep their two-minute default. Fixed cooldown timing after restart and missing reminders after zone changes. Added an optional cooldown countdown.
+
+For WoW Forever 1.60.1. All voice clips are bundled. No additional voice addon is required.
+
 # All Set 2.5.25
 
 ## 中文

@@ -112,7 +112,21 @@ function B.Menu(owner,r)
     local function option(label,sub,value,selected)
         options[#options+1]={text=label,sub=sub,checked=selected,onClick=function() B.SetChoice(r.key,value) end}
     end
-    option("跟随推荐","清除本项手动设置",nil,not r.manual)
+    if r.key=="sleepingBag" then
+        local settings=B.Options()
+        if not r.enabled then option("开启睡袋提醒","未满 3 层时优先提醒",nil,false) end
+        for _,minutes in ipairs({1,2,5,10,15,20,30}) do
+            options[#options+1]={text=("满层提前 %d 分钟"):format(minutes)..(minutes==15 and "（默认）" or ""),
+                checked=B.BagThreshold()==minutes*60,onClick=function()
+                    if InCombatLockdown() or B.Mode()~="level" then return end
+                    settings.bagThreshold=minutes*60
+                    B.Invalidate()
+                    if not B.running and B.RefreshSettings then B.RefreshSettings() end
+                end}
+        end
+    else
+        option("跟随推荐","清除本项手动设置",nil,not r.manual)
+    end
     for _,carried in ipairs({true,false}) do
         for _,id in ipairs(r.items or {}) do
             local n=B.Count(id)
@@ -193,7 +207,15 @@ function B.Tip(cell,r,settings)
         if def then t:AddLine(def.desc or def.fallbackDesc or "",.9,.92,.97,true) end
         if r.key=="sleepingBag" then
             t:AddLine(("经验增益 %d/3 层 · 每休息 1 分钟增加 1 层"):format(r.stacks),1,.87,.56,true)
-            if r.cooldown then t:AddLine("睡袋冷却 "..B.Time(r.cooldown),.68,.8,1) end
+            t:AddLine(("满层后提前 %d 分钟提醒 · 仅影响睡袋"):format(B.BagThreshold()/60),.7,.83,.94,true)
+            if r.cooldown then
+                t:AddLine("睡袋冷却 "..B.Time(r.cooldown).." · 冷却结束后重新检查",.68,.8,1,true)
+                if settings and not B.Options().bagCooldown and not B.Options().always then
+                    t:AddLine("可在「提醒规则」中开启「睡袋冷却时保留提醒」。",.7,.83,.94,true)
+                end
+            elseif r.atRest then
+                t:AddLine("休息区暂不提醒，离开后重新检查。",.7,.83,.94,true)
+            end
             t:AddLine("仅在未满级、非休息区的野外提醒。",.75,.81,.9,true)
         end
         if r.requested and r.requested~=r.item then
@@ -209,7 +231,8 @@ function B.Tip(cell,r,settings)
         end
     end
     if r.progressEnd then
-        t:AddLine((r.state=="sleeping" and "距离下一层 " or "距离饱食 ")..progressText(r.progressEnd),.54,1,.84)
+        local prefix=r.state=="sleeping" and (r.stacks==3 and "预计刷新 " or "距离下一层 ") or "距离饱食 "
+        t:AddLine(prefix..progressText(r.progressEnd),.54,1,.84)
     elseif r.state=="missing" then t:AddLine("尚未获得此增益",1,.65,.32)
     elseif r.remaining then t:AddLine("剩余 "..B.Time(r.remaining),1,.83,.4) end
     if r.group.team and not InCombatLockdown() then
@@ -388,7 +411,7 @@ local function paint(cell,r,cfg)
     cell.timer:SetText(r.state=="unknown" and "?" or r.progressEnd and progressText(r.progressEnd) or B.Time(r.cooldown or r.remaining))
     cell.timer:SetTextColor(1,soon and .78 or 1,soon and .23 or 1)
     cell.hand:SetText(r.slot==16 and "主" or r.slot==17 and "副" or "")
-    local caption=r.state=="camping" and "休息中" or r.key=="sleepingBag" and "睡袋" or r.state=="eating" and "进食" or r.label
+    local caption=r.state=="camping" and "休息中" or r.key=="sleepingBag" and (r.state=="sleeping" and r.stacks==3 and "刷新中" or "睡袋") or r.state=="eating" and "进食" or r.label
     cell.caption:SetText(cfg.labels and caption or "")
     if r.missingCount then
         cell.stock:SetText(r.missingCount)

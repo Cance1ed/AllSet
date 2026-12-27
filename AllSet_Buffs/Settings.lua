@@ -2,6 +2,7 @@ local _,B=...
 local G,UI=AllSetCore,AllSetCore.UI
 local P=B.Blessings
 local D=B.Debuffs
+local V=B.WorldVoice
 local panel,c,tab,page
 local tabs={"已追踪","消耗品","武器","职业","团队","战斗","自定义","更多"}
 local pageSize=7
@@ -152,6 +153,11 @@ local function status(r)
         end
     end
     if r.state=="cooldown" then return "冷却 "..B.Time(r.cooldown) end
+    if r.key=="sleepingBag" then
+        if r.atRest then return "休息区暂停" end
+        if r.state=="missing" then return "|cffffcf64可使用|r" end
+        if r.state=="active" then return "|cff60e4b4已满层|r" end
+    end
     if r.state=="partial" then return "|cffffcf64待叠层|r" end
     if r.state=="unavailable" then return r.count==0 and "未携带" or "仅野外" end
     if r.state=="quick" then return r.count>0 and "Alt 快捷" or "|cffec967b缺货|r" end
@@ -179,6 +185,9 @@ local function ruleMenu(owner)
     end
     setting("teamGaps","队友缺少我的增益时提醒","脱战后，点击为范围内的队友补齐",true)
     setting("groupCast","多人待补时使用群体法术","需开启队友提醒，可能消耗施法材料",false)
+    if B.Mode()=="level" and B.Level()<60 then
+        setting("bagCooldown","睡袋冷却时保留提醒","缺层或临期时显示只读冷却倒计时",false)
+    end
     if select(2,UnitClass("player"))=="DRUID" then
         setting("thornsTank","优先给坦克补荆棘术","队伍有坦克时，提示为坦克施放",false)
     end
@@ -291,13 +300,14 @@ end
 
 function B.SelectSection(key)
     if not panel or (key=="blessings" and not P.IsPaladin()) then return false end
-    local section=key=="debuffs" and D or key=="blessings" and P or nil
+    local section=key=="debuffs" and D or key=="blessings" and P or key=="voice" and V or nil
     UI.HideDropdown()
     c.spell:ClearFocus()
     c.item:ClearFocus()
     if section and not section.panel then section.BuildSettings(panel,label,button,protect) end
     if P.panel then P.panel:SetShown(section==P) end
     if D.panel then D.panel:SetShown(section==D) end
+    if V.panel then V.panel:SetShown(section==V) end
     c.left:SetShown(not section)
     c.right:SetShown(not section)
     B.RefreshSettings()
@@ -320,7 +330,7 @@ function B.BuildPage(parent)
     bar:SetPoint("TOPLEFT",0,0)
     bar:SetPoint("TOPRIGHT",0,0)
     bar:SetHeight(39)
-    for i,entry in ipairs({{"personal","个人增益"},{"debuffs","目标减益"},{"blessings","祝福分配"}}) do
+    for i,entry in ipairs({{"personal","个人增益"},{"debuffs","目标减益"},{"voice","练级语音"},{"blessings","祝福分配"}}) do
         local key=entry[1]
         c[key]=button(bar,8+(i-1)*96,7,92,entry[2],function() B.SelectSection(key) end)
     end
@@ -399,19 +409,28 @@ function B.RefreshSettings()
     c.blessings:SetShown(paladin)
     local debuffs=D.panel and D.panel:IsShown()
     local assignments=P.panel and P.panel:IsShown()
-    c.personal:SetKind((not assignments and not debuffs) and "primary" or "subtle")
+    local voice=V.panel and V.panel:IsShown()
+    c.personal:SetKind((not assignments and not debuffs and not voice) and "primary" or "subtle")
+    c.voice:SetKind(voice and "primary" or "subtle")
     c.debuffs:SetKind(debuffs and "primary" or "subtle")
     c.blessings:SetKind(assignments and "primary" or "subtle")
-    local last=paladin and c.blessings or c.debuffs
+    local last=paladin and c.blessings or c.voice
     c.modes.auto:SetPoint("TOPLEFT",last,"TOPRIGHT",14,0)
     c.modes.level:SetPoint("TOPLEFT",c.modes.auto,"TOPRIGHT",4,0)
     c.modes.raid:SetPoint("TOPLEFT",c.modes.level,"TOPRIGHT",4,0)
-    c.note:SetPoint("TOPLEFT",debuffs and last or c.modes.raid,"TOPRIGHT",12,-7)
+    c.note:SetPoint("TOPLEFT",(debuffs or voice) and last or c.modes.raid,"TOPRIGHT",12,-7)
     for key,b in pairs(c.modes) do
-        b:SetShown(not debuffs)
+        b:SetShown(not debuffs and not voice)
         b:SetKind((cfg.mode or "auto")==key and "primary" or "subtle")
     end
     c.enabled:SetChecked(G.IsModuleEnabled("buffs"),false)
+    if voice then
+        c.note:SetText(not G.IsModuleEnabled("buffs") and "可试听 · 右侧开启增益管理后生效"
+            or not V.Selected() and "播报已关闭 · 可试听"
+            or V.Eligible() and "练级语音已开启" or "当前不在练级场景 · 可试听")
+        V.RefreshSettings()
+        return
+    end
     if debuffs then
         c.note:SetText(not G.IsModuleEnabled("buffs") and "预览模式 · 右侧开启后生效"
             or InCombatLockdown() and "脱战后可修改设置" or "同组效果共享一格 · 包含队友施加的减益")
@@ -469,7 +488,7 @@ function B.RefreshSettings()
     c.hint:SetText(tab=="战斗" and "有库存时加入战斗 Alt 栏，实际可用性和冷却以游戏为准。"
         or tab=="团队" and "悬停查看覆盖人数。提醒规则可调整队友补齐和群体施法。"
         or tab=="更多" and "按需开启。悬停查看条件，标为「仅提示」的项目不会施法。"
-        or levelMode and ("野外睡袋未满 3 层或剩余 %d 分钟时提醒。睡觉、进食时显示倒计时。"):format(c.threshold.current)
+        or levelMode and ("野外睡袋未满 3 层时提醒，满层提前 %d 分钟。点睡袋旁的「设置」调整。"):format(B.BagThreshold()/60)
         or "修改只影响本套餐的提醒，背包缺货时优先使用同类替代品。")
     c.foot:SetText(tab=="自定义" and "填写生效后的增益 ID，物品 ID 留空可仅追踪。" or "左键使用 · 右键换选 · 中键暂时忽略至重载")
     for i,b in ipairs(c.tabs) do b:SetKind(tab==tabs[i] and "primary" or "subtle") end

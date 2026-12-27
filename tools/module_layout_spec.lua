@@ -156,6 +156,50 @@ local function run(mask, coldStart)
             local personal=assert(B.panel.controls.personal)
             assert(personal.label.text=="个人增益" and personal._kind=="primary")
             assert(not B.panel.controls.blessings:IsShown())
+            do
+                local original=PlaySoundFile
+                local audio={}
+                PlaySoundFile=function(path,channel)
+                    audio[#audio+1]={path,channel}
+                    return true,#audio
+                end
+                local function click(b) b.scripts.OnClick(b,"LeftButton") end
+                local tab=assert(B.panel.controls.voice,"leveling voice tab")
+                click(tab)
+                local V=B.WorldVoice
+                local vc=V.panel.controls
+                assert(V.panel:IsShown() and tab._kind=="primary" and not B.panel.controls.left:IsShown())
+                assert(vc.sweet._kind=="primary" and vc.minutes.label.text=="提前 5 分钟")
+                assert(not vc.enabled._checked,"the voice switch starts off")
+                for _,voice in ipairs(V.voices) do
+                    click(vc[voice.key])
+                    assert(V.Voice()==voice.key)
+                    for _,id in ipairs({"dragon","chief","storm"}) do
+                        for _,event in ipairs({"gain","warn"}) do
+                            local name=id.."_"..event
+                            click(vc[name].sample)
+                            local sound=audio[#audio]
+                            assert(sound[1]:find(voice.key.."_"..name..".ogg",1,true) and sound[2]=="Master")
+                        end
+                    end
+                end
+                assert(#audio==24 and not AllSetDB.buffManagerEnabled,"audition without enabling")
+                assert(not vc.enabled._checked and V.Config().enabled==nil,"previews do not opt in")
+                click(vc.enabled)
+                assert(vc.enabled._checked and V.Config().enabled==true)
+                click(vc.enabled)
+                assert(not vc.enabled._checked and V.Config().enabled==false)
+                click(vc.dragon_gain.switch)
+                assert(not vc.dragon_gain.switch._checked and vc.dragon_warn.switch._checked)
+                click(vc.dragon_gain.switch)
+                click(vc.sweet)
+                click(personal)
+                assert(not V.panel:IsShown() and B.panel.controls.left:IsShown())
+                SlashCmdList.ALLSET("voice")
+                assert(V.panel:IsShown())
+                click(personal)
+                PlaySoundFile=original
+            end
             local open=assert(B.panel.controls.debuffs,"missing target debuff settings")
             open.scripts.OnClick(open)
             local page=assert(B.Debuffs.panel)
@@ -445,6 +489,58 @@ local function run(mask, coldStart)
             assert(controls.preview.cells[2].timer.text=="2m","preview matches the leveling threshold")
             assert(controls.title.text:find("练级") and main.cells[1].attrs.item1=="item:211527")
             assert(main.cells[1].stock.text=="0/3" and not deck.cells[1].attrs.item1)
+            do
+                local oldAura,menu,entries=C_UnitAuras.GetAuraDataByIndex,G.UI.ShowDropdown
+                local left=240
+                C_UnitAuras.GetAuraDataByIndex=function(unit,i,filter)
+                    if unit=="player" and i==1 and filter=="HELPFUL" then
+                        return {spellId=429959,applications=3,expirationTime=GetTime()+left}
+                    end
+                end
+                B.Invalidate()
+                local cell=main.cells[1]
+                assert(cell:IsShown() and cell.stock.text=="3/3" and cell.timer.text=="4m")
+                assert(cell.attrs.type1=="item" and cell.attrs.item1=="item:211527")
+                assert(controls.hint.text:find("15 分钟"))
+                G.UI.ShowDropdown=function(_,list) entries=list end
+                controls.rows[1].change.scripts.OnClick(controls.rows[1].change)
+                G.UI.ShowDropdown=menu
+                assert(entries[5].checked and entries[5].text:find("15 分钟"))
+                entries[2].onClick()
+                assert(not cell:IsShown() and B.Options().bagThreshold==120)
+                entries[5].onClick()
+                assert(cell:IsShown() and controls.threshold.label.text=="2 分钟")
+                left=780;B.Invalidate()
+                assert(cell:IsShown() and cell.timer.text=="13m")
+                left=901;B.Invalidate()
+                assert(not cell:IsShown(),"hide above the sleeping bag threshold")
+                B.Options().bagThreshold=nil
+                C_UnitAuras.GetAuraDataByIndex=oldAura
+                B.Invalidate()
+            end
+            do
+                local menu,entries=G.UI.ShowDropdown
+                G.UI.ShowDropdown=function(_,list) entries=list end
+                controls.rules.scripts.OnClick(controls.rules)
+                G.UI.ShowDropdown=menu
+                local cdOption
+                for _,e in ipairs(entries) do
+                    if e.text:find("睡袋冷却") then cdOption=e end
+                end
+                assert(cdOption and not cdOption.checked,"cooldown visibility is opt-in and separate from Always")
+                local began=GetTime()
+                C_Container.GetItemCooldown=function()return began,600,1 end
+                B.Invalidate()
+                assert(not main.cells[1]:IsShown(),"real cooldown is hidden by default")
+                cdOption.onClick()
+                assert(main.cells[1]:IsShown() and main.cells[1].stock.text=="0/3")
+                assert(main.cells[1].timer.text=="10m" and not main.cells[1].attrs.type1)
+                assert(not B.Options().always and not B.DB().bagCooldown)
+                C_Container.GetItemCooldown=function()return 0,0,1 end
+                B.Invalidate()
+                assert(main.cells[1].attrs.item1=="item:211527")
+                B.Options().bagCooldown=nil
+            end
             do
                 local oldRegion,oldXP,oldRest,oldHas=GetCurrentRegion,UnitXPMax,GetXPExhaustion,PlayerHasToy
                 local rested,owner=1200,false

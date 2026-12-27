@@ -2324,6 +2324,8 @@ SlashCmdList.ALLSET = function(msg)
         G.PrintVersion()
     elseif cmd == "threat" or cmd == "仇恨" then
         G.Tabs.settings.OpenThreat()
+    elseif cmd == "voice" or cmd == "练级语音" then
+        G.OpenBuffPage("voice")
     elseif cmd == "debuff" or cmd == "debuffs" or cmd == "减益" then
         G.OpenBuffPage("debuffs")
     elseif cmd == "bless" or cmd == "祝福" then

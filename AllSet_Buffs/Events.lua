@@ -1,6 +1,7 @@
 local addon,B=...
 local G=AllSetCore
 local P=B.Blessings
+local V=B.WorldVoice
 local listener=CreateFrame("Frame")
 local timer,queued,dirty,plan,watched=nil,nil,true,nil,{}
 B.muted={}
@@ -9,16 +10,31 @@ local function cancel()
     if timer then timer:Cancel();timer=nil end
 end
 
-local enteredCombat
+local enteredCombat,voiceOnly
 local talentEvents={ACTIVE_TALENT_GROUP_CHANGED=true,PLAYER_SPECIALIZATION_CHANGED=true,
     PLAYER_TALENT_UPDATE=true,TRAIT_CONFIG_UPDATED=true,TRAIT_CONFIG_CREATED=true,CHARACTER_POINTS_CHANGED=true}
 local function refresh()
     cancel()
-    if not B.running then return end
+    if not B.running then
+        if voiceOnly then
+            local delay=V.Update(V.Eligible() and B.ReadAuras("player") or {},GetTime())
+            if delay and C_Timer and C_Timer.NewTimer then
+                timer=C_Timer.NewTimer(math.max(.2,delay+.05),refresh)
+            end
+            if V.panel and V.panel:IsVisible() then V.RefreshSettings() end
+        end
+        return
+    end
     local combat=enteredCombat or InCombatLockdown()
     local dead=UnitIsDeadOrGhost("player")
     local mode=B.Mode()
     if mode~=B.activeMode then dirty=true end
+    if not dirty and not combat and mode=="level" and B.Level()<60 then
+        -- Login/zone transitions may produce a cooldown event before a
+        -- normal bag event. Only rebuild the plan when ownership changed.
+        local bag=B.catalog and B.catalog[1]
+        if bag and bag.key=="sleepingBag" and (bag.count>0)~=(B.Count(bag.item)>0) then dirty=true end
+    end
     if dirty and not combat then
         if B.activeMode~=mode then watched={} end
         B.activeMode=mode
@@ -41,12 +57,12 @@ local function refresh()
     local a,hands=B.Snapshot(now)
     local all=B.Evaluate(plan,a,hands,now)
     if not combat then watched={} end
-    local delay
+    local delay=V and V.Update(a,now)
     local cfg=B.Options()
     local threshold=B.Threshold(cfg)
     if P and not combat then
         P.last=B.DB().bar~=false and not dead and P.Enabled() and P.Survey() or nil
-        if P.last and #P.last.members>1 then delay=2 end
+        if P.last and #P.last.members>1 then delay=math.min(delay or 2,2) end
         if P.last then
             for _,member in ipairs(P.last.members) do
                 if member.remaining then
@@ -68,7 +84,7 @@ local function refresh()
             if wait>0 then delay=math.min(delay or wait,wait) end
         elseif left then
             local wait=left-(r.cooldown and 0 or r.warn or threshold)
-            if wait<=0 or cfg.always then
+            if wait<=0 or cfg.always or r.showBagCooldown then
                 wait=left<=60 and 1 or math.min(wait>0 and wait or 60,(left-0.01)%60+0.02)
             end
             delay=math.min(delay or wait,wait)
@@ -87,7 +103,7 @@ local function refresh()
 end
 
 local function queue()
-    if queued or not B.running then return end
+    if queued or not (B.running or voiceOnly) then return end
     if not C_Timer or not C_Timer.After then refresh();return end
     queued=true
     C_Timer.After(.18,function() queued=nil; refresh() end)
@@ -102,8 +118,8 @@ end
 function B.Invalidate()
     dirty=true
     if P then P.Clear() end
-    if B.running then refresh()
-    elseif B.panel and B.panel:IsVisible() then B.RefreshSettings() end
+    if B.running or voiceOnly then refresh() end
+    if not B.running and B.panel and B.panel:IsVisible() then B.RefreshSettings() end
 end
 
 function B.RefreshBlessingsSoon()
@@ -133,6 +149,7 @@ listener:SetScript("OnEvent",function(_,event,unit,_,spell)
         if not InCombatLockdown() then B.CheckMealStock() else B.ClearMealStock() end
     end
     if event=="PLAYER_ENTERING_WORLD" or event=="ZONE_CHANGED_NEW_AREA" or event=="PLAYER_DEAD" then
+        if V and event~="ZONE_CHANGED_NEW_AREA" then V.Reset() end
         B.ResetSleep()
         B.ResetMeal()
         B.ClearMealStock()
@@ -183,9 +200,11 @@ end)
 
 function B.ApplyEnabled()
     enteredCombat=nil
+    if V then V.Reset() end
     G.ApplyBuffMinutes()
     local cfg=B.DB()
     B.running=G.IsModuleEnabled("buffs") and (cfg.bar~=false or cfg.combatAlerts~=false)
+    voiceOnly=not B.running and V and V.Enabled() and B.Level()<60
     listener:UnregisterAllEvents()
     dirty=true
     if B.Debuffs then B.Debuffs.Apply() end
@@ -200,6 +219,15 @@ function B.ApplyEnabled()
         B.raidPack=nil
         B.activeMode=nil
         B.HideBars()
+        if voiceOnly then
+            listener:RegisterUnitEvent("UNIT_AURA","player")
+            for _,event in ipairs({"PLAYER_ENTERING_WORLD","ZONE_CHANGED_NEW_AREA","PLAYER_LEVEL_UP",
+                "PLAYER_DEAD","PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_REGEN_ENABLED"}) do
+                listener:RegisterEvent(event)
+            end
+            pcall(listener.RegisterEvent,listener,"ADDON_RESTRICTION_STATE_CHANGED")
+            refresh()
+        end
         return
     end
     if cfg.combatAlerts~=false and not AuraContainerInbound and C_AddOns and C_AddOns.LoadAddOn

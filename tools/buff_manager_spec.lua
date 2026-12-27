@@ -271,11 +271,25 @@ assert(bag and bag.item==211527 and bag.stacks==0 and bag.state=="missing")
 assert(B.Bind(button,bag) and attributes.item1=="item:211527")
 assert(bagState(2,5300).stacks==2 and not bagState(3,5300))
 B.Options().threshold=nil
-assert(not bagState(3,780) and not bagState(3,121),"a full sleeping bag follows leveling reminders")
-assert(bagState(3,120).state=="soon","two minute sleep warning")
+assert(not bagState(3,901),"a full bag above 15 minutes stays hidden")
+assert(bagState(3,900) and bagState(3,780).state=="soon","sleeping bag needs its own 15-minute warning")
+local four=assert(bagState(3,240),"three stacks and four minutes left")
+assert(four.stacks==3 and four.remaining==240 and four.state=="soon")
+assert(B.Bind(button,four) and attributes.item1=="item:211527")
+B.Options().bagThreshold=120
+assert(not bagState(3,121) and bagState(3,120).state=="soon")
+B.Options().bagThreshold=nil
 cdStart,cdLength=now-100,3600
 local sleeping,cooling=bagState(1,6000)
 assert(not sleeping and cooling.cooldown==3500)
+B.Options().bagCooldown=true
+local partialCooling=assert(bagState(1,10800))
+assert(partialCooling.cooldown==3500 and partialCooling.stacks==1)
+B.Bind(button,partialCooling)
+assert(not attributes.type1 and not attributes.item1,"cooldown is display only")
+assert(not bagState(3,10800),"cooldown preference should not resurrect healthy full stacks")
+assert(bagState(3,120).state=="cooldown")
+B.Options().bagCooldown=nil
 cdStart,cdLength=0,0
 resting=true;assert(not bagState())
 resting=false
@@ -312,7 +326,8 @@ local leveling=read()
 assert(row(read({[1250971]=now+121}),"power").state=="active")
 assert(row(read({[1250971]=now+120}),"power").state=="soon")
 B.Options().threshold=60
-assert(not bagState(3,120) and row(read({[1250971]=now+120}),"power").state=="active")
+assert(bagState(3,120) and row(read({[1250971]=now+120}),"power").state=="active",
+    "ordinary leveling threshold changes must not shorten the sleep warning")
 B.Options().threshold=nil
 assert(row(leveling,"food").item==21072 and row(leveling,"power").item==250342)
 level=29;assert(row(read(),"food").item==21072,"Sagefish Delight requires level 30")
@@ -467,6 +482,108 @@ assert(events.BAG_UPDATE_COOLDOWN and events.PLAYER_UPDATE_RESTING and events.ZO
 assert(wake and wake.delay>=30 and wake.delay<31 and not row(shown,"sleepingBag"))
 now=now+31;wake.run()
 assert(row(shown,"sleepingBag"))
+-- A cooldown started before a system restart can have an unsigned
+-- millisecond timestamp near the end of the 32-bit clock.
+do
+    local wrap=4294967296/1000
+    cdStart,cdLength=now-3550+wrap,3600
+    trigger("BAG_UPDATE_COOLDOWN")
+    assert(not row(shown,"sleepingBag") and wake.delay>=50 and wake.delay<51,
+        "wrapped cooldown must wake in 50 seconds, not 49 days")
+    now=now+wake.delay
+    wake.run()
+    assert(row(shown,"sleepingBag"),"the bag is ready after the wrapped cooldown")
+    cdStart,cdLength=now-4200+wrap,3600
+    trigger("BAG_UPDATE_COOLDOWN")
+    assert(row(shown,"sleepingBag"),"a stale wrapped start cannot hide a ready bag")
+    cdStart,cdLength=now,1.5
+    trigger("BAG_UPDATE_COOLDOWN")
+    assert(row(shown,"sleepingBag"),"casting another spell does not put the bag on cooldown")
+    cdStart,cdLength=0,0
+end
+do
+    local original,other,spell=C_Container.GetItemCooldown,C_Item.GetItemCooldown,C_Spell
+    C_Container.GetItemCooldown=nil
+    C_Item.GetItemCooldown=function(id)
+        assert(id==211527)
+        return {startTime=0,duration=0,isEnabled=true}
+    end
+    trigger("BAG_UPDATE_COOLDOWN")
+    assert(row(shown,"sleepingBag"),"bag can use the item API with a structured result")
+    C_Container.GetItemCooldown=function()return 0,0,0 end
+    trigger("BAG_UPDATE_COOLDOWN")
+    assert(row(shown,"sleepingBag"),"a transient disabled result may be resolved by the item API")
+    C_Item.GetItemCooldown=nil
+    C_Spell={GetSpellCooldown=function(id)
+        assert(id==429961)
+        return {startTime=now-120,duration=300,isEnabled=true}
+    end}
+    trigger("BAG_UPDATE_COOLDOWN")
+    assert(not row(shown,"sleepingBag") and row(watch,"sleepingBag").cooldown==180)
+    C_Spell=nil
+    trigger("BAG_UPDATE_COOLDOWN")
+    assert(row(shown,"sleepingBag"),"zero duration and no cooldown must not suppress the reminder")
+    local oldSecret=issecretvalue
+    local private={}
+    function issecretvalue(x) return rawequal(x,private) end
+    C_Container.GetItemCooldown=function() return private,0,0 end
+    C_Item.GetItemCooldown=function() return 0,0,1 end
+    trigger("BAG_UPDATE_COOLDOWN")
+    assert(not row(shown,"sleepingBag") and row(watch,"sleepingBag").state=="unknown")
+    issecretvalue=oldSecret
+    C_Item.GetItemCooldown=nil
+    C_Container.GetItemCooldown=function() return nil end
+    wake=nil
+    trigger("BAG_UPDATE_COOLDOWN")
+    assert(wake and wake.delay<=5 and not row(shown,"sleepingBag"),"recover without another bag event")
+    C_Container.GetItemCooldown,C_Item.GetItemCooldown,C_Spell=original,other,spell
+    wake.run()
+    assert(row(shown,"sleepingBag"))
+end
+do
+    local get=C_UnitAuras.GetAuraDataByIndex
+    local expiration=now+930
+    C_UnitAuras.GetAuraDataByIndex=function(_,i)
+        if i==1 then return {spellId=429959,expirationTime=expiration,applications=3} end
+    end
+    B.Options().bagCooldown=true
+    cdStart,cdLength=now,600
+    trigger("UNIT_AURA","player")
+    assert(not row(shown,"sleepingBag") and wake.delay>=30 and wake.delay<31,
+        "wake when the buff becomes due even if the bag will still be on cooldown")
+    now=now+wake.delay;wake.run()
+    assert(row(shown,"sleepingBag").cooldown>569)
+    C_UnitAuras.GetAuraDataByIndex=get
+    cdStart,cdLength=0,0
+    B.Options().bagCooldown=nil
+end
+do
+    -- Loading screens may publish the inventory after the initial plan.
+    carried[211527]=nil
+    trigger("PLAYER_ENTERING_WORLD")
+    assert(not row(shown,"sleepingBag"))
+    carried[211527]=1
+    trigger("BAG_UPDATE_COOLDOWN")
+    assert(row(shown,"sleepingBag"),"refresh the bag after a late inventory update")
+    local read=C_UnitAuras.GetPlayerAuraBySpellID
+    local stacks=3
+    C_UnitAuras.GetPlayerAuraBySpellID=function(id)
+        if id==429959 then return {spellId=id,applications=stacks,expirationTime=now+10800} end
+    end
+    trigger("UNIT_AURA","player")
+    assert(not row(shown,"sleepingBag") and row(watch,"sleepingBag").stacks==3,
+        "public XP aura missing from indexed scan must still count")
+    stacks=2
+    trigger("UNIT_AURA","player")
+    local partial=assert(row(shown,"sleepingBag"),"a long buff timer does not mean full stacks")
+    assert(partial.stacks==2 and partial.state=="partial")
+    B.SetChoice("sleepingBag",false)
+    trigger("BAG_UPDATE_COOLDOWN")
+    assert(not row(shown,"sleepingBag"))
+    B.SetChoice("sleepingBag",nil)
+    C_UnitAuras.GetPlayerAuraBySpellID=read
+    trigger("UNIT_AURA","player")
+end
 -- Lying down makes the player rested and starts the item cooldown. The
 -- countdown is for the next stack, not that cooldown or the two-hour aura.
 resting=true
@@ -496,6 +613,16 @@ sleep={spellId=1331671,auraInstanceID=92,expirationTime=0}
 xp.applications=2;progress(60,2)
 xp.applications=3;trigger("UNIT_AURA","player")
 assert(not row(shown,"sleepingBag"),"no fourth stack")
+-- Starting a new rest at 3/3 and four minutes remaining should time a
+-- refresh, not invent a fourth stack or enable a second use.
+sleep=nil
+xp.expirationTime=now+240
+resting=false;trigger("PLAYER_UPDATE_RESTING")
+sleep={spellId=1331671,auraInstanceID=93,expirationTime=0}
+resting=true;trigger("PLAYER_UPDATE_RESTING")
+now=now+6;progress(54,3)
+xp.expirationTime=now+7200;trigger("UNIT_AURA","player")
+assert(not row(shown,"sleepingBag"),"a completed full-stack refresh ends the timer")
 sleep,xp=nil,nil
 local public=C_UnitAuras.GetPlayerAuraBySpellID
 C_UnitAuras.GetPlayerAuraBySpellID=function(id)
@@ -524,12 +651,12 @@ fight=true;cdEnabled=0
 trigger("PLAYER_REGEN_DISABLED")
 assert(row(shown,"sleepingBag") and row(shown,"sleepingBag").stacks==0,"in-combat usability cannot hide the 0/3 reminder")
 fight=false;cdEnabled=1;trigger("PLAYER_REGEN_ENABLED")
-local expiresAt=now+780
+local expiresAt=now+1560
 C_UnitAuras.GetAuraDataByIndex=function(_,i)
     if i==1 then return {spellId=429959,applications=3,expirationTime=expiresAt} end
 end
 trigger("UNIT_AURA","player")
-assert(not row(shown,"sleepingBag") and wake.delay>=660 and wake.delay<661,"wake at two minutes left")
+assert(not row(shown,"sleepingBag") and wake.delay>=660 and wake.delay<661,"wake at fifteen minutes left")
 now=now+wake.delay;wake.run()
 assert(row(shown,"sleepingBag").state=="soon")
 -- Sagefish Delight (21217): the visible fork is the 24 s Food effect

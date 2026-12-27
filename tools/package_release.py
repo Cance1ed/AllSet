@@ -81,6 +81,17 @@ def collect(root):
             raise ValueError(f"{addon}.toc: only AllSet may declare saved variables")
         files.update(entries)
 
+    # WoW loads audio by path, so it is not listed as Lua in the TOC.
+    # Include the exact runtime set and fail preflight on any missing take.
+    for voice in ("sweet", "lady", "valet", "boss"):
+        for buff in ("dragon", "chief", "storm"):
+            for event in ("gain", "warn"):
+                name = f"AllSet_Buffs/Voices/{voice}_{buff}_{event}.ogg"
+                clip = read_file(root, name)
+                if not clip.startswith(b"OggS") or b"vorbis" not in clip[:100]:
+                    raise ValueError(f"Invalid world buff audio: {name}")
+                files[name] = clip
+
     for doc in ("LICENSE", "CHANGELOG.md", "WARDROBE.md", "MIGRATION.md"):
         files[f"{CORE}/{doc}"] = read_file(root, doc)
     return version, files
