@@ -36,6 +36,77 @@ local function update()
     if B.running then B.Invalidate() end
 end
 
+-- Only an explicit settings action starts placement. Login, profile changes
+-- and combat refreshes also call ApplyEnabled and must never open a guide.
+local function needsPosition(cfg)
+    return not cfg.positioned and cfg.x==nil and cfg.y==nil
+end
+
+function B.UpdatePositionButton(btn,cfg,active)
+    local ready=active and not InCombatLockdown()
+    btn:SetEnabled(ready)
+    btn:SetKind(ready and needsPosition(cfg) and "primary" or "default")
+end
+
+local function positionGuide()
+    if B.positionGuide then return B.positionGuide end
+    local guide=UI.MakeGlassCard(UIParent,.98)
+    guide:SetFrameStrata("DIALOG")
+    guide:SetSize(414,44)
+    guide:SetPoint("TOP",UIParent,"TOP",0,-65)
+    guide:SetClampedToScreen(true)
+    label(guide,15,15,13,"位置预览 · 左键拖动标题条，右键锁定")
+    guide.done=UI.MakeButton(guide,110,26,"锁定并返回","primary")
+    guide.done:SetPoint("RIGHT",-10,0)
+    guide.done:SetScript("OnClick",function() B.LockPosition() end)
+    guide:SetScript("OnEvent",function() B.LockPosition(nil,true) end)
+    AllSetWindow:HookScript("OnShow",function()
+        if guide:IsShown() then B.LockPosition(nil,true) end
+    end)
+    B.positionGuide=guide
+    return guide
+end
+
+function B.BeginPositioning(which,manual)
+    if InCombatLockdown() or not G.IsModuleEnabled("buffs") or not AllSetWindow or not AllSetWindow:IsShown() then return end
+    if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then
+        if manual then G.Toast("复活后可调整提醒位置。","warn") end
+        return
+    end
+    local cfg,target=B.DB(),D.Config()
+    local personal=which~="debuffs" and B.running and (manual or needsPosition(cfg))
+    local debuffs=which~="personal" and target.enabled~=false and (manual or needsPosition(target)) and #D.Selected()>0
+    if not personal and not debuffs then return end
+    local guide=positionGuide()
+    AllSetWindow:Hide()
+    guide:RegisterEvent("PLAYER_REGEN_DISABLED")
+    guide:RegisterEvent("PLAYER_DEAD")
+    guide:RegisterEvent("PLAYER_LEAVING_WORLD")
+    guide:Show()
+    if personal then B.unlocked=true; B.Invalidate() end
+    if debuffs then D.Unlock(true) end
+end
+
+function B.LockPosition(which,interrupted)
+    interrupted=interrupted or InCombatLockdown()
+    if which~="debuffs" and B.unlocked then
+        if not interrupted then B.DB().positioned=true end
+        B.unlocked=false
+        B.HideMover()
+        if not InCombatLockdown() then B.Invalidate() end
+    end
+    if which~="personal" and D.unlocked then
+        if not interrupted then D.Config().positioned=true end
+        D.Unlock(false)
+    end
+    if B.unlocked or D.unlocked then return end
+    local guide=B.positionGuide
+    if not guide or not guide:IsShown() then return end
+    guide:UnregisterAllEvents()
+    guide:Hide()
+    if not interrupted and not AllSetWindow:IsShown() then G.ToggleWindow("buffs") end
+end
+
 local styles={border="静态亮边",pulse="柔和呼吸",off="关闭高亮"}
 B.gaps={0,1,2,3,4,5,6,7,8}
 function B.HighlightControls(parent,controls,y,target)
@@ -349,6 +420,7 @@ function B.BuildPage(parent)
         local ok,problem=G.SetModuleEnabled("buffs",on)
         if not ok and problem then G.Toast(problem,"warn") end
         G.RefreshUI()
+        if ok and on then B.BeginPositioning() end
     end)
     c.enabled:SetPoint("TOPRIGHT",-8,-13)
     local head=UI.MakeLabel(bar,13)
@@ -373,7 +445,10 @@ function B.BuildPage(parent)
                 G.ApplyBuffMinutes()
             else
                 optionsFor(key)[key]=on
-                if key=="bar" or key=="combatAlerts" then B.ApplyEnabled() else update() end
+                if key=="bar" or key=="combatAlerts" then
+                    B.ApplyEnabled()
+                    if on then B.BeginPositioning("personal") end
+                else update() end
             end
         end))
         sw:SetPoint("TOPRIGHT",-18,-y)
@@ -384,12 +459,12 @@ function B.BuildPage(parent)
     selectValue(left,"columns","每行图标",329,{4,5,6,8,10,12}," 个")
     selectValue(left,"gap","图标间距",358,B.gaps," px")
     B.HighlightControls(left,c,387,false)
-    c.unlock=button(left,16,419,138,"解锁位置",protect(function()
-        B.DB().unlocked=not B.DB().unlocked;update()
+    c.unlock=button(left,16,419,138,"预览并调整位置",protect(function()
+        B.BeginPositioning("personal",true)
     end))
     c.reset=button(left,161,419,135,"重置位置",protect(function()
         local db=B.DB()
-        db.x,db.y,db.unlocked=nil,nil,false
+        db.x,db.y,db.positioned=nil,nil,nil
         update()
     end))
     local right=UI.MakeGlassCard(panel)
@@ -451,8 +526,7 @@ function B.RefreshSettings()
         if value==nil then value=info[3] end
         c[k]:SetChecked(value,false)
     end
-    c.unlock:SetEnabled(B.running==true)
-    c.unlock.label:SetText(cfg.unlocked and "锁定位置" or "解锁位置")
+    B.UpdatePositionButton(c.unlock,cfg,B.running==true)
     c.threshold.current=B.Threshold(rules)/60
     c.size.current=cfg.size or 36
     c.columns.current=cfg.columns or 8

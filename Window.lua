@@ -272,7 +272,7 @@ function G.PickGearCandidate(cand)
         end
     end
     picks[slot] = cand.item.key
-    G.RefreshGearPlan()
+    G.RefreshGearPlan(slot)
     G.CheckGearPlanSlot(slot, true)
 end
 

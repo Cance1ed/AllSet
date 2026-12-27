@@ -188,6 +188,7 @@ function M.Build(page)
     ui.swOnlyUp, ui.lblOnlyUp = AddToggle(ui.resetFilterBtn, -10, "仅看提升", function(on)
         AllSetDB.onlyUpgrades = on
         scrollOffset = 0
+        G.RefreshGearPlan()
         G.RefreshUI()
     end, "仅显示正向提升", "总览仅列有提升的部位，详情仅列可升级候选。戒指、饰品和武器按组合判断。")
     ui.swHideLow, ui.lblHideLow = AddToggle(ui.lblOnlyUp, -12, "藏低级", function(on)
@@ -412,8 +413,14 @@ function M.Build(page)
             local c = r._cand
             if c and c.item then
                 if c.retained or c.needsMainHand then return end
-                if r._choice and checked then G.PickGearCandidate(c)
-                else G.CheckGearPlanSlot(c.slotIndex, checked) end
+                if r._choice and checked then
+                    G.PickGearCandidate(c)
+                elseif not checked and G.chosen[c.slotIndex] ~= c.item then
+                    -- A manual search purchase can outlive its recommendation.
+                    G.SetItemInCart(c.item, c.slotIndex, false, "gear")
+                else
+                    G.CheckGearPlanSlot(c.slotIndex, checked)
+                end
                 G.RefreshUI()
             end
         end)
@@ -505,6 +512,8 @@ end
 function M.Refresh()
     if not ui.footLeft then return end
     local db = AllSetDB or {}
+    local query = strtrim(ui.search:GetText() or "")
+    if G.gearManualPreview and query == "" then G.RefreshGearPlan() end
     local spec = G.GetActiveGearSpec and G.GetActiveGearSpec() or (G.GetActiveProfile and G.GetActiveProfile())
     local lv = G.GetTargetLevel and G.GetTargetLevel() or (UnitLevel("player") or 60)
     local ar, ag, ab = UI.Accent()
@@ -575,7 +584,6 @@ function M.Refresh()
     ui.ovBtn.title:SetText(selectedSlot > 0 and "← 全部部位" or "角色装备面板")
     ui.back.label:SetText(selectedSlot == 0 and "查看清单" or "返回总览")
     ui.back:SetKind(selectedSlot == 0 and "subtle" or "primary")
-    local query = strtrim(ui.search:GetText() or "")
     local searching = query ~= ""
     local choosing = selectedSlot > 0 or searching
     ui.swOnlyUp:SetShown(not searching)

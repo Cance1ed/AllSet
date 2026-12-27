@@ -257,29 +257,39 @@ function G.RankGear(keepCandidates, sameCatalog)
     end
 end
 
--- Rebuild just the outfit after a manual pick. The scan, eligibility checks and candidate
--- scores stay valid until equipment, filters, spec or auction data change.
-function G.RefreshGearPlan()
+local function IsMeaningfulUpgrade(delta, pct)
+    return delta > 0.05 and (pct == nil or pct >= 1)
+end
+
+-- A direct search pick may deliberately buy a non-upgrade. Only force it for
+-- that interaction, never let a saved choice hide a later upgrade.
+function G.RefreshGearPlan(manualSlot)
     if not G.lists then return G.Rank() end
     local db, rawSlotLists = AllSetDB, G.lists
     local spec, targetLevel = G.GetActiveGearSpec(), G.GetTargetLevel()
     local equipped, slotArmorRef = G.equipped, G.slotArmorRef
     local eqPairScore15 = (equipped[15] and equipped[15].score or 0) + (equipped[16] and equipped[16].score or 0)
-    -- Determine recommended upgrade per single slot (require strictly positive upgrade >= 1% or empty slot!)
+    -- Resolve saved choices against this snapshot without rewriting the user's picks.
     db.gearPicks = db.gearPicks or {}
     local picks = db.gearPicks[spec.key] or {}
     local locked = {}
     for slot, key in pairs(picks) do
         for _, cand in ipairs(rawSlotLists[slot] or {}) do
-            if cand.item.key == key and not cand.alreadyUnique and not cand.needsMainHand then locked[slot] = cand; break end
+            if cand.item.key == key and not cand.alreadyUnique and not cand.needsMainHand then
+                local worn = equipped[slot]
+                local same = worn and worn.id and worn.id == cand.item.id and worn.name == cand.item.name
+                local paired = slot >= 11 and slot <= 16
+                if not db.onlyUpgrades or manualSlot == slot or (not same and
+                    (paired or IsMeaningfulUpgrade(cand.delta, cand.pct))) then
+                    locked[slot] = cand
+                end
+                break
+            end
         end
     end
     local chosen, slotGain, slotPct, slotCost = {}, {}, {}, {}
     local pairChanges = {}
-    local function IsMeaningfulUpgrade(delta, pct, isEmpty)
-        if isEmpty then return delta > 0.05 end
-        return delta > 0.05 and (pct == nil or pct >= 1)
-    end
+    local manualPreview = false
 
     for s = 1, #G.slots do
         if s < 11 or s == 17 then
@@ -289,7 +299,9 @@ function G.RefreshGearPlan()
                     if not cand.unscored and not cand.alreadyUnique then top = cand; break end
                 end
             end
-            if top and (locked[s] or IsMeaningfulUpgrade(top.delta, top.pct, top.isEmptySlot)) then
+            local upgraded = top and IsMeaningfulUpgrade(top.delta, top.pct)
+            if top and (upgraded or locked[s]) then
+                if db.onlyUpgrades and not upgraded then manualPreview = true end
                 chosen[s] = top.item
                 slotGain[s] = top.delta
                 slotPct[s] = top.pct
@@ -306,21 +318,36 @@ function G.RefreshGearPlan()
     -- Jointly solve Rings (11,12), Trinkets (13,14), and Weapons (15,16)
     for _, leftSlot in ipairs({ 11, 13, 15 }) do
         local rightSlot = leftSlot + 1
-        local pickA, pickB, pairGain, _ = SolveBestPair(
-            rawSlotLists[leftSlot],
-            rawSlotLists[rightSlot],
-            equipped[leftSlot],
-            equipped[rightSlot], locked[leftSlot], locked[rightSlot]
-        )
-        if not pairGain then
-            pickA, pickB, pairGain = SolveBestPair(rawSlotLists[leftSlot], rawSlotLists[rightSlot],
-                equipped[leftSlot], equipped[rightSlot], locked[leftSlot], nil)
-        end
-
         local pairBase = (equipped[leftSlot] and equipped[leftSlot].score or 0) + (equipped[rightSlot] and equipped[rightSlot].score or 0)
-        local pairPct = pairBase > 0 and G.ScorePct(pairGain, pairBase, targetLevel) or nil
-        local upgraded = IsMeaningfulUpgrade(pairGain, pairPct, pairBase <= 0)
-        if upgraded or locked[leftSlot] or locked[rightSlot] then
+        local function solve(a, b)
+            local left, right, gain = SolveBestPair(rawSlotLists[leftSlot], rawSlotLists[rightSlot],
+                equipped[leftSlot], equipped[rightSlot], a, b)
+            local pct = gain and G.ScorePct(gain, pairBase, targetLevel)
+            return left, right, gain, pct, gain and IsMeaningfulUpgrade(gain, pct)
+        end
+        local a, b = locked[leftSlot], locked[rightSlot]
+        local pickA, pickB, pairGain, pairPct, upgraded = solve(a, b)
+        local force = manualSlot == leftSlot or manualSlot == rightSlot
+        if not pairGain and a and b then
+            if manualSlot == rightSlot then a = nil else b = nil end
+            pickA, pickB, pairGain, pairPct, upgraded = solve(a, b)
+        end
+        -- Judge the whole pair first. A weaker hand can be part of a better
+        -- combination, but a stale lock must not block a two-handed upgrade.
+        if not upgraded and (a or b) and db.onlyUpgrades and not force then
+            if a and b then
+                local keepA = IsMeaningfulUpgrade(a.delta, a.pct)
+                local keepB = IsMeaningfulUpgrade(b.delta, b.pct)
+                if keepA ~= keepB then
+                    pickA, pickB, pairGain, pairPct, upgraded = solve(keepA and a, keepB and b)
+                end
+            end
+            if not upgraded then
+                pickA, pickB, pairGain, pairPct, upgraded = solve(nil, nil)
+            end
+        end
+        if upgraded or ((force or not db.onlyUpgrades) and pairGain and (a or b)) then
+            if db.onlyUpgrades and not upgraded then manualPreview = true end
             local pair = { gain = pairGain, pct = pairPct, upgraded = upgraded }
             pairChanges[leftSlot], pairChanges[rightSlot] = pair, pair
             if pickA and not pickA.isEquipped then
@@ -355,6 +382,7 @@ function G.RefreshGearPlan()
     G.slotGain = slotGain
     G.slotPct = slotPct
     G.slotCost = slotCost
+    G.gearManualPreview = manualPreview
 
     if G.RankSupplies then G.RankSupplies() end
 end
@@ -380,7 +408,7 @@ function G.GetFilteredCandidates(slotIndex, searchText, planOnly)
             local pair = G.gearPairChanges and G.gearPairChanges[slot]
             local gain = (G.slotGain or {})[slot] or 0
             local pct = (G.slotPct or {})[slot]
-            local upgraded = pair and pair.upgraded or (not pair and gain > 0.05 and (not pct or pct >= 1))
+            local upgraded = pair and pair.upgraded or (not pair and IsMeaningfulUpgrade(gain, pct))
             local item = rec or eq
             if item and (not db.onlyUpgrades or (rec and upgraded)) and matches(item, slot) then
                 if slot ~= 16 or rec or not (G.chosen[15] and G.chosen[15].twoHand) then
@@ -405,7 +433,7 @@ function G.GetFilteredCandidates(slotIndex, searchText, planOnly)
         for _, cand in ipairs((G.lists or {})[slot] or {}) do
             local jointPick = pair and pair.upgraded and cand.item == G.chosen[slot]
             local upgrade = not cand.unscored and not cand.needsMainHand and (jointPick or
-                (cand.delta > 0.05 and (cand.isEmptySlot or not cand.pct or cand.pct >= 1)))
+                IsMeaningfulUpgrade(cand.delta, cand.pct))
             if not cand.alreadyUnique and (query ~= "" or not db.onlyUpgrades or upgrade) and matches(cand.item, slot) then
                 -- For a ring, trinket or one-hander prefer its chosen slot,
                 -- otherwise keep the better of the two valid comparisons.

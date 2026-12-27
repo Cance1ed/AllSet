@@ -25,6 +25,7 @@ function D.BuildSettings(parent,label,button,protect)
         local sw=UI.MakeSwitch(left,protect(function(on)
             D.Config()[key]=on
             D.Apply()
+            if key=="enabled" and on then B.BeginPositioning("debuffs") end
         end))
         sw:SetPoint("TOPRIGHT",-17,-y)
         controls[key]=sw
@@ -51,10 +52,12 @@ function D.BuildSettings(parent,label,button,protect)
     dropdown("cols",262,"每行图标",{4,5,6,8,10,12},function(n) return n.." 个" end)
     dropdown("gap",294,"图标间距",B.gaps,function(n) return n.." px" end)
     B.HighlightControls(left,controls,326,true)
-    controls.unlock=button(left,16,363,133,"解锁位置",protect(function() D.Unlock(not D.unlocked) end))
+    controls.unlock=button(left,16,363,133,"预览并调整位置",protect(function()
+        B.BeginPositioning("debuffs",true)
+    end))
     controls.reset=button(left,155,363,133,"重置位置",protect(function()
         local cfg=D.Config()
-        cfg.x,cfg.y=nil,nil
+        cfg.x,cfg.y,cfg.positioned=nil,nil,nil
         D.Apply()
     end))
     label(left,16,401,11,"仅监控当前存活、可攻击的目标。",true)
@@ -136,8 +139,7 @@ function D.RefreshSettings()
     end
     c.refreshStyle()
     D.Preview(c.preview)
-    c.unlock.label:SetText(D.unlocked and "锁定位置" or "解锁位置")
-    c.unlock:SetEnabled(not locked and #chosen>0 and cfg.enabled~=false and G.IsModuleEnabled("buffs"))
+    B.UpdatePositionButton(c.unlock,cfg,#chosen>0 and cfg.enabled~=false and G.IsModuleEnabled("buffs"))
     for _,key in ipairs({"enabled","labels","scope","size","cols","gap","defaults","reset"}) do
         c[key]:SetEnabled(not locked)
     end

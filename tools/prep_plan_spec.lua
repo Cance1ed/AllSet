@@ -995,7 +995,13 @@ do
     assert(row._cand.item==relic and row.line2.text:find("未评分") and not G.chosen[17])
     click(row)
     assert(G.chosen[17]==relic and G.IsItemInCart(relic,17))
+    gear.search:SetText("")
+    G.Tabs.gear.Refresh()
+    assert(not G.chosen[17] and not gear.slotRows[17].stBadge.shown and G.IsItemInCart(relic,17))
+    gear.search:SetText("279248")
+    G.Tabs.gear.Refresh()
     click(row)
+    assert(not G.IsItemInCart(relic,17),"a manually added item can still be unchecked without a recommendation")
     db.gearPicks[spec.key][17]=nil
     AllSetGlobalDB.items.relic=nil
     local off=item("暗影先知宝珠","HOLDABLE",300,50)
@@ -1019,6 +1025,33 @@ do
     gear.search:SetText("")
     G.Tabs.gear.Refresh()
     assert(gear.swOnlyUp.shown)
+end
+do
+    -- A search can deliberately buy a downgrade. Leaving search should
+    -- recover the upgrade without changing what the player clicked.
+    local old=item("older belt","WAIST",91,9)
+    AllSetGlobalDB.items.old=old
+    G.Rank(true)
+    gear.search:SetText("older belt")
+    G.Tabs.gear.Refresh()
+    click(gear.rows[1])
+    assert(G.IsItemInCart(old,8) and not G.IsItemInCart(belt,8))
+    gear.search:SetText("")
+    G.Tabs.gear.Refresh()
+    assert(G.chosen[8]==belt and G.IsItemInCart(old,8) and gear.slotRows[8].stBadge.shown)
+    click(gear.swOnlyUp)
+    assert(not db.onlyUpgrades and G.chosen[8]==old)
+    click(gear.swOnlyUp)
+    assert(db.onlyUpgrades and G.chosen[8]==belt and G.IsItemInCart(old,8))
+    gear.search:SetText("older belt")
+    G.Tabs.gear.Refresh()
+    click(gear.rows[1])
+    assert(not G.IsItemInCart(old,8))
+    gear.search:SetText("")
+    AllSetGlobalDB.items.old=nil
+    db.gearPicks[spec.key][8]=nil
+    G.Rank(true)
+    G.Tabs.gear.Refresh()
 end
 click(gear.slotRows[8])
 assert(gear.back.label.text == "返回总览" and gear.rows[2]._cand and gear.rows[2]._cand.slotIndex==8)

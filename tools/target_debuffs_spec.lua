@@ -101,7 +101,7 @@ function stub:GetFrameLevel() return 4 end
 function stub:SetShown(v) self.shown=v end
 function stub:SetTexture(v) self.iconID=v end
 function stub:SetSize(w,h) self.w,self.h=w,h end
-function stub:SetPoint(p,rel,rp,x,y) if p=="CENTER" then self.x,self.y=x,y end end
+function stub:SetPoint(p,rel,rp,x,y) if p=="CENTER" then self.x,self.y,self.relative=x,y,rel end end
 function stub:SetColorTexture(r,g,b,a) self.rgb={r,g,b,a} end
 function stub:CreateAnimationGroup()
     local g=frame(nil,self)
@@ -167,6 +167,22 @@ dead=false;event("PLAYER_TARGET_CHANGED");assert(bar.shown)
 attackable=false;event("UNIT_FACTION","target");assert(not bar.shown)
 attackable=true;mode="none";event("PLAYER_ENTERING_WORLD");assert(not bar.shown)
 mode="party";event("ZONE_CHANGED_NEW_AREA");assert(bar.shown)
+do
+    data={debuff(11597,28,5)}
+    event("UNIT_AURA","target")
+    D.Unlock(true)
+    local mover=views.AllSetDebuffMover
+    local first=mover.cells[1]
+    assert(first.time.text=="28" and first.stacks.text=="5","preserve the visible target effects in the moving preview")
+    mover.StartMoving,mover.StopMovingOrSizing=noop,noop
+    mover.scripts.OnDragStart(mover)
+    mover.x,mover.y=140,210
+    D.Apply()
+    assert(first.relative==mover and mover.x==140 and mover.y==210 and first.y==-40,"do not snap to the saved position mid-drag")
+    assert(cfg.x==nil and cfg.y==nil and mover.shown and not bar.shown)
+    D.Unlock(false)
+    data={}
+end
 AllSetDB.buffManagerEnabled=false
 D.Apply()
 assert(not bar.shown)

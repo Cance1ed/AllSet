@@ -510,17 +510,23 @@ local function init()
     mover:RegisterForClicks("RightButtonUp")
     UI.RegisterSurface(mover,"compact",{alpha=.97})
     text(mover,11,"CENTER",0,0):SetText("拖动增益条 · 右键锁定")
+    mover.preview=CreateFrame("Frame",nil,mover)
+    mover.preview:SetSize(1,1)
+    mover.preview.cells={}
     mover:SetScript("OnDragStart",function(self) if not InCombatLockdown() then self.moving=true;self:StartMoving() end end)
     mover:SetScript("OnDragStop",function(self)
+        if not self.moving then return end
         self:StopMovingOrSizing()
         self.moving=nil
+        if InCombatLockdown() then return end
         local x,y=self:GetCenter()
         local cx,cy=UIParent:GetCenter()
+        if not x or not y or not cx or not cy then return end
         local cfg=B.DB()
         cfg.x,cfg.y=math.floor(x-cx+.5),math.floor(y-cy-(self.offset or 34)+.5)
         B.Invalidate()
     end)
-    mover:SetScript("OnClick",function() B.DB().unlocked=false; B.Invalidate() end)
+    mover:SetScript("OnClick",function() B.LockPosition("personal") end)
     mover:Hide()
 end
 
@@ -631,6 +637,31 @@ local function nativeVisibility(rows,watched)
     return pending
 end
 
+-- The title and non-interactive rows form a single movable frame. Never
+-- reanchor a secure button, or change row geometry while the mouse is down.
+local function showMover(visible,choices,cfg)
+    if mover.moving then return end
+    mover.offset=34+(#choices>0 and (cfg.size or 36)+18 or 0)
+    mover:ClearAllPoints()
+    mover:SetPoint("CENTER",UIParent,"CENTER",cfg.x or 0,(cfg.y or 145)+mover.offset)
+    local preview=mover.preview
+    preview:ClearAllPoints()
+    preview:SetPoint("CENTER",mover,"CENTER",0,-mover.offset)
+    if #visible>0 then layout(preview,visible,false) else B.Preview(preview,true) end
+    if #choices>0 then
+        if not mover.blessingPreview then
+            local strip=CreateFrame("Frame",nil,mover)
+            strip:SetSize(1,1)
+            strip:SetPoint("CENTER",mover,"CENTER",0,-34)
+            strip.cells,strip.blessings={},true
+            mover.blessingPreview=strip
+        end
+        layout(mover.blessingPreview,choices,false)
+        mover.blessingPreview:Show()
+    elseif mover.blessingPreview then mover.blessingPreview:Hide() end
+    mover:Show()
+end
+
 function B.Render(rows,visible,combat,dead,watched)
     if not normal then
         if combat or not RegisterStateDriver then return end
@@ -640,7 +671,7 @@ function B.Render(rows,visible,combat,dead,watched)
     if not combat then
         prepareNative(rows,cfg)
         place(normal,cfg);place(alerts,cfg)
-        layout(normal,(dead or cfg.bar==false) and {} or visible,true)
+        layout(normal,(dead or cfg.bar==false or B.unlocked) and {} or visible,true)
         local actions,monitorCount={},0
         for _,r in ipairs(rows) do
             if not r.group.quick then monitorCount=monitorCount+1 end
@@ -665,10 +696,10 @@ function B.Render(rows,visible,combat,dead,watched)
                 blessings.blessings=true
             end
             place(blessings,{x=cfg.x,y=(cfg.y or 145)+(cfg.size or 36)+18})
-            layout(blessings,choices,true)
+            layout(blessings,B.unlocked and {} or choices,true)
         elseif blessings then layout(blessings,{},true) end
+        if B.unlocked and not dead then showMover(visible,choices,cfg) end
         if P and P.RefreshCoverage then P.RefreshCoverage() end
-        mover.offset=34+(#choices>0 and (cfg.size or 36)+18 or 0)
     elseif cfg.bar~=false and IsAltKeyDown and IsAltKeyDown() then
         -- Timers and counts may change, never the item's identity or binding.
         local i=0
@@ -701,11 +732,13 @@ function B.Render(rows,visible,combat,dead,watched)
         alerts.note:SetText(dead and "复活后补增益" or hint and "增益提醒 · 按住 Alt 展开" or "")
         alerts:Show()
     else alerts:Hide() end
-    if cfg.unlocked and not combat and not dead and not mover.moving then
-        mover:ClearAllPoints()
-        mover:SetPoint("CENTER",UIParent,"CENTER",cfg.x or 0,(cfg.y or 145)+(mover.offset or 34))
-        mover:Show()
-    elseif not cfg.unlocked or combat or dead then mover:Hide() end
+    if not B.unlocked or combat or dead then mover:Hide() end
+end
+
+function B.HideMover()
+    if not mover then return end
+    if mover.moving then mover:StopMovingOrSizing(); mover.moving=nil end
+    mover:Hide()
 end
 
 function B.HideBars()
@@ -716,7 +749,7 @@ function B.HideBars()
     layout(deck,{},true)
     if blessings then layout(blessings,{},true) end
     alerts:Hide()
-    mover:Hide()
+    B.HideMover()
 end
 
 function B.RefreshColors()
@@ -737,7 +770,7 @@ end
 
 
 -- A non-interactive sample shares the live renderer and follows all three skins.
-function B.Preview(parent)
+function B.Preview(parent,moving)
     if not parent.cells then parent.cells={} end
     local examples={
         {item=250068,label="饱食",count=5,state="missing"},
@@ -746,6 +779,7 @@ function B.Preview(parent)
         {item=18262,label="主手",count=4,slot=16,state="missing"},
         {item=250341,label="回蓝",count=2,state="soon",remaining=42},
     }
+    if moving then return layout(parent,examples,false) end
     local cfg=B.DB()
     local size=cfg.size or 36
     local step=size+(cfg.gap or 2)

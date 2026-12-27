@@ -267,6 +267,18 @@ local function run(mask, coldStart)
         B.DB().combatAlerts=false
         B.panel.controls.enabled.scripts.OnClick(B.panel.controls.enabled)
         assert(AllSetDB.buffManagerEnabled and not B.running)
+        do
+            local D=B.Debuffs
+            assert(D.unlocked and not AllSetWindow:IsShown(),"first enable should preview target debuffs even without a target outside an instance")
+            local handle=upvalue(D.Unlock,"mover")
+            assert(handle:IsShown() and #handle.cells==#D.Selected() and not B.unlocked)
+            handle.scripts.OnClick(handle,"RightButton")
+            assert(not D.unlocked and AllSetWindow:IsShown() and B.panel.controls.left:IsShown())
+            local switch=B.panel.controls.enabled
+            switch.scripts.OnClick(switch)
+            switch.scripts.OnClick(switch)
+            assert(not D.unlocked and AllSetWindow:IsShown(),"accepting the default position should also count")
+        end
         assert(not minutes._checked and not AllSetDB.buffMinutes)
         local icon = {auraType="Buff",timeLeft=7200,Duration=CreateFrame("FontString")}
         function icon:UpdateDuration() self.Duration:SetText("2h") end
@@ -338,6 +350,80 @@ local function run(mask, coldStart)
             local sw=B.panel.controls.bar
             sw.scripts.OnClick(sw)
             local main,deck,alerts=named.AllSetBuffBar,named.AllSetBuffCombat,named.AllSetBuffAlerts
+            do
+                local mover=assert(named.AllSetBuffMover)
+                assert(mover:IsShown() and not AllSetWindow:IsShown() and not B.Debuffs.unlocked,"enable personal bar independently")
+                assert(mover.preview.cells[1]:IsShown() and not main.cells[1]:IsShown(),"preview must not expose the actual clickable buttons")
+                local preview=mover.preview
+                assert(preview.cells[1].row.item==13928 and preview.cells[2].row.item==13452,"drag the visible reminders instead of sample food")
+                assert(preview.anchors.CENTER[1]==mover and preview.cells[1].anchors.CENTER[1]==preview)
+                local center=UIParent.GetCenter
+                UIParent.GetCenter=function() return 500,300 end
+                mover.GetCenter=function() return 320,460 end
+                mover.StartMoving=noop
+                mover.scripts.OnDragStart(mover)
+                local anchor=preview.anchors.CENTER
+                B.Render(B.rows,{},false,false)
+                assert(preview.anchors.CENTER==anchor and preview.cells[1].row.item==13928 and mover:IsShown(),
+                    "an aura update cannot detach or replace icons mid-drag")
+                assert(B.DB().x==nil and B.DB().y==nil,"only save the position when the drag ends")
+                mover.scripts.OnDragStop(mover)
+                assert(B.DB().x==-180 and B.DB().y==126)
+                B.Render(B.rows,{},false,false)
+                assert(preview.cells[1].row and preview.cells[1]:IsShown(),"an empty monitor still has a drag sample")
+                UIParent.GetCenter=center
+                mover.scripts.OnClick(mover,"RightButton")
+                assert(not mover:IsShown() and AllSetWindow:IsShown() and main.cells[1]:IsShown())
+                sw.scripts.OnClick(sw)
+                sw.scripts.OnClick(sw)
+                assert(not mover:IsShown() and B.DB().x==-180 and B.DB().y==126,"do not move a configured bar")
+                local controls=B.panel.controls
+                local function click(btn) btn.scripts.OnClick(btn,"LeftButton") end
+                local D=B.Debuffs
+                local target=upvalue(D.Unlock,"mover")
+                click(controls.enabled)
+                B.DB().x,B.DB().y,B.DB().positioned=nil,nil,nil
+                D.Config().positioned=nil
+                click(controls.enabled)
+                assert(target:IsShown() and mover:IsShown() and not AllSetWindow:IsShown())
+                local guide=assert(B.positionGuide,"both previously unplaced bars need a shared instruction and finish button")
+                mover.scripts.OnClick(mover,"RightButton")
+                assert(target:IsShown() and not mover:IsShown() and not AllSetWindow:IsShown() and guide:IsShown())
+                click(guide.done)
+                assert(not target:IsShown() and not guide:IsShown() and AllSetWindow:IsShown())
+                click(controls.enabled)
+                click(controls.enabled)
+                assert(not target:IsShown() and not mover:IsShown() and AllSetWindow:IsShown())
+                click(controls.debuffs)
+                click(D.panel.controls.enabled)
+                D.Config().positioned=nil
+                click(D.panel.controls.enabled)
+                assert(target:IsShown() and not mover:IsShown() and not AllSetWindow:IsShown())
+                click(guide.done)
+                assert(D.panel:IsShown() and AllSetWindow:IsShown() and not target:IsShown())
+                assert(D.panel.controls.unlock.label.text:find("调整位置") and D.panel.controls.unlock._kind~="primary")
+                click(controls.personal)
+                click(controls.reset)
+                assert(controls.unlock._kind=="primary" and controls.unlock.label.text:find("调整位置"),"make positioning discoverable for existing users")
+                click(controls.unlock)
+                assert(mover:IsShown() and guide:IsShown() and not AllSetWindow:IsShown())
+                mover.scripts.OnDragStart(mover)
+                local before=writes
+                combat=true
+                guide.scripts.OnEvent(guide,"PLAYER_REGEN_DISABLED")
+                mover.scripts.OnDragStop(mover)
+                assert(not B.unlocked and not mover:IsShown() and not mover.moving and not guide:IsShown())
+                assert(not AllSetWindow:IsShown() and writes==before and B.DB().x==nil and not B.DB().positioned)
+                combat=false
+                B.ApplyEnabled()
+                assert(not guide:IsShown() and not AllSetWindow:IsShown() and main.cells[1]:IsShown(),"no surprise guide after combat or login")
+                G.OpenBuffPage("personal")
+                B.DB().x,B.DB().y=0,0
+                click(sw)
+                click(sw)
+                assert(not guide:IsShown() and AllSetWindow:IsShown(),"preserve coordinates saved before the guide existed")
+                assert(controls.unlock._kind~="primary")
+            end
             assert(main and deck.driver:find("mod:alt") and main.cells[1].attrs.item1=="item:13928")
             local function gold(cell)
                 local color=cell.edge.color
@@ -407,6 +493,15 @@ local function run(mask, coldStart)
                 local might,wisdom=bar.cells[1],bar.cells[2]
                 assert(might.attrs.unit=="party1" and might.attrs.spell1==25291)
                 assert(wisdom.attrs.unit=="player" and wisdom.attrs.spell1==25290)
+                do
+                    local btn=B.panel.controls.unlock
+                    btn.scripts.OnClick(btn)
+                    assert(not might:IsShown() and not might.attrs.type1,"hide real blessing actions during positioning")
+                    local strip=named.AllSetBuffMover.blessingPreview
+                    assert(strip:IsShown() and #strip.cells==3 and not strip.cells[1].attrs,"preview blessings without binding spells")
+                    B.positionGuide.done.scripts.OnClick(B.positionGuide.done)
+                    assert(might:IsShown() and might.attrs.unit=="party1" and might.attrs.spell1==25291)
+                end
                 do
                     local kings=bar.cells[3]
                     local oldAura=C_UnitAuras.GetAuraDataByIndex

@@ -1,3 +1,21 @@
+# All Set 2.5.28
+
+## 中文
+
+- 修复拍卖配装开启「仅看提升」后，主手有升级候选、全身总览却不显示武器的问题。已穿上或不再提升的旧选择会让位给新推荐，仍有提升的手选装备会保留。武器、戒指和饰品按组合判断。
+- 修复清空搜索后，手动加入清单的未评分装备无法取消勾选的问题。
+- 首次开启增益条或目标减益条会自动预览位置。左键拖动标题，图标实时跟随，松手保存。右键锁定单条，或点击「锁定并返回」一起确认。已有位置会保留，进战自动收起预览。
+
+可在「增益管理」的「个人增益」或「目标减益」页面点击「预览并调整位置」。适用于魔兽世界无限服 1.60.1。
+
+## English
+
+- Fixed weapons appearing in the main-hand list but missing from the full outfit with the upgrades-only filter on. Equipped or outdated picks no longer block new recommendations. Manual upgrades are kept, and weapons, rings and trinkets are evaluated in pairs.
+- Fixed an issue that prevented unchecking manually added, unscored gear after clearing a search.
+- Buff and target debuff bars now preview their positions on first enable. Drag a header to move the icons with it and release to save. Right-click to lock one bar or confirm both together. Existing positions are preserved. The preview closes when combat starts.
+
+Reposition either bar from its page in Buff Manager. For WoW Forever 1.60.1.
+
 # All Set 2.5.27
 
 ## 中文

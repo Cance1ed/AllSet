@@ -98,3 +98,104 @@ rebuilt("catalog",function() AllSetGlobalDB.items={[1]=items[1]} end)
 G.Rank()
 assert(not G.lists,"closed window must release candidates")
 print(("PASS: reused gear lists match full ranking (%d vs %d score calls)"):format(reusedCalls,fullCalls))
+
+-- A level 38 Enhancement shaman chose a hammer and a shoulder piece before
+-- equipping them. The same offers are still in the auction snapshot.
+do
+    local spec = "SHAMAN:enhancement"
+    class,level,worn = "SHAMAN",38,{}
+    local market,picks = {},{}
+    AllSetDB={gearSpecKey=spec,primaryArmorOnly=true,onlyUpgrades=true,gearPicks={[spec]=picks}}
+    AllSetGlobalDB={items=market}
+    local function list(id,loc,stats,subclass)
+        local weapon=loc=="2HWEAPON"
+        local it={id=id,loc=loc,name="offer "..id,link="|Hitem:"..id.."|h[offer "..id.."]|h",
+            reqLevel=35,quality=3,classID=weapon and 2 or 4,subClassID=subclass or 2,
+            twoHand=weapon,stats=stats}
+        byLink[it.link]=it
+        market[id]=G.NewAuctionGearItem(it,"k"..id,10000+id,2,20000+id)
+        return market[id]
+    end
+    for slot,loc in ipairs({"HEAD","NECK","SHOULDER","CLOAK","CHEST","WRIST","HAND","WAIST","LEGS","FEET","FINGER"}) do
+        list(slot,loc,{STRENGTH=14})
+    end
+    local shoulders=list(50,"SHOULDER",{STRENGTH=9})
+    local hammer=list(51,"2HWEAPON",{DAMAGE_PER_SECOND=34.025},5)
+    local axe=list(52,"2HWEAPON",{DAMAGE_PER_SECOND=40.42,STRENGTH=15},1)
+    local budget=list(53,"2HWEAPON",{DAMAGE_PER_SECOND=35.27,STRENGTH=20},5)
+    for id=54,72 do list(id,"2HWEAPON",{DAMAGE_PER_SECOND=34.5+(id-54)*0.15},1) end
+    G.GetWeaponSpeed=function(it) return it.id==axe.id and 3.5 or 3.3 end
+    picks[3],picks[15]=shoulders.key,hammer.key
+    G.Rank(true)
+    assert(G.chosen[3]==shoulders and G.chosen[15]==hammer,"valid manual choices take priority")
+    worn[G.inventorySlots[3]],worn[G.inventorySlots[15]]=shoulders,hammer
+    G.Rank(true,true)
+    local main=G.GetFilteredCandidates(15,"")
+    assert(#main==21 and main[1].item==axe and main[1].pct==35)
+    local function checkOverview()
+        local rows=G.GetFilteredCandidates(0,"")
+        local stars=0
+        for s=1,#G.slots do if G.chosen[s] then stars=stars+1 end end
+        assert(#rows==13 and stars==#rows,("expected 13 upgrades, got %d stars, %d rows and %d main-hand candidates"):format(stars,#rows,#main))
+        assert(rows[3].item==market[3] and rows[13].item==axe and not G.chosen[16])
+        assert(G.GetFilteredCandidates(0,"",true)[13].item==axe,"select-all must match the overview")
+    end
+    checkOverview()
+    G.Rank()
+    checkOverview()
+    assert(picks[3]==shoulders.key and picks[15]==hammer.key,"preserve manual choices")
+    AllSetDB.onlyUpgrades=false
+    G.Rank(true)
+    assert(G.chosen[3]==shoulders and G.chosen[15]==hammer)
+    AllSetDB.onlyUpgrades=true
+    picks[15]=budget.key
+    G.RefreshGearPlan()
+    assert(G.chosen[15]==budget and G.gearPairChanges[15].upgraded,"keep a cheaper upgrade")
+    worn[G.inventorySlots[15]]=axe
+    worn[G.inventorySlots[3]]=market[3]
+    picks[3]=market[3].key
+    G.Rank(true,true)
+    assert(not G.chosen[3],"the best listed item is already worn")
+    assert(not G.chosen[15] and not G.chosen[16],"no star or duplicate purchase when already best equipped")
+    worn[G.inventorySlots[11]]=market[11]
+    picks[11]=market[11].key
+    G.Rank(true,true)
+    assert(not G.chosen[11] and G.chosen[12]==market[11],"a free second ring slot must not trigger buying the first copy again")
+end
+
+-- A pair can still improve the outfit even when the main hand alone
+-- would not. If the entire pair falls behind, allow a new two-hander.
+do
+    local spec="ROGUE:combat"
+    class,level,worn="ROGUE",60,{}
+    local picks={}
+    AllSetDB={gearSpecKey=spec,onlyUpgrades=true,gearPicks={[spec]=picks}}
+    local function weapon(key,loc,score)
+        return {name=key,key=key,loc=loc,twoHand=loc=="2HWEAPON",stats={STRENGTH=score},price=10}
+    end
+    local main=weapon("main","WEAPONMAINHAND",90)
+    local off=weapon("off","WEAPONOFFHAND",130)
+    local better=weapon("two","2HWEAPON",290)
+    local left,right=weapon("worn1","WEAPONMAINHAND",100),weapon("worn2","WEAPONOFFHAND",100)
+    left.isEquipped,right.isEquipped=true,true
+    G.ReadEquippedGear=function() return {[15]=left,[16]=right} end
+    G.ScoreItemForSlot=function(it) return it.stats.STRENGTH end
+    G.IsItemEligibleForSlot=function() return true end
+    AllSetGlobalDB={items={main=main,off=off,better=better}}
+    picks[15],picks[16]=main.key,off.key
+    G.Rank(true)
+    assert(G.chosen[15]==main and G.chosen[16]==off and G.gearPairChanges[15].gain==20)
+    right.stats.STRENGTH=140
+    G.Rank(true,true)
+    assert(G.chosen[15]==better and not G.chosen[16] and G.gearPairChanges[15].gain==50)
+    assert(#G.GetFilteredCandidates(0,"")==1 and #G.GetFilteredCandidates(0,"",true)==1)
+    -- An obsolete ring must not invalidate an affordable upgrade in the other slot.
+    local big=weapon("big","FINGER",150)
+    local small=weapon("small","FINGER",110)
+    local stale=weapon("stale","FINGER",40)
+    G.ReadEquippedGear=function() return {[11]=left,[12]=left} end
+    AllSetGlobalDB={items={big=big,small=small,stale=stale}}
+    picks[11],picks[12]=small.key,stale.key
+    G.Rank(true)
+    assert(G.chosen[11]==small and G.chosen[12]==big,"keep the valid pick when its partner is stale")
+end

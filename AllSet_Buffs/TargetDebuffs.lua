@@ -346,6 +346,8 @@ local short={faerie="精火",power="攻强",speed="攻速",hit="命中",crusader
     puncture="刺破",arthas="礼物"}
 local function position(holder,items,offset,sample)
     local cfg=D.Config()
+    local now=holder==mover and D.Wanted() and GetTime()
+    local snapshot=now and D.Read(items,now)
     local size,cols=cfg.size or 32,sample and #items or cfg.cols or 10
     local dx=size+(cfg.gap or 2)
     local dy=dx+(cfg.labels==false and 0 or 14)
@@ -368,7 +370,11 @@ local function position(holder,items,offset,sample)
         end
         f.caption:SetText(cfg.labels~=false and label or "")
         f.caption:SetWidth(dx)
-        paint(f,e,sample and sample[i] or nil,false,0)
+        if snapshot then
+            paint(f,e,snapshot[e.key],snapshot.unknown,now)
+        else
+            paint(f,e,sample and sample[i] or nil,false,0)
+        end
         f:Show()
     end
 end
@@ -428,6 +434,7 @@ end
 -- A standalone handle with sample icons allows positioning outside instances.
 function D.Unlock(on)
     if on and (InCombatLockdown() or not bar or not G.IsModuleEnabled("buffs") or D.Config().enabled==false) then return end
+    if on and mover and mover.moving then return end
     D.unlocked=on
     if not on then
         if mover then
@@ -448,7 +455,7 @@ function D.Unlock(on)
         mover:RegisterForClicks("RightButtonUp")
         UI.RegisterSurface(mover,"compact",{alpha=.98})
         text(mover,12,"CENTER",0,0):SetText("拖动目标减益条 · 右键锁定")
-        mover:SetScript("OnClick",function() D.Unlock(false) end)
+        mover:SetScript("OnClick",function() B.LockPosition("debuffs") end)
         mover:SetScript("OnDragStart",function(self)
             if not InCombatLockdown() then self.moving=true;self:StartMoving() end
         end)
@@ -459,10 +466,12 @@ function D.Unlock(on)
             if InCombatLockdown() then return end
             local x,y=self:GetCenter()
             local cx,cy=UIParent:GetCenter()
+            if not x or not y or not cx or not cy then return end
             local cfg=D.Config()
             cfg.x,cfg.y=math.floor(x-cx+.5),math.floor(y-cy-40+.5)
             bar:ClearAllPoints()
             bar:SetPoint("CENTER",UIParent,"CENTER",cfg.x,cfg.y)
+            position(self,defs,-40)
         end)
     end
     hide()
