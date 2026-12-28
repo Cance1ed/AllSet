@@ -2191,7 +2191,8 @@ local function EnsureMinimapButton()
         end
         if LDB and LDBIcon and ldbObject then
             ldbIconLib = LDBIcon
-            db.minimap = db.minimap or { hide = false, minimapPos = db.minimapPos or 218 }
+            db.minimap = db.minimap or { minimapPos = db.minimapPos or 218 }
+            db.minimap.hide = db.showMinimapButton == false
             if not LDBIcon:IsRegistered("AllSet") then
                 LDBIcon:Register("AllSet", ldbObject, db.minimap)
             end
@@ -2246,6 +2247,17 @@ local function EnsureMinimapButton()
 
     minimapBtn = b
     UpdateCustomMinimapPos(b, db.minimapPos or 218)
+    b:SetShown(db.showMinimapButton ~= false)
+end
+
+function G.ApplyMinimapButton()
+    local show = AllSetDB.showMinimapButton ~= false
+    if ldbIconLib then
+        AllSetDB.minimap.hide = not show
+        if show then ldbIconLib:Show("AllSet") else ldbIconLib:Hide("AllSet") end
+    elseif minimapBtn then
+        minimapBtn:SetShown(show)
+    end
 end
 
 local function RegisterCompartmentEntry()

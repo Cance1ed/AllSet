@@ -985,6 +985,15 @@ local function run(mask, coldStart)
         DEFAULT_CHAT_FRAME.AddMessage=noop
         sw.scripts.OnClick(sw)
         assert(AllSetDB.versionNotices)
+        for _, key in ipairs({"auctionSuggestionsEnabled","showMinimapButton"}) do
+            local toggle = assert(switches[key])
+            assert(toggle._checked and AllSetDB[key]==true,key)
+            toggle.scripts.OnClick(toggle)
+            G.EnsureDefaults()
+            assert(not toggle._checked and AllSetDB[key]==false,key)
+            toggle.scripts.OnClick(toggle)
+            assert(AllSetDB[key]==true,key)
+        end
         for _, key in ipairs(keys) do assert(not switches[G.Modules[key].setting]:IsEnabled()) end
         assert(not G.Tabs.settings.sceneButton:IsEnabled())
         assert(not G.Tabs.settings.threatButton:IsEnabled())

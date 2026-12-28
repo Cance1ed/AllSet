@@ -1411,6 +1411,8 @@ function G.EnsureDefaults()
     if db.dockToAH == nil then db.dockToAH = true end
     if db.auctionSearchEnabled == nil then db.auctionSearchEnabled = true end
     if db.versionNotices == nil then db.versionNotices = true end
+    if db.auctionSuggestionsEnabled == nil then db.auctionSuggestionsEnabled = true end
+    if db.showMinimapButton == nil then db.showMinimapButton = not (db.minimap and db.minimap.hide) end
     if db.showPlayerModels == nil then db.showPlayerModels = false end
     G.InitModuleSettings(db)
 

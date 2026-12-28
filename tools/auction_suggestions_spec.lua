@@ -250,6 +250,22 @@ built=0;bagUpdate()
 assert(built==0,"auction suggestions stay idle outside the AH")
 print("PASS: shopping refresh only during active visits")
 
+-- The switch removes the launcher itself, unlike collapsing the list.
+ah:Show();ah.scripts.OnShow(ah)
+assert(p:IsShown())
+db.auctionSuggestionsEnabled=false
+G.RefreshUI()
+assert(not p:IsShown(),"turning suggestions off hides the launcher at once")
+built=0;bagUpdate();hooks.SetPoint()
+ah:Hide();ah.scripts.OnHide(ah)
+ah:Show();ah.scripts.OnShow(ah)
+assert(not p:IsShown() and built==0,"stay off across auction house visits")
+db.auctionSuggestionsEnabled=true
+G.RefreshUI()
+assert(p:IsShown() and p.body:IsShown())
+ah:Hide();ah.scripts.OnHide(ah)
+print("PASS: suggestions can be turned off")
+
 db.prepRaidChecked={}
 ah.GetEffectiveAlpha=function()return 1 end
 dock:Hide()
