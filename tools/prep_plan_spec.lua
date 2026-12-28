@@ -1238,7 +1238,8 @@ local function chooseScene(index)
     assert(not menu.blocker:IsShown() and sup.sceneFilter.label.text==label)
 end
 assert(sup.strategy:IsShown() and sup.strategy._kind=="primary")
-assert(sup.strategy.anchors.RIGHT[1]==sup.headSubBtn and sup.strategy.anchors.RIGHT[2]=="LEFT")
+assert(sup.strategy.anchors.RIGHT[1]==G.Town.strip.toggle and sup.strategy.anchors.RIGHT[2]=="LEFT")
+assert(G.Town.strip.toggle.anchors.RIGHT[1]==sup.headSubBtn and not G.Town.strip:IsShown())
 assert(sup.sceneFilter.anchors.LEFT[1]==sup.specBtn and sup.sceneFilter.anchors.LEFT[2]=="RIGHT")
 assert(sup.mainTitle.anchors.RIGHT[1]==sup.strategy and sup.mainSub.anchors.RIGHT[1]==sup.strategy)
 do

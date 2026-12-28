@@ -260,6 +260,19 @@ local function run(mask, coldStart)
             SlashCmdList.ALLSET("buffs")
             assert(G.GetActiveTab()=="buffs" and not page:IsShown() and AllSetWindow:IsShown())
             assert(not AllSetDB.buffManagerEnabled and not AllSetWindow.cartJumpBtn:IsShown())
+            do
+                local function click(b) b.scripts.OnClick(b,"LeftButton") end
+                local c=B.panel.controls
+                click(c.options)
+                local choices=B.reminderOptions.controls
+                click(choices.categoryBar)
+                assert(B.DB().categoryBar)
+                click(choices.categoryBar)
+                click(choices.close)
+                assert(not B.Town and not c.town and not G.Town)
+                SlashCmdList.ALLSET("town")
+                assert(G.GetActiveTab()=="buffs" and c.left:IsShown() and not c.enabled._checked)
+            end
         end
         local minutes = assert(B.panel.controls.buffMinutes, "buff timer switch on dedicated page")
         assert(not B.running and not AllSetDB.buffManagerEnabled)
@@ -611,8 +624,57 @@ local function run(mask, coldStart)
                 B.Invalidate()
                 local bar=assert(named.AllSetBlessingBar,"missing paladin buttons")
                 local might,wisdom=bar.cells[1],bar.cells[2]
+                do
+                    local ctl=B.panel.controls
+                    assert(ctl.audit and ctl.raidcd,"two group tabs are available alongside paladin assignments")
+                    local function hit(b) b.scripts.OnClick(b,"LeftButton") end
+                    local R=B.Raid
+                    hit(ctl.audit)
+                    assert(R.audit.panel:IsShown() and not ctl.left:IsShown() and not ctl.modes.auto:IsShown())
+                    assert(R.audit.panel.auto._checked and #R.team==2)
+                    R.OnEvent(nil,"READY_CHECK","player",35)
+                    assert(R.popup and R.popup:IsShown() and R.popup.lines[1]:IsShown())
+                    hit(R.popup.close)
+                    hit(R.audit.panel.auto)
+                    R.OnEvent(nil,"READY_CHECK","player",35)
+                    assert(not R.popup:IsShown(),"honor ready check opt-out")
+                    hit(R.audit.panel.auto)
+                    hit(ctl.raidcd)
+                    assert(R.cd.panel:IsShown() and not R.audit.panel:IsShown() and not R.cd.panel.hud._checked)
+                    hit(R.cd.panel.hud)
+                    assert(R.hud and R.hud:IsShown() and R.hud.title.text:find("团队技能"))
+                    combat=true
+                    R.OnEvent(nil,"PLAYER_REGEN_DISABLED")
+                    R.OnEvent(nil,"READY_CHECK","player",30)
+                    assert(not R.popup:IsShown())
+                    combat=false
+                    hit(R.cd.panel.hud)
+                    assert(not R.hud:IsShown())
+                    SlashCmdList.ALLSET("check")
+                    assert(R.audit.panel:IsShown())
+                    SlashCmdList.ALLSET("raidcd")
+                    assert(R.cd.panel:IsShown())
+                    hit(ctl.personal)
+                    assert(not R.cd.panel:IsShown() and ctl.left:IsShown())
+                end
                 assert(might.attrs.unit=="party1" and might.attrs.spell1==25291)
                 assert(wisdom.attrs.unit=="player" and wisdom.attrs.spell1==25290)
+                do
+                    local previous=IsPlayerSpell
+                    IsPlayerSpell=function(id) return previous(id) or id==25918 or id==1225503 end
+                    B.Invalidate()
+                    wisdom.scripts.PreClick(wisdom,"LeftButton")
+                    assert(wisdom.attrs.spell1==25918 and wisdom.attrs.unit=="player")
+                    assert(wisdom.row.count==1 and wisdom.hand.text:find("强"),"one-person class needs the Greater marker")
+                    wisdom.scripts.OnEnter(wisdom)
+                    local hover=assert(named.AllSetBlessingCoverage)
+                    assert(hover.nextTarget.text:find("强效") and hover.nextTarget.text:find("圣骑士"))
+                    IsPlayerSpell=previous
+                    B.Invalidate()
+                    assert(wisdom.attrs.spell1==25290 and wisdom.hand.text=="" and hover.nextTarget.text:find("单体"))
+                    assert(hover.nextTarget.text:find("未学"),"show why Greater is unavailable")
+                    wisdom.scripts.OnLeave(wisdom)
+                end
                 do
                     local btn=B.panel.controls.unlock
                     btn.scripts.OnClick(btn)
@@ -660,6 +722,30 @@ local function run(mask, coldStart)
                 assert(G.GetActiveTab()=="buffs" and open._kind=="primary")
                 local page=B.Blessings.panel
                 assert(page:IsShown() and page.members[2].data.guid=="party1-guid")
+                do
+                    local previous,read=IsPlayerSpell,C_UnitAuras.GetAuraDataByIndex
+                    local aura=25290
+                    IsPlayerSpell=function(id) return previous(id) or id==25918 or id==1225503 end
+                    C_UnitAuras.GetAuraDataByIndex=function(u,i,filter)
+                        if u=="player" and i==1 and filter=="HELPFUL" then
+                            return {spellId=aura,expirationTime=GetTime()+(aura==25290 and 2100 or 7200)}
+                        end
+                    end
+                    B.Invalidate()
+                    assert(wisdom.attrs.spell1==25918 and wisdom.row.upgrade and page.members[1].state.text:find("可升强效"))
+                    wisdom.scripts.OnEnter(wisdom)
+                    local hover=named.AllSetBlessingCoverage
+                    assert(hover.nextTarget.text:find("升级") and hover.nextTarget.text:find("强效智慧"))
+                    assert(hover.tiles[2].timer.text=="35m","do not replace observed duration before a successful cast")
+                    aura=25918
+                    wisdom.scripts.PreClick(wisdom,"LeftButton")
+                    assert(not wisdom.attrs.type1,"a fresh Greater Wisdom cancels a stale upgrade click")
+                    B.Invalidate()
+                    assert(not wisdom.attrs.spell1 and wisdom.row.count==0 and hover.tiles[2].timer.text=="120m")
+                    wisdom.scripts.OnLeave(wisdom)
+                    IsPlayerSpell,C_UnitAuras.GetAuraDataByIndex=previous,read
+                    B.Invalidate()
+                end
                 local choose=page.classes.ROGUE.kings
                 choose.scripts.OnClick(choose)
                 assert(bar.cells[3].attrs.unit=="party1" and not might.attrs.type1)
@@ -1005,6 +1091,51 @@ local function run(mask, coldStart)
             assert(G.GetActiveTab()=="settings")
         end
     end
+    if mask == 2 then
+        local function click(b,which) b.scripts.OnClick(b,which or "LeftButton") end
+        G.UI.AnimateOpen=function(f) f:Show();if f.scripts.OnShow then f.scripts.OnShow(f) end end
+        local T=assert(G.Town)
+        assert(not T.Enabled() and not calls.AllSet_Buffs)
+        SlashCmdList.ALLSET("town")
+        local ui=upvalue(G.Tabs.supply.Refresh,"ui")
+        local p=assert(T.strip)
+        assert(G.GetActiveTab()=="supply" and p:IsShown() and #p.stock==0)
+        click(p.enabled)
+        assert(T.Enabled() and not calls.AllSet_Buffs)
+        click(ui.btnModeRaid)
+        AllSetDB.prepRaidChecked[13444],AllSetDB.prepRaidQty[13444]=true,10
+        G.RefreshUI()
+        assert(p.stock.byID[13444].target==10)
+        click(p.cells[1],"RightButton")
+        assert(p.stock.byID[13444].ignored and AllSetDB.prepRaidChecked[13444])
+        click(p.cells[1],"RightButton")
+        click(ui.packBtn)
+        assert(ui.packBar:IsShown() and p:IsShown() and ui.rows[1]:IsShown())
+        click(ui.btnModeLevel)
+        assert(not ui.packBar:IsShown() and p:IsShown())
+        local e=ui.rows[1]._entry
+        assert(e and e.item and e.item.id~=13444)
+        click(ui.rows[1])
+        assert(p.stock.byID[e.item.id] and p.stock.byID[13444],"leveling and raid rows in one view")
+        local qty=ui.rows[1].quantity
+        qty:SetFocus();qty:SetText("9");qty:ClearFocus()
+        assert(p.stock.byID[e.item.id].target==9,"edits from the normal list update the restock target")
+        AllSetDB.cart.trade={id=777,name="交易材料",kind="supply",slot=49,qty=1,tradeEnchant="测试"}
+        click(ui.clearBtn)
+        assert(AllSetDB.cart.trade and #p.stock==1 and p.stock.byID[13444],"clear only leveling selections")
+        AllSetDB.prepRaidQty[13444]=4
+        G.RefreshUI()
+        assert(p.stock.byID[13444].target==4)
+        G.ClearAllUnifiedSelections()
+        G.RefreshUI()
+        assert(#p.stock==0 and not p.cells[1]:IsShown())
+        click(p.toggle)
+        assert(not p:IsShown())
+        SlashCmdList.ALLSET("回城补给")
+        assert(p:IsShown() and not calls.AllSet_Buffs)
+        assert(G.SetModuleEnabled("supply",false) and not T.Enabled() and not G.OpenTownSupplies())
+        assert(G.SetModuleEnabled("supply",true) and T.Enabled())
+    end
     if mask == 257 or mask == 258 or mask == 259 then
         assert(AllSetDB.instanceGuardEnabled==nil,"retire the per-character guard switch")
         assert(AllSetInstanceDB.enabled==(mask~=259),"migrate an old opt-in only if the account has not decided")
@@ -1050,8 +1181,9 @@ local function run(mask, coldStart)
         assert(c.raids.label:GetText():find("1") and c.plus:IsShown() and I.Status().used==0)
         assert(not c.refreshRaids:IsShown() and not c.shared and c.info:GetText():find("全账号"))
         assert(not AllSetDB.instanceGuard and AllSetInstanceDB.settings.limit==2)
-        assert(I.RunLabel({name="海加尔峰",kind="raid"})=="[团本] 海加尔峰")
-        assert(I.RunLabel({name="黑石深渊"})=="黑石深渊")
+        click(c.raids)
+        assert(c.info:GetText():find("不占用小队本次数",1,true) and I.Status().used==0)
+        click(c.runs)
         RequestRaidInfo=oldRequest
         click(c.plus)
         assert(I.Status().used==1 and I.hud.count:GetText()=="1 / 2")

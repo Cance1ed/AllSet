@@ -178,6 +178,8 @@ local function tier(lv, items)
 end
 local hp = {{1,118},{3,858},{12,929},{21,1710},{35,3928},{45,13446}}
 local mp = {{5,2455},{14,3385},{22,3827},{31,6149},{41,13443},{49,13444}}
+local T=assert(G.Town)
+AllSetDB.cart={}
 local checked, seen = 0, {}
 for _, sp in ipairs(G.GEAR_SPECS) do
     local mana = sp.class ~= "WARRIOR" and sp.class ~= "ROGUE"
@@ -187,6 +189,17 @@ for _, sp in ipairs(G.GEAR_SPECS) do
         assert(not items[3824] and not items[3829], reason .. " triggered oil must be manual")
         assert(not (G.supplyChosen[3] and G.supplyChosen[4]), reason .. " only one weapon in the preview")
         local expectedMana = mana and tier(lv, mp)
+        if lv==1 or lv==15 or lv==27 or lv==38 or lv==44 or lv==59 then
+            assert(#T.Snapshot()==0,reason.." recommendations do not select anything")
+            local hpEntry=items[tier(lv,hp)]
+            G.CheckLevelingSupply(hpEntry,true)
+            if expectedMana then G.CheckLevelingSupply(items[expectedMana],true) end
+            local stock=T.Snapshot()
+            assert(stock.byID[tier(lv,hp)] and (not expectedMana or stock.byID[expectedMana]),reason.." restock")
+            AllSetDB.cart={}
+            assert(not stock.byID[3824] and not stock.byID[3829] and not stock.byID[12217])
+            for _,r in ipairs(stock) do assert(not r.pending,reason.." cold cache "..r.id) end
+        end
         assert(items[tier(lv, hp)], reason)
         if expectedMana then
             assert(items[expectedMana], reason)

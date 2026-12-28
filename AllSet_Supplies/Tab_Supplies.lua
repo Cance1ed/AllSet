@@ -142,7 +142,7 @@ local function BuyEntry(e)
         local terms = {}
         for _, m in ipairs(e.members) do
             local qty = G.RaidPlanQty(m) - m.effOwned
-            if qty > 0 and not m.def.bop then terms[m.item.name] = { id = m.id, baseName = m.item.baseName or m.item.name, quantity = qty, exact = true } end
+            if qty > 0 and G.SupplyRoute(m.id,m.item)=="auction" then terms[m.item.name] = { id = m.id, baseName = m.item.baseName or m.item.name, quantity = qty, exact = true } end
         end
         if next(terms) then G.RunAuctionatorSearch(terms) else G.Toast("此组合已备齐", "ok") end
     elseif not (e.def and e.def.bop) then
@@ -493,7 +493,7 @@ function M.Build(page)
             local cart = AllSetDB and AllSetDB.cart
             if cart then
                 for k, m in pairs(cart) do
-                    if (m.slot and m.slot > 20) or (m.id and G.supplyByID and G.supplyByID[m.id]) then
+                    if not m.tradeEnchant and G.IsSupplyCartEntry(m) then
                         cart[k] = nil
                     end
                 end
@@ -535,7 +535,8 @@ function M.Build(page)
     end)
 
     ui.strategy = UI.AddChevron(UI.MakeButton(head, 76, 24, "按推荐", "primary"))
-    ui.strategy:SetPoint("RIGHT", ui.headSubBtn, "LEFT", -6, 0)
+    local town=G.Town and G.Town.BuildStrip and G.Town.BuildStrip(rightCard,head,ui.headSubBtn)
+    ui.strategy:SetPoint("RIGHT", town or ui.headSubBtn, "LEFT", -6, 0)
     ui.strategy.label:SetFontObject(UI.Font(11))
     ui.strategy:SetScript("OnClick", function(self)
         local db = G.EnsurePrepDB()
@@ -951,6 +952,13 @@ function M.Refresh()
     local onHome = (raid and selectedRaidCat == 0) or (not raid and selectedLvCat == 0)
     ui.headSubBtn.label:SetText(onHome and "查看清单" or "返回总览")
     ui.headSubBtn:SetKind(onHome and "subtle" or "primary")
+    -- The item header starts 20 px above the list. Leave room for both
+    -- the optional pack controls and the restock summary in either mode.
+    local base=raid and showPackTools and 87 or 52
+    local extra=G.Town and G.Town.RefreshStrip and G.Town.RefreshStrip(base) or 0
+    ui.listHost:ClearAllPoints()
+    ui.listHost:SetPoint("TOPLEFT",1,-base-extra-21)
+    ui.listHost:SetPoint("BOTTOMRIGHT",-1,26)
     if raid then
         raidPlan = G.BuildRaidPlan()
         ui.sceneFilter.label:SetText(db.raidScene == "dungeon" and "日常五人本" or "★ 团本满配")
@@ -1009,9 +1017,6 @@ function M.Refresh()
         -- Right Panel Pack Bar + ListHost positioning
         ui.packBar:SetShown(showPackBar)
         ui.packBarRule:SetShown(showPackBar)
-        ui.listHost:ClearAllPoints()
-        ui.listHost:SetPoint("TOPLEFT", 1, showPackBar and -108 or -73)
-        ui.listHost:SetPoint("BOTTOMRIGHT", -1, 26)
 
         if showPackBar then
             ui.pbNormal:SetShown(not creatingPack)
@@ -1143,11 +1148,8 @@ function M.Refresh()
         ui.catRule:ClearAllPoints()
         ui.catRule:SetPoint("TOPLEFT", 1, -79)
         ui.catRule:SetPoint("TOPRIGHT", -1, -79)
-        ui.listHost:ClearAllPoints()
-        ui.listHost:SetPoint("TOPLEFT", 1, -73)
         ui.columns.action:SetWidth(60)
         ui.columns.actionLabel:SetText(selectedLvCat == 0 and "换选" or "操作")
-        ui.listHost:SetPoint("BOTTOMRIGHT", -1, 26)
 
         local prof = G.GetActiveProfile and G.GetActiveProfile()
         local lv = G.GetTargetLevel and G.GetTargetLevel() or (UnitLevel("player") or 60)

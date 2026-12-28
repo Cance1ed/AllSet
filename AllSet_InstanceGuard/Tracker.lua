@@ -33,6 +33,7 @@ end
 
 -- Only the current visit belongs to the character. Adopt the first
 -- character's preferences once, never replace them on later logins.
+local checkedVisit
 function I.DB()
     local db=AllSetCore.InstanceLedger()
     local old=AllSetDB.instanceGuard
@@ -51,7 +52,21 @@ function I.DB()
             reentry=visit.reentry,departed=visit.departed}
     end
     AllSetDB.instanceGuard=nil
-    return db,db.settings,AllSetDB.instanceGuardVisit
+    local visit=AllSetDB.instanceGuardVisit
+    -- Previous versions could leave a character inside a raid visit.
+    -- Detach only that obsolete cursor. Keep the account's saved lockouts.
+    if checkedVisit~=visit then
+        checkedVisit=visit
+        if visit.lastID then
+            for _,run in ipairs(db.runs) do
+                if run.id==visit.lastID and run.kind=="raid" then
+                    visit.lastID,visit.group,visit.reset,visit.reentry,visit.departed=nil,nil,nil,nil,nil
+                    break
+                end
+            end
+        end
+    end
+    return db,db.settings,visit
 end
 
 local families = {[189]="血色修道院",[349]="玛拉顿",[429]="厄运之槌",[229]="黑石塔",[329]="斯坦索姆"}
@@ -80,28 +95,6 @@ local function lastRun(db, visit)
     end
 end
 
-local function sameDifficulty(a,b)
-    return not a.difficulty or not b.difficulty or a.difficulty==b.difficulty
-end
-
-local function raidLock(db,zone,now)
-    for _,r in ipairs(db.raids[I.PlayerName()] or {}) do
-        if r.expires>now and (r.map==zone.map or r.name==zone.name) and sameDifficulty(r,zone) then
-            return r.lockout
-        end
-    end
-end
-
--- A new raid may acquire its lockout only after the first kill. Attach it
--- to the visit in progress without turning a saved-instance update into an entry.
-function I.BindRaidLock()
-    local db,_,visit=I.DB()
-    local run=lastRun(db,visit)
-    if run and run.kind=="raid" and not run.left and not run.lockout then
-        run.lockout=raidLock(db,run,I.Now())
-    end
-end
-
 -- Compare peers, not the player or party leader. Losing a single teammate or
 -- changing leader is not evidence of a different instance.
 local function changedParty(previous, current)
@@ -122,7 +115,6 @@ end
 local function start(db, visit, zone, now, reason)
     local run = append(db, {owner=I.Character(),map=zone.map,name=zone.name,entered=now,
         kind=zone.kind,difficulty=zone.difficulty,
-        lockout=zone.kind=="raid" and raidLock(db,zone,now) or nil,
         series=family(zone),reason=reason,wing=zone.wing})
     visit.lastID, visit.group = run.id, zone.group
     visit.reset, db.blockedUntil, visit.reentry, visit.departed = nil, nil, nil, nil
@@ -135,19 +127,6 @@ function I.Suspend()
     if last and not last.left then last.suspended=I.Now() end
 end
 
--- The same lockout can be revisited with a different roster or after
--- visiting another instance. Only reuse a visit within its counting window.
-local function recentRaid(db,cfg,zone,now,lockout)
-    local owner,player=I.Character(),I.PlayerName()
-    for i=#db.runs,1,-1 do
-        local run=db.runs[i]
-        if run.kind=="raid" and run.map==zone.map and run.lockout==lockout and sameDifficulty(run,zone)
-            and mine(run,owner,player) and not run.ignored and run.left and (zone.ghost or I.Expires(run,cfg)>now) then
-            return run
-        end
-    end
-end
-
 function I.Visit(zone)
     local db, cfg, visit = I.DB()
     local now, last = I.Now(), lastRun(db, visit)
@@ -157,10 +136,9 @@ function I.Visit(zone)
             table.remove(db.runs, i)
         end
     end
-    local raid=zone.kind=="raid"
-    local dungeon = (zone.kind=="party" or raid) and zone.map and zone.map>0 and not excluded[zone.name]
+    -- A direct transfer to a raid still closes the previous dungeon.
+    local dungeon = zone.kind=="party" and zone.map and zone.map>0 and not excluded[zone.name]
     local same=last and last.map==zone.map and (last.kind or "party")==zone.kind
-        and (not raid or sameDifficulty(last,zone))
     if last and not last.left then
         if dungeon and same then
             if last.suspended then last.suspended=nil; return "resume" end
@@ -173,30 +151,21 @@ function I.Visit(zone)
         if not dungeon and exiting then return "exit" end
     end
     if not dungeon then return "outside" end
-    local lockout=raid and raidLock(db,zone,now)
-    local prior=lockout and recentRaid(db,cfg,zone,now,lockout)
-    if prior then
-        prior.left=nil
-        visit.lastID,visit.group=prior.id,zone.group
-        visit.reentry,visit.departed,visit.reset,db.blockedUntil=nil,nil,nil,nil
-        return "return"
-    end
     if not same or last.ignored then return start(db,visit,zone,now,"进入副本") end
-    if lockout and last.lockout and lockout~=last.lockout then return start(db,visit,zone,now,"新团本进度") end
     if visit.reset then return start(db,visit,zone,now,"重置后进入") end
     -- During corpse recovery the party roster may not have arrived yet.
     -- Only an actual GROUP_LEFT should make that empty roster meaningful.
     local group=zone.group
     if zone.ghost and not visit.departed and group and not next(group) then group=nil end
-    if not (raid and zone.ghost) and (changedParty(visit.group,group) or (visit.departed and group and not next(group))) then
+    if changedParty(visit.group,group) or (visit.departed and group and not next(group)) then
         return start(db,visit,zone,now,"队伍变化")
     end
     if not zone.ghost and last.wing and zone.wing and last.wing ~= zone.wing then
         return start(db,visit,zone,now,"切换分区")
     end
     if not zone.ghost and I.Expires(last,cfg)<=now then return start(db,visit,zone,now,"间隔一小时") end
-    visit.reentry = not (raid and zone.ghost) and {left=last.left,entered=now,
-        ghost=zone.ghost,unknownCopy=not last.uid} or nil
+    visit.reentry = {left=last.left,entered=now,
+        ghost=zone.ghost,unknownCopy=not last.uid}
     visit.group, visit.departed = group or visit.group, nil
     last.left = nil
     return "return"
@@ -327,7 +296,7 @@ function I.SplitLast(name,exitTime,entryTime)
     for i=#db.runs,1,-1 do
         local other=db.runs[i]
         if other==run then break end
-        if not other.ignored and mine(other,I.Character(),I.PlayerName()) then return false end
+        if other.kind~="raid" and not other.ignored and mine(other,I.Character(),I.PlayerName()) then return false end
     end
     local nextRun=append(db,{owner=run.owner,kind=run.kind,map=run.map,name=run.name,series=run.series,
         wing=run.wing,difficulty=run.difficulty,entered=entered,left=run.left,splitFrom=run.id,reason="手动拆分"})
@@ -342,7 +311,7 @@ function I.Correct(delta)
     if delta==-1 then
         for i=#db.runs,1,-1 do
             local row=db.runs[i]
-            if mine(row,owner,player) and not row.ignored and (row.left or now)>now-86400 then
+            if row.kind~="raid" and mine(row,owner,player) and not row.ignored and (row.left or now)>now-86400 then
                 if row.splitFrom and row.left and row.id==visit.lastID then
                     for j=i-1,1,-1 do
                         local original=db.runs[j]
@@ -381,7 +350,8 @@ function I.Status()
     for i=#db.runs,1,-1 do
         local run = db.runs[i]
         local own=mine(run,owner,player)
-        if not run.ignored and (run.left or run.entered) > now-86400 then
+        -- Old dungeon rows and manual corrections may have no kind.
+        if run.kind~="raid" and not run.ignored and (run.left or run.entered) > now-86400 then
             if own then s.canUndo=true end
             s.history[#s.history+1] = run
             if run.entered > now-86400 then s.daily = s.daily + 1 end

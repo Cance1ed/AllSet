@@ -56,7 +56,7 @@ function G.BuildAuctionSuggestions(plan)
     local rows, reserved = {}, {}
     for _, entry in ipairs(plan.rows) do
         if entry.id then reserved[entry.id] = true end
-        if not entry.bop and entry.needQty > 0 then
+        if not entry.bop and not entry.vendor and entry.needQty > 0 then
             local quote = G.shoppingQuotes[entry.id] or G.GetGearShoppingQuote(entry.id, entry.name)
             rows[#rows+1] = {
                 id=entry.id, item=entry, needQty=entry.needQty, source="清单",
@@ -84,7 +84,8 @@ function G.BuildAuctionSuggestions(plan)
             price=G.GetSupplyMarketPrice(id), owned=owned,
         }
     end
-    if G.IsModuleEnabled("supply") then addSupplies(suggest, level, class, spec) end
+    local following=G.Town and G.Town.Enabled()
+    if not following and G.IsModuleEnabled("supply") then addSupplies(suggest, level, class, spec) end
     if G.IsModuleEnabled("enchant") and spec.class == class then addEnchants(suggest) end
     return rows
 end

@@ -11,7 +11,7 @@ local function cancel()
 end
 
 local enteredCombat,voiceOnly
-local stockChanged,hasQuick=false,false
+local stockChanged,hasQuick,hasWeapon=false,false,false
 local talentEvents={ACTIVE_TALENT_GROUP_CHANGED=true,PLAYER_SPECIALIZATION_CHANGED=true,
     PLAYER_TALENT_UPDATE=true,TRAIT_CONFIG_UPDATED=true,TRAIT_CONFIG_CREATED=true,CHARACTER_POINTS_CHANGED=true}
 local function refresh()
@@ -43,13 +43,14 @@ local function refresh()
         plan,B.catalog=B.Plan()
         dirty=false
         local active={}
-        hasQuick=false
+        hasQuick,hasWeapon=false,false
         local stockOnly=B.Options().stockOnly
         local muted=B.Mutes()
         for _,r in ipairs(plan) do
             if not muted[r.key] and not (stockOnly and r.item and r.count==0) then
                 active[#active+1]=r
                 if r.group.quick then hasQuick=true end
+                if r.slot or r.key=="makeStone" then hasWeapon=true end
             end
         end
         plan=active
@@ -121,8 +122,13 @@ local function refresh()
         for _,r in ipairs(visible) do watched[r.key]=true end
     end
     B.rows=all
-    B.Render(all,visible,combat,dead,watched)
-    if B.panel and B.panel:IsVisible() and not combat then B.RefreshSettings() end
+    -- Share the existing wake-up for bounded native retries. A successful
+    -- layout, combat or a permanently failed slot never adds a timer.
+    local nextRetry=B.Render(all,visible,combat,dead,watched)
+    if nextRetry then delay=math.min(delay or math.huge,nextRetry-now) end
+    if B.panel and B.panel:IsVisible() and not combat then
+        B.RefreshSettings()
+    end
     if C_Timer and C_Timer.NewTimer and delay and not dead then
         timer=C_Timer.NewTimer(math.max(.2,delay+.05),refresh)
     end
@@ -201,6 +207,16 @@ listener:SetScript("OnEvent",function(_,event,unit,_,spell)
     end
     if event=="PLAYER_LEVEL_UP" then B.newLevel=tonumber(unit) end
     if event=="PLAYER_ENTERING_WORLD" then B.newLevel=nil end
+    if event=="PLAYER_MOUNT_DISPLAY_CHANGED" then
+        if B.Options().hideMounted then queue() end
+        return
+    end
+    -- Enchant charges can change frequently. Resample both hands without
+    -- rebuilding a pack or reassigning any locked combat action.
+    if event=="WEAPON_ENCHANT_CHANGED" or event=="PLAYER_UPDATE_RESTING" then
+        if hasWeapon or event=="PLAYER_UPDATE_RESTING" then queue() end
+        return
+    end
     if event=="UPDATE_EXHAUSTION" or event=="PLAYER_XP_UPDATE" or event=="NEW_TOY_ADDED" then
         if B.activeMode=="level" and B.Level()<60 then queue() end
         return
@@ -235,6 +251,7 @@ function B.ApplyEnabled()
     listener:UnregisterAllEvents()
     dirty=true
     if B.Debuffs then B.Debuffs.Apply() end
+    if B.Raid and B.Raid.Apply then B.Raid.Apply() end
     if not B.running then
         B.ResetSleep()
         B.ResetMeal()
@@ -272,6 +289,8 @@ function B.ApplyEnabled()
     pcall(listener.RegisterEvent,listener,"ADDON_RESTRICTION_STATE_CHANGED")
     for event in pairs(talentEvents) do pcall(listener.RegisterEvent,listener,event) end
     pcall(listener.RegisterEvent,listener,"PLAYER_ROLES_ASSIGNED")
+    pcall(listener.RegisterEvent,listener,"PLAYER_MOUNT_DISPLAY_CHANGED")
+    pcall(listener.RegisterEvent,listener,"WEAPON_ENCHANT_CHANGED")
     for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED","PLAYER_DEAD",
         "PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_EQUIPMENT_CHANGED","BAG_UPDATE_DELAYED","GROUP_ROSTER_UPDATE",
         "SPELLS_CHANGED","PLAYER_LEVEL_UP",

@@ -55,7 +55,7 @@ local function report()
     local send=C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
     local suffix=s.blocked and "服务器已拒绝进本" or s.readyAt and ("预计 "..I.Duration(s.readyAt-I.Now()).." 后可再开")
         or s.remaining==0 and "等出本后开始计时" or ("还可新开 "..s.remaining.." 次")
-    local text=("[All Set] 全账号本小时预估已用 %d/%d 次，%s。"):format(s.used,s.limit,suffix)
+    local text=("[All Set] 本小时全账号小队本预估已用 %d/%d 次，%s。"):format(s.used,s.limit,suffix)
     if not send or not pcall(send,text,channel) then G.Toast("暂时无法发送队伍消息。","warn") end
 end
 
@@ -99,7 +99,7 @@ function I.BuildSettings(parent,back,onEnable)
     end
     switch(rules,"fromEnter",92,"进本时开始计时","关闭时从出本开始，每次单独计算 60 分钟。")
     switch(rules,"extraWarn",136,"额外限制提醒","同系列 1 小时内重复进本，或近 24 小时达到 30 次时提醒。")
-    label(rules,18,190,11,"各角色共用进本次数和恢复时间，团本进度按角色独立记录。",true)
+    label(rules,18,190,11,"全账号共用小队本次数和恢复时间，团本只记录进度。",true)
     local view=card(false,280,230,"显示与提醒")
     local reset=UI.MakeButton(view,88,25,"重置位置","default")
     reset:SetPoint("TOPRIGHT",-15,-8)
@@ -205,7 +205,7 @@ function I.DrawPanel(s,cfg,now)
     if raids then
         c.summary:SetText("全账号团本进度  ·  "..#rows.." 条")
         c.summary:SetTextColor(.53,.87,1)
-        c.info:SetText("各角色登录后独立同步。进入新团本计一次，击败首领不另计。")
+        c.info:SetText("团本进度按角色独立同步，不占用小队本次数。")
         c.raidNote:SetText(not on and "全账号监控已关闭，仅显示已保存的进度。"
             or InCombatLockdown() and "脱战后刷新当前角色。"
             or ("当前角色  ·  "..(I.PlayerName() or "读取中")..(I.lastRaidSync and "  ·  上次同步 "..clock(I.lastRaidSync) or "")))
@@ -232,7 +232,7 @@ function I.DrawPanel(s,cfg,now)
                 row.value:SetText(I.Duration(run.expires-now))
             else
                 local repeated=run.series and (s.series[run.series] or 0)>1
-                row.name:SetText(I.RunLabel(run)..(repeated and "  ·  同系列 "..s.series[run.series].." 次" or ""))
+                row.name:SetText(run.name..(repeated and "  ·  同系列 "..s.series[run.series].." 次" or ""))
                 local timing=clock(run.entered)..(run.left and " – "..clock(run.left) or run.suspended and "  暂停" or "  本内")
                 row.sub:SetText(I.OwnerLabel(run).."  ·  "..timing.."  ·  "..(run.reason or ""))
                 row.value:SetText(I.RunTime(run,cfg,now))

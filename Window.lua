@@ -145,7 +145,7 @@ end
 function G.GetUnifiedPlan(forceRebuild)
     if forceRebuild or not cachedPlan then
         cachedPlan = G.BuildUnifiedShoppingList and G.BuildUnifiedShoppingList() or {
-            rows = {}, buyable = {}, bop = {}, satisfied = {}, enchants = {},
+            rows = {}, buyable = {}, vendors = {}, bop = {}, satisfied = {}, enchants = {},
             totalCost = 0, enchantCount = 0, raidCount = 0, gearCount = 0,
         }
     end
@@ -281,7 +281,7 @@ function G.ClearGearCart()
     if not cart then return 0 end
     local removed = 0
     for name, meta in pairs(cart) do
-        local isSupply = (meta.kind == "supply") or (meta.slot and meta.slot > 20) or (meta.id and G.supplyByID and G.supplyByID[meta.id])
+        local isSupply = G.IsSupplyCartEntry(meta)
         local isWardrobe = (meta.kind == "wardrobe")
         if not isSupply and not isWardrobe then
             cart[name] = nil
@@ -306,7 +306,7 @@ function G.PruneEquippedCartGear()
     end
     local pruned = 0
     for name, meta in pairs(cart) do
-        local isSupply = (meta.kind == "supply") or (meta.slot and meta.slot > 20) or (meta.id and G.supplyByID and G.supplyByID[meta.id])
+        local isSupply = G.IsSupplyCartEntry(meta)
         local isWardrobe = (meta.kind == "wardrobe")
         if not isSupply and not isWardrobe then
             local equippedHere
@@ -694,6 +694,10 @@ end
 function G.SearchSingleItem(item, qty)
     if not item or not item.name then return end
     local id = item.id
+    if id and G.SupplyRoute and G.SupplyRoute(id,item)~="auction" then
+        G.Toast("此物品需要自备或向商人购买。","info")
+        return false
+    end
     local locName = (id and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or item.baseName or item.name
     local isPrepOrSupply = id and ((G.prepTrackedItemIDs and G.prepTrackedItemIDs[id]) or (G.supplyByID and G.supplyByID[id]))
     local isGear = not isPrepOrSupply and (qty == nil or item.kind == "gear" or item.kind == "wardrobe"
@@ -712,7 +716,9 @@ end
 function G.ExecuteUnifiedBuy()
     local plan = G.GetUnifiedPlan(true)
     if #plan.buyable == 0 then
-        if #plan.rows > 0 then
+        if plan.vendors and #plan.vendors > 0 then
+            G.Toast(("还有 %d 项需向商人购买，暂无拍卖行采购需求。"):format(#plan.vendors), "ok")
+        elseif #plan.rows > 0 then
             G.Toast("所需物品库存均已充足，或仅含拾绑自备材料！", "ok")
         else
             G.Toast("请先勾选附魔、打本补给或装备", "warn")
@@ -752,7 +758,66 @@ end
 -------------------------------------------------------------------------------
 -- Rich Shared Tooltips (Dual Gear Compare / Supply / Enchant Reagents)
 -------------------------------------------------------------------------------
-local auctionTip, equippedTip
+local auctionTip, equippedTip, comparison, itemEvents
+local warmRequests={}
+
+-- Never enumerate the auction catalog for tooltips. Only visible gear rows
+-- and the currently compared slot may warm the item cache.
+function G.WarmGearItem(id)
+    if not id or not C_Item or not C_Item.RequestLoadItemDataByID or G.scanInProgress then return end
+    if C_Item.IsItemDataCachedByID and C_Item.IsItemDataCachedByID(id) then return end
+    local now=GetTime()
+    if warmRequests[id] and now-warmRequests[id]<8 then return end
+    warmRequests[id]=now
+    pcall(C_Item.RequestLoadItemDataByID,id)
+end
+
+local function stopComparison()
+    comparison=nil
+    if itemEvents then itemEvents:UnregisterAllEvents() end
+end
+
+local function waiting(tip)
+    if tip.NumLines and tip:NumLines()==0 then return true end
+    local line=tip.GetName and _G[tip:GetName().."TextLeft1"]
+    if not line then return false end
+    local title=line:GetText()
+    if issecretvalue and issecretvalue(title) then return false end
+    if type(title)~="string" or title=="" then return true end
+    return title:find("正在获取物品信息",1,true) or title:find("正在獲取物品資訊",1,true)
+        or title:find("Retrieving item information",1,true)
+        or (RETRIEVING_ITEM_INFO and title:find(RETRIEVING_ITEM_INFO,1,true))
+end
+
+local function showGearItem(state,tip,item,id,link,slot)
+    tip:SetOwner(state.owner,"ANCHOR_NONE")
+    tip:ClearLines()
+    local function draw(method,...)
+        if not method then return false end
+        local ok,result=pcall(method,tip,...)
+        return ok and result~=false and not waiting(tip)
+    end
+    if slot and draw(tip.SetInventoryItem,"player",slot) then return end
+    if link and draw(tip.SetHyperlink,link) then return end
+    -- Never substitute a plain ID for a random suffix or enchanted link.
+    if not link and id and draw(tip.SetItemByID,id) then return end
+    tip:ClearLines()
+    local title=item and item.name and UI.ColoredItemName(item) or link and link:match("|h%[(.-)%]|h")
+    tip:SetText(title or ("物品 #"..tostring(id or "?")),1,1,1)
+    if item and item.stats and G.FormatStatShort then
+        local parts={}
+        for stat,value in pairs(item.stats) do
+            if type(value)=="number" and value>0 then
+                local s=G.FormatStatShort(stat,value)
+                if s then parts[#parts+1]=s end
+            end
+        end
+        table.sort(parts)
+        if #parts>0 then tip:AddLine(table.concat(parts," · "),.66,.89,.78,true) end
+    end
+    tip:AddLine("暂用已记录的装备信息",.68,.77,.87)
+    if id then state.pending[id]=true end
+end
 
 local function EnsureTooltips()
     if not auctionTip then
@@ -762,15 +827,15 @@ local function EnsureTooltips()
 end
 
 function G.HideAllTooltips()
+    stopComparison()
     if auctionTip then auctionTip:Hide() end
     if equippedTip then equippedTip:Hide() end
     GameTooltip:Hide()
 end
 
-function G.ShowDualTooltips(owner, item, slotIndex, candData)
-    G.HideAllTooltips()
-    if not item or not item.link then return end
-    EnsureTooltips()
+local function renderComparison(state)
+    local owner,item,slotIndex,candData=state.owner,state.item,state.slot,state.cand
+    state.pending={}
 
     local sIdx = slotIndex or 1
     if sIdx == 0 then
@@ -779,8 +844,8 @@ function G.ShowDualTooltips(owner, item, slotIndex, candData)
     end
     local invSlot = G.inventorySlots and G.inventorySlots[sIdx]
 
-    auctionTip:SetOwner(owner, "ANCHOR_NONE")
-    auctionTip:SetHyperlink(item.link)
+    local id=item.id or tonumber(item.link and item.link:match("item:(%d+)"))
+    showGearItem(state,auctionTip,item,id,item.link)
     if candData and candData.needsMainHand then
         auctionTip:AddLine("当前使用双手武器，未找到可搭配的单手主手。", 1, 0.82, 0.36)
     elseif candData and candData.unscored then
@@ -845,11 +910,13 @@ function G.ShowDualTooltips(owner, item, slotIndex, candData)
     end
     auctionTip:Show()
 
-    equippedTip:SetOwner(owner, "ANCHOR_NONE")
     local hasEq = invSlot and GetInventoryItemLink("player", invSlot)
-    if hasEq then
-        equippedTip:SetInventoryItem("player", invSlot)
+    local eqID=invSlot and GetInventoryItemID and GetInventoryItemID("player",invSlot)
+        or tonumber(hasEq and hasEq:match("item:(%d+)"))
+    if hasEq or eqID then
         local eqObj = G.equipped and G.equipped[sIdx]
+        if eqObj and (eqID and eqObj.id~=eqID or hasEq and eqObj.link and eqObj.link~=hasEq) then eqObj=nil end
+        showGearItem(state,equippedTip,eqObj,eqID,hasEq,invSlot)
         equippedTip:AddLine(" ")
         equippedTip:AddDoubleLine(
             "当前装备 · " .. (G.slots[sIdx] or ""),
@@ -857,6 +924,8 @@ function G.ShowDualTooltips(owner, item, slotIndex, candData)
             0.75, 0.80, 0.88, 1, 1, 1
         )
     else
+        equippedTip:SetOwner(owner,"ANCHOR_NONE")
+        equippedTip:ClearLines()
         equippedTip:SetText("当前装备 · " .. (G.slots[sIdx] or ""), 1, 1, 1)
         equippedTip:AddLine("该部位未装备（评分 0.0）", 0.72, 0.76, 0.82)
     end
@@ -878,6 +947,68 @@ function G.ShowDualTooltips(owner, item, slotIndex, candData)
     auctionTip:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
     equippedTip:ClearAllPoints()
     equippedTip:SetPoint("TOPLEFT", auctionTip, "TOPRIGHT", 6, 0)
+end
+
+local function refreshComparison(state)
+    if comparison~=state or state.rendering then return end
+    local owner=state.owner
+    if owner.IsVisible and not owner:IsVisible() or owner.IsMouseOver and not owner:IsMouseOver()
+        or state.row and (not owner._cand or owner._cand.item~=state.item or owner._cand.slotIndex~=state.slot)
+        or owner._gearIndex and (not G.chosen or G.chosen[owner._gearIndex]~=state.item) then
+        stopComparison()
+        auctionTip:Hide();equippedTip:Hide()
+        return
+    end
+    if state.row then state.cand=owner._cand end
+    state.rendering=true
+    renderComparison(state)
+    if next(state.pending) and state.tries<5 then
+        if not itemEvents then
+            itemEvents=CreateFrame("Frame")
+            itemEvents:SetScript("OnEvent",function(_,_,id,success)
+                local current=comparison
+                if not current or current.rendering or not current.pending[id] or not success then return end
+                warmRequests[id]=nil
+                if current.queued then return end
+                current.queued=true
+                C_Timer.After(0,function()
+                    current.queued=false
+                    if comparison==current and current.tries<5 then
+                        current.tries=current.tries+1
+                        refreshComparison(current)
+                    end
+                end)
+            end)
+        end
+        itemEvents:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+        pcall(itemEvents.RegisterEvent,itemEvents,"ITEM_DATA_LOAD_RESULT")
+        for id in pairs(state.pending) do
+            if not state.requested[id] then
+                state.requested[id]=true
+                G.WarmGearItem(id)
+            end
+        end
+    else stopComparison() end
+    state.rendering=false
+end
+
+function G.ShowDualTooltips(owner,item,slotIndex,candData)
+    G.HideAllTooltips()
+    if not owner or not item or not (item.link or item.id) then return end
+    EnsureTooltips()
+    local state={owner=owner,item=item,slot=slotIndex,cand=candData,row=owner._cand~=nil,tries=0,requested={}}
+    comparison=state
+    refreshComparison(state)
+    -- A cached ID can still have a pending hyperlink. Keep only one retry
+    -- queued at a time and cancel the chain on a new hover or successful load.
+    local delays={.12,.3,.8,1.6,3}
+    local function retry()
+        if comparison~=state then return end
+        state.tries=state.tries+1
+        refreshComparison(state)
+        if comparison==state then C_Timer.After(delays[state.tries+1],retry) end
+    end
+    if comparison==state then C_Timer.After(delays[1],retry) end
 end
 
 function G.ShowSupplyTooltip(owner, entry)
@@ -1323,7 +1454,7 @@ local function RefreshTabStyles(instant)
             if G.chosen[s] then gearUp = gearUp + 1 end
         end
     end
-    local buyN = #plan.buyable
+    local buyN = #plan.buyable + #(plan.vendors or {})
     local ar, ag, ab = UI.Accent()
 
     local activeBtn, tabX = nil, 0
@@ -1457,10 +1588,18 @@ local function RefreshHeaderAndFooter()
         toast.text = nil
         local parts = {}
         if plan.enchantCount > 0 then parts[#parts + 1] = ("|c%s%d|r 附魔"):format(UI.AccentHex(0.25), plan.enchantCount) end
-        if plan.raidCount > 0 then parts[#parts + 1] = ("|c%s%d|r 补给"):format(UI.AccentHex(0.25), plan.raidCount) end
+        local supplies = plan.supplyCount or plan.raidCount
+        if supplies > 0 then parts[#parts + 1] = ("|c%s%d|r 补给"):format(UI.AccentHex(0.25), supplies) end
         if plan.gearCount > 0 then parts[#parts + 1] = ("|c%s%d|r 装备"):format(UI.HEX.up, plan.gearCount) end
 
-        if #plan.buyable > 0 then
+        if plan.vendors and #plan.vendors > 0 then
+            local summary = ("商人待购 |c%s%d|r 项"):format(UI.HEX.gold, #plan.vendors)
+            if #plan.buyable > 0 then
+                summary = summary .. ("  ·  拍卖行 |c%s%d|r 项  ·  %s"):format(
+                    UI.HEX.gold, #plan.buyable, UI.ShoppingAmount(plan.buyable, plan.totalCost))
+            end
+            win.summaryText:SetText(summary)
+        elseif #plan.buyable > 0 then
             local srcStr = #parts > 0 and ("已勾 " .. table.concat(parts, " + ") .. " → ") or ""
             win.summaryText:SetText(("%s需购 |c%s%d|r 项  ·  %s"):format(
                 srcStr, UI.HEX.gold, #plan.buyable, UI.ShoppingAmount(plan.buyable, plan.totalCost)))
@@ -1502,7 +1641,7 @@ local function RefreshHeaderAndFooter()
     end
 
     -- Jump-to-Cart button
-    win.cartJumpBtn.label:SetText(("清单 (%d)"):format(#plan.buyable))
+    win.cartJumpBtn.label:SetText(("清单 (%d)"):format(#plan.buyable + #(plan.vendors or {})))
     win.cartJumpBtn:SetKind(activeTab == "cart" and "primary" or "subtle")
 
     -- Primary Gold Sheen Checkout CTA
@@ -1561,7 +1700,18 @@ function buffPage.Refresh()
     if section then G.Buffs.SelectSection(section) else G.Buffs.RefreshSettings() end
 end
 
+function G.OpenTownSupplies()
+    if not G.IsModuleEnabled("supply") or not (G.Town and G.Town.Open) then
+        G.Toast("请先在设置中启用打本补给。","warn")
+        return false
+    end
+    if InCombatLockdown() then G.Toast("脱战后再查看回城补给。","info");return false end
+    if win and win:IsShown() then G.SelectTab("supply",false) else G.ToggleWindow("supply") end
+    return G.Town.Open()
+end
+
 function G.OpenBuffPage(section)
+    if section=="town" then return G.OpenTownSupplies() end
     if section=="blessings" and select(2,UnitClass("player"))~="PALADIN" then
         G.Toast("祝福分配仅限圣骑士。","info")
         return false
@@ -1956,6 +2106,7 @@ end
 -------------------------------------------------------------------------------
 function G.RefreshUI(source)
     cachedPlan = nil
+    if G.Town and G.Town.RefreshNotice then G.Town.RefreshNotice() end
     if G.UpdateSideButton then G.UpdateSideButton() end
     if not win or not win:IsShown() then return end
     if G.RefreshPrepData and not G.prepEnchantSlots then G.RefreshPrepData() end
@@ -2145,6 +2296,9 @@ local function PopulateMinimapTooltip(tt)
         tt:AddLine("附魔体检：|cff57e094全身已附魔|r", 1, 1, 1)
     end
     local plan = G.GetUnifiedPlan()
+    if plan.vendors and #plan.vendors > 0 then
+        tt:AddLine(("商人待购 %d 项"):format(#plan.vendors), 1.0, 0.84, 0.36)
+    end
     if #plan.buyable > 0 then
         tt:AddLine(("待购清单：%d 项 · %s"):format(#plan.buyable, UI.ShoppingAmount(plan.buyable, plan.totalCost)), 1.0, 0.84, 0.36)
     end
@@ -2340,8 +2494,17 @@ SlashCmdList.ALLSET = function(msg)
         G.OpenBuffPage("voice")
     elseif cmd == "debuff" or cmd == "debuffs" or cmd == "减益" then
         G.OpenBuffPage("debuffs")
+    elseif cmd == "check" or cmd == "团队检查" then
+        G.OpenBuffPage("audit")
+    elseif cmd == "town" or cmd == "回城补给" then
+        G.OpenTownSupplies()
+    elseif cmd == "raidcd" or cmd == "重要技能" then
+        G.OpenBuffPage("raidcd")
     elseif cmd == "bless" or cmd == "祝福" then
         G.OpenBuffPage("blessings")
+    elseif cmd == "buffdiag" or cmd == "增益诊断" then
+        local report=G.Buffs and G.Buffs.NativeReport
+        print("|cff62dbffAll Set|r  "..(report and report() or "增益管理尚未加载。"))
     elseif cmd == "buffs" or cmd == "buff" or cmd == "增益" then
         G.OpenBuffPage("personal")
     elseif cmd:match("^guard%s+split%f[%W]") then

@@ -6,7 +6,7 @@ local question="Interface\\Icons\\INV_Misc_QuestionMark"
 -- Secure actions never run from an event or timer. Clear every old target
 -- before reusing the cell for another item, spell or information-only icon.
 local function blocked(r)
-    if r.infoOnly then return true end
+    if r.infoOnly or r.conflict then return true end
     if r.progressEnd then return true end
     return r.key=="sleepingBag" and (r.state=="cooldown" or r.state=="active" or r.state=="unavailable" or r.state=="unknown")
 end
@@ -151,6 +151,7 @@ end
 function B.Tip(cell,r,settings)
     if not r then return end
     if r.bless then return P.ShowCoverage(cell) end
+    if r.categoryKey then return B.QuickBar.Enter(cell) end
     local t=GameTooltip
     t:SetOwner(cell,"ANCHOR_RIGHT")
     if r.key=="tent" then
@@ -236,7 +237,9 @@ function B.Tip(cell,r,settings)
             if #alternatives>0 then t:AddLine("背包可选 "..table.concat(alternatives,"、"),.66,.86,1,true) end
         end
     end
-    if r.progressEnd then
+    if r.conflict then
+        t:AddLine("已有其他合剂生效，已停用左键以免覆盖。",1,.48,.28,true)
+    elseif r.progressEnd then
         local prefix=r.state=="sleeping" and (r.stacks==3 and "预计刷新 " or "距离下一层 ") or "距离饱食 "
         t:AddLine(prefix..progressText(r.progressEnd),.54,1,.84)
     elseif r.state=="missing" then t:AddLine("尚未获得此增益",1,.65,.32)
@@ -249,6 +252,9 @@ function B.Tip(cell,r,settings)
         end
     end
     if not settings then
+        if r.quickSource then
+            t:AddLine(r.recommended and "当前首选" or "背包替代品 · 使用一次，不更改设置",1,.85,.46,true)
+        end
         if r.item and r.count==0 then t:AddLine("背包中已用完",1,.54,.3)
         elseif r.group.quick and r.cooldown then t:AddLine("冷却剩余 "..B.Time(r.cooldown),1,.78,.3)
         elseif r.progressEnd then t:AddLine("计时中，已暂停使用。",.7,.83,.94)
@@ -370,9 +376,11 @@ local function cellFor(holder,index,secure)
         cell:SetScript("OnEnter",function(self) B.Tip(self,self.row) end)
         cell:SetScript("OnLeave",function(self)
             if self.blessingBar then P.HideCoverage(self) else GameTooltip:Hide() end
+            if self.row and (self.row.categoryKey or self.row.quickSource) then B.QuickBar.Leave() end
         end)
         cell:HookScript("OnClick",function(self,button,down)
             if down or InCombatLockdown() or not self.row then return end
+            if self.row.categoryKey or self.row.quickSource then return B.QuickBar.Click(self,button) end
             if self.row.bless then
                 if button=="RightButton" then B.OpenBlessings()
                 elseif button=="LeftButton" then B.RefreshBlessingsSoon() end
@@ -408,7 +416,8 @@ local function paint(cell,r,cfg)
     elseif empty then a,b,c=.47,.47,.52
     elseif r.state=="active" then a,b,c=.24,.76,.52
     elseif r.state~="missing" then a,b,c=UI.Accent() end
-    cell.missing=r.state=="missing"
+    cell.missing=(r.state=="missing" and not r.quickSource) or r.recommended or false
+    if r.conflict then cell.missing=false;a,b,c=1,.28,.18 end
     B.PaintEdge(cell,cfg,cell.missing,false,a,b,c)
     cell.icon:SetTexture(B.Icon(r))
     cell.icon:SetDesaturated(empty or (r.state=="missing" and not r.item and not r.spell and not r.toy) or false)
@@ -432,6 +441,15 @@ local function paint(cell,r,cfg)
     cell.hand:SetText(r.slot==16 and "主" or r.slot==17 and "副" or "")
     local caption=r.state=="camping" and "休息中" or r.key=="sleepingBag" and (r.state=="sleeping" and r.stacks==3 and "刷新中" or "睡袋") or r.state=="eating" and "进食" or r.label
     cell.caption:SetText(cfg.labels and caption or "")
+    if r.conflict then
+        cell.timer:SetText("!")
+        cell.timer:SetTextColor(1,.37,.22)
+    elseif r.categoryKey then
+        cell.hand:SetText(not cfg.labels and r.label or "")
+    elseif r.quickSource then
+        cell.hand:SetText(r.recommended and "|cffffd046荐|r" or "")
+        cell.caption:SetText("")
+    end
     if r.missingCount then
         cell.stock:SetText(r.missingCount)
         if cfg.labels then cell.caption:SetText(r.mass and "群体" or r.recipient or "自己") end
@@ -441,7 +459,7 @@ local function paint(cell,r,cfg)
         cell.icon:SetDesaturated(not r.unit and (r.covered or 0)==0)
         cell.stock:SetText(r.count>0 and r.count or "")
         cell.stock:SetTextColor(1,r.unit and .95 or .65,r.unit and .8 or .58)
-        cell.hand:SetText(r.targets and r.targets>1 and "|cffffd968强|r" or "")
+        cell.hand:SetText(r.isGreater and "|cffffd968强|r" or "")
         cell.caption:SetText(r.label)
     end
 end
@@ -489,6 +507,7 @@ local function layout(h,rows,secure)
         local y=math.floor((index-1)/cols)
         local width=math.min(cols,#rows-y*cols)
         local dx,offset=(x-(width-1)/2)*step,-y*dy
+        if h.popup then dx,offset=B.QuickBar.Offset(h,index,step) end
         if cell.dx~=dx or cell.dy~=offset or cell.iconSize~=size or cell.step~=step then
             cell.step=step
             cell.dx,cell.dy,cell.iconSize=dx,offset,size
@@ -497,10 +516,12 @@ local function layout(h,rows,secure)
             cell.caption:SetWidth(step)
             cell:SetPoint("CENTER",h,"CENTER",dx,offset)
         end
+        local readOnly=secure and blocked(r)
         if secure and (cell.invalid or not previous or previous.item~=r.item or previous.toy~=r.toy or previous.spell~=r.spell or previous.slot~=r.slot
             or previous.unit~=r.unit or previous.guid~=r.guid
-            or blocked(previous)~=blocked(r)) then
+            or cell.readOnly~=readOnly) then
             B.Bind(cell,r)
+            cell.readOnly=readOnly
             cell.invalid=nil
         end
         paint(cell,r,cfg)
@@ -520,6 +541,12 @@ local function layout(h,rows,secure)
             cell.row=nil
         end
     end
+end
+
+-- The flyout shares the exact same button pool, action reset and artwork
+-- as the normal bar. Only its placement and choice of rows differ.
+function B.LayoutPopup(h,rows)
+    if not InCombatLockdown() then layout(h,rows,true) end
 end
 
 local function init()
@@ -561,114 +588,232 @@ end
 -- these rows only, the native container controls the missing icon entirely
 -- by layout. Never read the dimensions or infer a hidden aura's state.
 local native={}
-local function createIndicator()
-    local view=holder()
-    view:SetClipsChildren(true)
-    view:SetAlpha(0)
-    local feed=CreateFrame("AuraContainer",nil,view,"CustomAuraContainerTemplate, DisableUntrustedLayoutScriptsTemplate")
-    feed:EnableMouse(false)
-    feed:SetUnit("player")
-    feed:SetPoint("BOTTOMLEFT",view,"BOTTOMLEFT",-1,0)
-    local art=cellFor(view,1,false)
-    -- An empty native group is one pixel wide. A match shifts the artwork
-    -- past the edge of the viewport. Both layers are mouse-transparent.
-    art:SetPoint("BOTTOMLEFT",feed,"BOTTOMRIGHT",0,14)
-    return {view=view,feed=feed,art=art}
+local safeLayout="DisableUntrustedLayoutScriptsTemplate"
+local diagnostics={views=0,feeds=0,errors=0}
+local retryDelay={5,30}
+
+-- Store at most one diagnostic per minute, in memory only. Never print a
+-- message during combat or reformat protected client values as text.
+local function failure(v,index,err,now)
+    diagnostics.errors=diagnostics.errors+1
+    if not diagnostics.at or now-diagnostics.at>=60 then
+        local readable=not (issecretvalue and issecretvalue(err)) and type(err)=="string"
+        local reason=readable and err:gsub("[\r\n|]"," "):sub(1,240) or "错误详情不可读"
+        diagnostics.at=now
+        diagnostics.last=("槽位 %d · %s · %s"):format(index,v.stage,reason)
+    end
+    v.failures=(v.failures or 0)+1
+    local delay=retryDelay[v.failures]
+    v.retryAt=delay and now+delay or math.huge
 end
 
-local function configure(i,r,ids,cfg)
-    local indicator=native[i] or createIndicator()
-    native[i]=indicator
-    local feed,view,art=indicator.feed,indicator.view,indicator.art
-    if indicator.ids~=ids then
+function B.NativeReport()
+    local ready,paused,retry=0,0,0
+    for _,v in ipairs(native) do
+        if v.key then ready=ready+1
+        elseif v.retryAt==math.huge then paused=paused+1
+        elseif v.retryAt then retry=retry+1 end
+    end
+    local message=("原生增益提示 · 已建框架 %d · 容器 %d · 就绪 %d · 待重试 %d · 暂停 %d · 失败 %d")
+        :format(diagnostics.views,diagnostics.feeds,ready,retry,paused,diagnostics.errors)
+    if diagnostics.last then message=message.."\n最近记录 · "..diagnostics.last end
+    return message
+end
+
+local function initializeNativeButton(button)
+    button:SetSize(64,1)
+    button:EnableMouse(false)
+    button:SetAlpha(0)
+end
+
+-- Publish each allocation immediately. A thrown layout/API error must
+-- never lose a frame that the client will retain for the rest of the session.
+local function createIndicator(v)
+    v.stage="view"
+    if not v.view then
+        v.view=CreateFrame("Frame",nil,UIParent)
+        diagnostics.views=diagnostics.views+1
+    end
+    local view=v.view
+    if not v.prepared then
+        view:Hide()
+        view:SetAlpha(0)
+        view:SetFrameStrata("MEDIUM")
+        view:SetClipsChildren(true)
+        view:EnableMouse(false)
+        view.cells={}
+        v.prepared=true
+    end
+    if not v.feed then
+        v.stage="AuraContainer"
+        v.feed=CreateFrame("AuraContainer",nil,view,"CustomAuraContainerTemplate, "..safeLayout)
+        diagnostics.feeds=diagnostics.feeds+1
+    end
+    if not v.bound then
+        v.stage="SetUnit"
+        v.feed:EnableMouse(false)
+        v.feed:SetUnit("player")
+        v.stage="feed:SetPoint"
+        v.feed:SetPoint("BOTTOMLEFT",view,"BOTTOMLEFT",-1,0)
+        v.bound=true
+    end
+    -- A frame following a Blizzard aura group's edge must opt out of
+    -- untrusted layout scripts at creation. It never hosts a secure action.
+    if not v.art then
+        v.stage="art"
+        v.art=CreateFrame("Frame",nil,view,safeLayout)
+        view.cells[1]=v.art
+    end
+    local art=v.art
+    v.stage="art:SetPoint"
+    art:EnableMouse(false)
+    art:SetPoint("BOTTOMLEFT",v.feed,"BOTTOMRIGHT",0,14)
+    v.stage="art:draw"
+    if not art.edge then B.MakeEdge(art) end
+    art.icon=art.icon or texture(art,"ARTWORK",2)
+    art.icon:SetTexCoord(.085,.915,.085,.915)
+    art.icon:SetDesaturated(true)
+    art.shade=art.shade or texture(art,"OVERLAY",2)
+    art.shade:SetColorTexture(0,0,0,.12)
+    art.caption=art.caption or text(art,10,"BOTTOM",0,-12)
+    art.caption:SetWordWrap(false)
+    v.initialized=true
+end
+
+local function configure(v,r,ids,cfg,size,x,y)
+    if not v.initialized then createIndicator(v) end
+    local feed,view,art=v.feed,v.view,v.art
+    if v.ids~=ids then
         local include={}
         for _,id in ipairs(ids) do include[id]=true end
-        if indicator.ids then
+        if v.ids then
+            v.stage="SetAuraGroupCandidateFilters"
             feed:SetAuraGroupCandidateFilters("buff",{includeSpellIDs=include})
         else
+            v.stage="AddAuraGroup"
             feed:AddAuraGroup("buff","HELPFUL",{
                 maxFrameCount=1,candidateFilters={includeSpellIDs=include},
-                templateNames={"DisableUntrustedLayoutScriptsTemplate"},
+                templateNames={safeLayout},
                 layout={elementWidth=64,elementHeight=1},
-                initializeFrame=function(button)
-                    button:SetSize(64,1)
-                    button:EnableMouse(false)
-                    button:SetAlpha(0)
-                end,
+                initializeFrame=initializeNativeButton,
             })
-            if feed.SetEnabled then feed:SetEnabled(true) end
         end
-        indicator.ids=ids
+        -- SetEnabled can fail after registration. Never add the group twice.
+        v.ids=ids
     end
-    local size=cfg.size or 36
-    if indicator.size~=size or indicator.key~=r.key or indicator.icon~=(r.item or r.iconSpell) then
+    v.stage="view:layout"
+    if v.x~=x or v.y~=y then
+        view:ClearAllPoints()
+        view:SetPoint("BOTTOM",UIParent,"CENTER",x,y)
+        v.x,v.y=x,y
+    end
+    if v.size~=size then
         view:SetSize(size,size+14)
         art:SetSize(size,size)
         art.caption:SetWidth(size)
-        art.icon:SetTexture(B.Icon(r))
-        art.icon:SetDesaturated(true)
-        art.shade:SetColorTexture(0,0,0,.12)
-        indicator.size,indicator.icon=size,r.item or r.iconSpell
+        v.size=size
     end
-    art.caption:SetText(cfg.labels and r.label or "")
-    B.PaintEdge(art,cfg,true,false)
-    indicator.key=r.key
+    v.stage="art:paint"
+    local icon=r.progressItem or r.item or r.iconSpell or r.spell
+    if v.key~=r.key or v.icon~=icon then
+        art.icon:SetTexture(B.Icon(r))
+        v.icon=icon
+    end
+    local caption=cfg.labels and r.label or ""
+    if v.caption~=caption then art.caption:SetText(caption);v.caption=caption end
+    if not v.key or v.highlight~=cfg.highlight or v.color~=cfg.highlightColor then
+        B.PaintEdge(art,cfg,true,false)
+        v.highlight,v.color=cfg.highlight,cfg.highlightColor
+    end
+    if not v.key then
+        v.stage="SetEnabled"
+        if feed.SetEnabled then feed:SetEnabled(true) end
+        view:Show()
+    end
+    v.key,v.failures,v.retryAt=r.key,nil,nil
+end
+
+local function deactivate(v)
+    v.key,v.on=nil,false
+    if v.view then
+        pcall(v.view.SetAlpha,v.view,0)
+        pcall(v.view.Hide,v.view)
+    end
+    if v.feed and v.feed.SetEnabled then pcall(v.feed.SetEnabled,v.feed,false) end
 end
 
 local function prepareNative(rows,cfg)
-    if not AuraContainerInbound or cfg.combatAlerts==false then return end
     local count=0
-    for _,classFirst in ipairs({true,false}) do
-        for _,r in ipairs(rows) do
-            local ids=B.AuraIDs(r)
-            if ids and not r.support and not r.slot and not r.group.quick and B.CombatBuff(r)==classFirst then
-                count=count+1
-                local ok=pcall(configure,count,r,ids,cfg)
-                if not ok and native[count] then native[count].key=nil end
+    local nextRetry
+    if AuraContainerInbound and cfg.combatAlerts~=false then
+        for pass=1,2 do
+            for _,r in ipairs(rows) do
+                if not r.support and not r.slot and not r.group.quick and B.CombatBuff(r)==(pass==1) then
+                    local ids=B.AuraIDs(r)
+                    if ids then
+                        count=count+1
+                        local v=native[count]
+                        if not v then v={};native[count]=v end
+                        v.row,v.filters=r,ids
+                    end
+                end
             end
         end
     end
     local cols,size=cfg.columns or 8,cfg.size or 36
     local step=size+(cfg.gap or 2)
-    for i,v in pairs(native) do
-        if i>count then v.key=nil end
-        if v.key then
-            local line=math.floor((i-1)/cols)
-            local width=math.min(count-line*cols,cols)
-            local x=(cfg.x or 0)+((i-1)%cols-(width-1)/2)*step
-            local y=(cfg.y or 145)+size+9+line*(step+(cfg.labels and 14 or 0))
-            if v.x~=x or v.y~=y then
-                v.view:ClearAllPoints()
-                v.view:SetPoint("BOTTOM",UIParent,"CENTER",x,y)
-                v.x,v.y=x,y
+    for i,v in ipairs(native) do
+        if i>count then
+            if v.key then deactivate(v) end
+        else
+            local r,ids=v.row,v.filters
+            v.row,v.filters=nil,nil
+            if not v.retryAt or (v.retryAt~=math.huge and GetTime()>=v.retryAt) then
+                local line=math.floor((i-1)/cols)
+                local width=math.min(count-line*cols,cols)
+                local x=(cfg.x or 0)+((i-1)%cols-(width-1)/2)*step
+                local y=(cfg.y or 145)+size+9+line*(step+(cfg.labels and 14 or 0))
+                local ok,err=pcall(configure,v,r,ids,cfg,size,x,y)
+                if not ok then
+                    failure(v,i,err,GetTime())
+                    deactivate(v)
+                end
+            end
+            if v.retryAt and v.retryAt<math.huge and (not nextRetry or v.retryAt<nextRetry) then
+                nextRetry=v.retryAt
             end
         end
     end
+    return nextRetry
 end
 
 local function boundCell(r)
     local i=deck.keys and deck.keys[r.key]
     local cell=i and deck.cells[i]
     local old=cell and cell.row
+    if old and r.conflict then return cell end
     if old and old.item==r.item and old.slot==r.slot and old.spell==r.spell and old.toy==r.toy
         and old.unit==r.unit and not blocked(r) then return cell end
 end
 
-local function nativeVisibility(rows,watched,dead)
+local function nativeVisibility(rows,watched,dead,suppress)
     local pending
     if rows then
         for _,r in ipairs(rows) do
             if r.state=="unknown" and (dead or not boundCell(r))
+                and not (suppress and B.IsConsumable(r))
                 and (B.CombatBuff(r) or (watched and watched[r.key])) then
                 pending=pending or {}
                 pending[r.key]=r
             end
         end
     end
-    for _,v in pairs(native) do
-        local on=AuraContainerInbound and pending and pending[v.key]~=nil or false
-        if on then pending[v.key]=nil end
-        if v.on~=on then v.view:SetAlpha(on and 1 or 0);v.on=on end
+    for _,v in ipairs(native) do
+        if v.key then
+            local on=AuraContainerInbound and pending and pending[v.key]~=nil or false
+            if on then pending[v.key]=nil end
+            if v.on~=on then v.view:SetAlpha(on and 1 or 0);v.on=on end
+        end
     end
     return pending
 end
@@ -700,10 +845,11 @@ end
 
 -- Build the combat strip before lockdown. Keep the key of each binding:
 -- a missing reminder, a new aura or the last dose must never shift a click.
-local function prepareCombat(rows,visible,cfg)
+local function prepareCombat(rows,visible,cfg,suppress)
     local actions,keys={},{}
     local function add(r)
         if keys[r.key] or r.group.noCombatAction or blocked(r) then return end
+        if suppress and B.IsConsumable(r) then return end
         if r.teamSpell and r.missingCount then
             -- Do not carry a party slot or group reagent cast into combat.
             r={key=r.key,group=r.group,spell=r.teamSpell,iconSpell=r.teamSpell,label=r.label,state=r.state}
@@ -736,11 +882,20 @@ function B.Render(rows,visible,combat,dead,watched)
         init()
     end
     local cfg=B.DB()
+    local nextRetry
+    local suppress=B.SuppressConsumables and B.SuppressConsumables()
     if not combat then
-        prepareNative(rows,cfg)
+        nextRetry=prepareNative(rows,cfg)
         place(normal,cfg)
-        layout(normal,(dead or cfg.bar==false or B.unlocked) and {} or visible,true)
-        prepareCombat(rows,visible,cfg)
+        local personal=visible
+        if cfg.categoryBar==true and B.QuickBar and not dead and cfg.bar~=false then
+            personal=B.QuickBar.Group(visible,cfg)
+        end
+        local hide=dead or cfg.bar==false or B.unlocked
+        normal.lastVisible=not hide and visible or nil
+        layout(normal,hide and {} or personal,true)
+        if B.QuickBar then B.QuickBar.Sync(normal) end
+        prepareCombat(rows,visible,cfg,suppress)
         local choices=P and P.Actions(P.last) or {}
         if #choices>0 then
             if not blessings then
@@ -750,17 +905,17 @@ function B.Render(rows,visible,combat,dead,watched)
             place(blessings,{x=cfg.x,y=(cfg.y or 145)+(cfg.size or 36)+18})
             layout(blessings,B.unlocked and {} or choices,true)
         elseif blessings then layout(blessings,{},true) end
-        if B.unlocked and not dead then showMover(visible,choices,cfg) end
+        if B.unlocked and not dead then showMover(personal,choices,cfg) end
         if P and P.RefreshCoverage then P.RefreshCoverage() end
     elseif not dead and cfg.bar~=false and cfg.combatAlerts~=false then
         -- Timers and counts may change, never the item's identity or binding.
         for _,r in ipairs(rows) do
             local cell=boundCell(r)
             if cell then
-                local covered=false
+                local covered=(suppress and B.IsConsumable(r)) or (r.conflict and true) or false
                 if not r.group.quick then
                     local spent=r.item and cell.row.count and r.count and r.count<cell.row.count
-                    covered=r.state=="active" or r.state=="satisfied" or
+                    covered=covered or r.state=="active" or r.state=="satisfied" or
                         (r.state=="unknown" and (cell.covered or spent)) or false
                 end
                 setCovered(cell,covered)
@@ -769,21 +924,25 @@ function B.Render(rows,visible,combat,dead,watched)
             end
         end
     end
+    if combat and B.QuickBar then B.QuickBar.Sync(normal,true) end
     if combat and P and P.HideCoverage then P.HideCoverage() end
     local urgent=dead or (combat and cfg.combatAlerts~=false)
-    local pending=nativeVisibility(urgent and cfg.combatAlerts~=false and rows,watched,dead)
+    local pending=nativeVisibility(urgent and cfg.combatAlerts~=false and rows,watched,dead,suppress)
     if pending and next(pending) and not dead then
         -- When neither API can report a status, keep the previously shown
         -- icon neutral. Never treat an unreadable effect as missing.
-        for _,cell in ipairs(normal.cells) do
-            local r=cell.row and pending[cell.row.key]
-            if r and cell.row.state~="active" then visible[#visible+1]=r end
+        -- Keep the full pre-pull list even if several rows shared a header.
+        local before=normal.lastVisible or {}
+        for i=1,#before do
+            local previous=before[i]
+            local r=pending[previous.key]
+            if r and previous.state~="active" then visible[#visible+1]=r end
         end
     end
     if urgent and not dead and deck.height and deck.height>0 then
         local remaining={}
         for _,r in ipairs(visible) do
-            if not boundCell(r) then remaining[#remaining+1]=r end
+            if r.conflict or not boundCell(r) then remaining[#remaining+1]=r end
         end
         visible=remaining
     end
@@ -794,6 +953,7 @@ function B.Render(rows,visible,combat,dead,watched)
         alerts:Show()
     else alerts:Hide() end
     if not B.unlocked or combat or dead then mover:Hide() end
+    return nextRetry
 end
 
 function B.HideMover()
@@ -805,7 +965,9 @@ end
 function B.HideBars()
     if not normal or InCombatLockdown() then return end
     if P and P.HideCoverage then P.HideCoverage() end
-    nativeVisibility(nil)
+    if B.QuickBar then B.QuickBar.Close() end
+    for _,v in ipairs(native) do if v.key then deactivate(v) end end
+    normal.lastVisible=nil
     layout(normal,{},true)
     layout(deck,{},true)
     deck.keys,deck.height=nil,0

@@ -206,7 +206,7 @@ function G.GetPrepItemMeta(itemID)
         or (G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[itemID] and G.RAID_CONSUMABLES[itemID].name)
         or (G.supplyByID and G.supplyByID[itemID] and G.supplyByID[itemID].name)
 
-    local name, link, quality, ilvl, minLevel, _, _, _, _, icon = C_Item.GetItemInfo(itemID)
+    local name, link, quality, ilvl, minLevel, _, _, _, _, icon, _, _, _, bindType = C_Item.GetItemInfo(itemID)
     if not name then
         if C_Item.RequestLoadItemDataByID then
             C_Item.RequestLoadItemDataByID(itemID)
@@ -264,6 +264,7 @@ function G.GetPrepItemMeta(itemID)
         id = itemID,
         name = displayName,
         baseName = displayName ~= name and name or nil,
+        bindType = bindType,
         link = link or ("item:" .. tostring(itemID)),
         quality = quality or 1,
         reqLevel = (type(minLevel) == "number" and minLevel > 0) and minLevel or 0,
@@ -1949,6 +1950,22 @@ end
 --   2. Checked Raid Consumables -> exact target quantities
 --   3. Existing Gear / Leveling Cart items (AllSetDB.cart)
 -------------------------------------------------------------------------------
+local vendorSupplies={[21177]=true,[5140]=true,[17020]=true,[17031]=true,[17032]=true,[17029]=true,
+    [17026]=true,[17038]=true,[17021]=true,[17030]=true,[17033]=true,[17028]=true,
+    [17034]=true,[17035]=true,[17036]=true,[17037]=true,[5565]=true,[16583]=true}
+function G.SupplyRoute(id,item)
+    local def=G.RAID_CONSUMABLES and G.RAID_CONSUMABLES[id] or G.supplyByID and G.supplyByID[id]
+    if (def and def.bop) or (item and (item.bop or item.bindType==1 or item.bindType==4)) then return "self" end
+    if vendorSupplies[id] or (item and item.vendor) then return "vendor" end
+    return "auction"
+end
+
+function G.IsSupplyCartEntry(meta)
+    if meta.tradeEnchant then return true end
+    if meta.kind then return meta.kind=="supply" end
+    return (meta.slot and meta.slot>20) or (meta.id and G.supplyByID and G.supplyByID[meta.id]~=nil)
+end
+
 function G.BuildUnifiedShoppingList()
     local db = G.EnsurePrepDB()
     local byID = {}         -- itemID -> aggregated row (materials & consumables)
@@ -1972,6 +1989,7 @@ function G.BuildUnifiedShoppingList()
                 link = meta.link,
                 icon = meta.icon,
                 quality = meta.quality,
+                bindType = meta.bindType,
                 unitPrice = price or 0,
                 livePrice = G.shoppingQuotes[itemID] ~= nil,
                 hasPrice = (price ~= nil and price > 0),
@@ -1990,6 +2008,15 @@ function G.BuildUnifiedShoppingList()
         end
         row.totalQty = row.totalQty + qty
         if def and def.maxQty then row.totalQty = math.min(row.totalQty, def.maxQty) end
+        -- Town reminders use the checked portion of this exact cart row.
+        -- Do not count a matching enchant reagent as a second supply target.
+        if kind == "raid" or kind == "supply" then
+            local route=G.SupplyRoute(itemID,row)
+            if route=="self" then row.bop=true end
+            row.vendor=route=="vendor" or nil
+            row.supplyQty = (row.supplyQty or 0) + qty
+            if kind == "raid" then row.raidSupply = true else row.levelSupply = true end
+        end
         if bop then row.bop = true end
         if sourceLabel and not row.sourceMap[sourceLabel] then
             row.sourceMap[sourceLabel] = qty
@@ -2037,7 +2064,7 @@ function G.BuildUnifiedShoppingList()
 
     -- 3. Existing Gear / Wardrobe / Leveling Cart (strictly user-selected)
     for name, meta in pairs(db.cart or {}) do
-        local isSupply = (meta.kind == "supply") or (meta.slot and meta.slot > 20) or (meta.id and G.supplyByID and G.supplyByID[meta.id])
+        local isSupply = G.IsSupplyCartEntry(meta)
         local isWardrobe = (meta.kind == "wardrobe")
         if isSupply and meta.id then
             local enchant = meta.tradeEnchant
@@ -2083,6 +2110,10 @@ function G.BuildUnifiedShoppingList()
         end
     end
 
+    -- Old townOrders stay in SavedVariables for compatibility only. A reminder
+    -- is a view of the checked rows above and cannot create a second order.
+    local vendorRows, supplyCount = {}, 0
+
     -- Finalize net quantities & totals
     local rows = {}
     local buyableRows = {}
@@ -2099,8 +2130,9 @@ function G.BuildUnifiedShoppingList()
     local kindOrder = { gear = 1, ench_item = 2, reagent = 3, raid = 4, supply = 5 }
     local aggList = {}
     for _, r in pairs(byID) do
+        if r.supplyQty then supplyCount=supplyCount+1 end
         r.needQty = math.max(0, r.totalQty - r.effOwned)
-        r.subtotal = r.bop and 0 or (r.unitPrice * r.needQty)
+        r.subtotal = (r.bop or r.vendor) and 0 or (r.unitPrice * r.needQty)
         aggList[#aggList + 1] = r
     end
 
@@ -2117,6 +2149,8 @@ function G.BuildUnifiedShoppingList()
         rows[#rows + 1] = r
         if r.bop then
             bopRows[#bopRows + 1] = r
+        elseif r.vendor and r.needQty>0 then
+            vendorRows[#vendorRows+1]=r
         elseif r.needQty > 0 then
             buyableRows[#buyableRows + 1] = r
             totalCost = totalCost + (r.subtotal or 0)
@@ -2129,6 +2163,8 @@ function G.BuildUnifiedShoppingList()
         rows = rows,
         buyable = buyableRows,
         bop = bopRows,
+        vendors = vendorRows,
+        supplyCount = supplyCount,
         satisfied = satisfiedRows,
         enchants = enchantSummary,
         totalCost = totalCost,
@@ -2206,6 +2242,9 @@ function G.SavePrepAuctionatorList(plan)
     end
 
     if #searchStrings == 0 then
+        if plan.vendors and #plan.vendors > 0 and #(plan.buyable or {}) == 0 then
+            return false, ("还有 %d 项需向商人购买，暂无拍卖行采购需求。"):format(#plan.vendors)
+        end
         return false, "没有需要从拍卖行购买的物品（已有库存已满足或均为拾绑材料）"
     end
 

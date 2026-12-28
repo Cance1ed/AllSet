@@ -49,12 +49,12 @@ local function location()
     local inside,kind=IsInInstance()
     inside,kind=safe(inside),safe(kind)
     if inside==nil or not kind then return end
-    if not inside or (kind~="party" and kind~="raid") then return {kind="none"} end
+    if not inside or kind~="party" then return {kind="none"} end
     local name,typ,difficulty,_,_,_,_,map=GetInstanceInfo()
     name,typ,map=safe(name),safe(typ),safe(map)
     if typ~=kind or not name or name=="" or not map or map<=0 then return end
     return {name=name,map=map,kind=kind,difficulty=safe(difficulty),group=party(),
-        wing=kind=="party" and wing(name) or nil,ghost=read(UnitIsDeadOrGhost,"player")}
+        wing=wing(name),ghost=read(UnitIsDeadOrGhost,"player")}
 end
 
 function I.Raids()
@@ -108,7 +108,6 @@ local function syncRaids(cached)
         end
     end
     db.raids[owner]=#rows>0 and rows or nil
-    I.BindRaidLock()
     return true
 end
 
@@ -249,6 +248,7 @@ local function queueVisit(retry)
 end
 
 local function checkParty(event)
+    if inRaidInstance() then return end
     local _,_,visit=I.DB()
     if not visit.group or not next(visit.group) then return end
     local s=I.Status()

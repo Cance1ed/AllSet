@@ -1660,7 +1660,8 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
             SchedulePrepRefresh(nil, nil, "inventory")
         end
     elseif event == "GET_ITEM_INFO_RECEIVED" then
-        if not G.scanInProgress and arg1 and ((G.supplyByID and G.supplyByID[arg1]) or (G.prepTrackedItemIDs and G.prepTrackedItemIDs[arg1])) then
+        if not G.scanInProgress and arg1 and ((G.supplyByID and G.supplyByID[arg1]) or (G.prepTrackedItemIDs and G.prepTrackedItemIDs[arg1])
+            or (G.Town and G.Town.waiting[arg1])) then
             SchedulePrepRefresh()
         end
     else

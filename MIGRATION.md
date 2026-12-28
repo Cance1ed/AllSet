@@ -6,7 +6,7 @@
 
 自动换装、幻化间和防爆本的独立开关在「设置 → 实验性功能」。防爆本默认关闭，总开关全账号生效。升级后登录旧版已开启的角色可继承开启状态，手动关闭后不再继承。团本进度按角色独立同步。输入 `/prep guard` 可配置全账号共用的计数规则、提醒和悬浮条。升级后首次加载防爆本时继承该角色的设置，所有角色的现有进本记录自动合计，无需再打开「账号共享次数」。当前副本、队伍和重置状态仍按角色保存，不导入其他插件的记录。
 
-每小时次数估算包含小队副本和团本。新进团本计一次，读取已有进度和击败首领不会额外占用次数。结果以服务器提示为准。
+每小时次数和近 24 小时统计只计算小队本。旧版记录中的团本不再占用次数，各角色的团本进度继续独立同步。结果以服务器提示为准。
 
 仇恨预警默认关闭，已手动选择的开关保持不变。原有字号、不透明度和动效强度会沿用到四个阶段。输入 `/prep threat` 可预览和启用，实际预警只在小队副本和团队副本内生效，不限人数。
 
@@ -16,7 +16,7 @@ Install all ten folders side by side under `Interface/AddOns` and restart the ga
 
 Scenarios, Wardrobe and Instance Guard have independent switches under Experimental Features. Instance Guard is off by default and uses one account-wide switch. Logging in on a previously enabled character carries over that setting until you make an account-wide choice. Raid progress stays separate for each character. Use `/prep guard` to adjust the current character's counting rules. No records are imported from other add-ons.
 
-The hourly estimate counts new dungeon and raid visits. Reading a saved lockout or killing a boss adds no extra entries. In-game limits take precedence.
+Hourly and 24-hour estimates count only dungeon visits. Older raid visits no longer use a slot. Raid lockouts still sync separately for each character. In-game limits take precedence.
 
 Threat alerts are off by default. Explicit character preferences are preserved. All four stages inherit the existing font size, opacity and effect strength. Previewing an alert does not enable it. Combat alerts only run in dungeons and raids, regardless of group size.
 

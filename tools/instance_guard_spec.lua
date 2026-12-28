@@ -26,8 +26,9 @@ loadTracker()
 assert(visit(brd, 20).used == 1, "reload in a dungeon")
 assert(visit(outside, 600).used == 1)
 assert(visit(brd, 90).used == 1, "same dungeon, no reset")
-assert(visit({kind="raid",map=409,name="熔火之心"},15).used == 2)
-assert(visit({kind="pvp",map=489,name="战歌峡谷"}).used == 2)
+assert(visit({kind="raid",map=409,name="熔火之心"},15).used == 1)
+assert(not I.Status().inside and I.Status().nextAt==clock+3600,"raid transition closes the dungeon")
+assert(visit({kind="pvp",map=489,name="战歌峡谷"}).used == 1)
 print("PASS: instance transitions, raids, repeated gates and reloads")
 
 local function reset()
@@ -37,38 +38,59 @@ end
 reset()
 local hyjal={kind="raid",map=2981,name="海加尔峰",difficulty=242,group={A=true}}
 local depths={kind="raid",map=3052,name="深穴",difficulty=243,group={B=true}}
-assert(visit(hyjal).used==1 and I.Status().inside.kind=="raid")
-assert(visit(hyjal,10).used==1 and not I.Status().nextAt)
-I.Suspend()
-loadTracker()
-assert(visit(hyjal,5).used==1,"reload inside a raid")
-assert(visit(outside,120).nextAt==clock+3600)
-hyjal.ghost=true; hyjal.group={B=true}
-assert(visit(hyjal,20).used==1,"corpse runs never open a second raid")
-hyjal.ghost=false
-visit(outside,30)
-assert(visit(outside,3599).used==1 and visit(outside,1).used==0)
-assert(visit(hyjal).used==1 and visit(depths,30).used==2,"different raids occupy different slots")
-assert(visit(outside,60).readyAt==clock+3540)
-assert(visit({kind="arena",name="竞技场",map=1}).used==2)
-print("PASS: count raid visits, reload, corpse, expiry, other raids and PvP")
+for _,fromEnter in ipairs({false,true}) do
+    reset()
+    local ledger,options=I.DB()
+    options.fromEnter=fromEnter
+    local lock={name=hyjal.name,difficulty=242,lockout=51,expires=clock+7200}
+    ledger.raids[I.PlayerName()]={lock}
+    assert(visit(hyjal).used==0 and not I.Status().inside)
+    I.Suspend()
+    loadTracker()
+    assert(visit(hyjal,5).used==0)
+    visit(outside,120)
+    hyjal.ghost=true
+    visit(hyjal,20)
+    hyjal.ghost=false
+    lock.lockout=52
+    visit(depths,30)
+    visit({kind="arena",name="竞技场",map=1})
+    local empty=I.Status()
+    assert(#ledger.runs==0 and empty.daily==0 and not empty.canUndo and not empty.nextAt and not empty.readyAt)
+    assert(not I.Correct(-1) and ledger.raids[I.PlayerName()][1]==lock)
+    visit(brd)
+    local entered=clock
+    local reached=visit(hyjal,15)
+    local expires=(fromEnter and entered or clock)+3600
+    assert(reached.used==1 and not reached.inside and reached.nextAt==expires)
+    assert(visit(depths,20).nextAt==expires and #ledger.runs==1)
+    assert(visit(brd,10).used==1,"detour through a raid does not reset the dungeon")
+    visit(outside,5)
+    assert(I.Message("黑石深渊已被重置。"))
+    assert(visit(depths,1).reset and visit(brd,1).used==2)
+end
+print("PASS: raids, corpse runs, lockouts and PvP never spend a dungeon entry")
+
 reset()
-local raidDB,raidOptions=I.DB()
-raidOptions.fromEnter=true
-assert(visit(hyjal).used==1)
-local lock={name=hyjal.name,difficulty=242,lockout=51,expires=clock+7200}
-raidDB.raids[I.PlayerName()]={lock}
-I.BindRaidLock()
-assert(I.Status().inside.lockout==51,"first boss attaches a lockout to the existing visit")
-visit(outside,5)
-hyjal.group={C=true}
-assert(visit(hyjal,30).used==1,"new roster and same raid lockout")
-visit(outside,3600)
-assert(visit(hyjal,1).used==1,"return after an entry-based window has expired")
-visit(outside,10)
-lock.lockout=52
-assert(visit(hyjal,1).used==2,"a new confirmed lockout on the same map")
-print("PASS: lockout after first kill, changed group, entry clock, changed lockout")
+do
+    local ledger,_,v=I.DB()
+    ledger.nextID=4
+    ledger.runs={
+        {id=1,owner=I.Character(),entered=clock-30,left=clock-20,name="旧小队本"},
+        {id=2,owner="其他角色",kind="raid",entered=clock-15,left=clock-10,name="深穴"},
+        {id=3,owner=I.Character(),kind="raid",entered=clock-10,name="海加尔峰",series="团本"}}
+    v.lastID,v.reset,v.group,v.departed,v.reentry=3,true,{A=true},true,{}
+    loadTracker()
+    local s=I.Status()
+    assert(s.used==1 and s.daily==1 and #s.history==1 and s.nextAt==clock+3580)
+    assert(not s.inside and not s.reset and not s.series["团本"] and not v.lastID and not v.group and not v.reentry and not v.departed)
+    assert(I.Correct(-1) and I.Status().used==0 and not I.Correct(-1))
+    assert(I.Correct(1) and I.Status().used==1 and I.Status().history[1].name=="手动补记")
+    assert(I.Correct(-1) and not I.Status().canUndo)
+    ledger.blockedUntil=clock+300
+    assert(visit(hyjal).blocked and I.Status().used==0)
+end
+print("PASS: legacy raid records ignored across characters, manual corrections still work")
 reset()
 visit(brd)
 local s=visit(brd,3700)
@@ -252,6 +274,21 @@ send("PLAYER_ENTERING_WORLD")
 send("ZONE_CHANGED_NEW_AREA")
 assert(I.Status().used==1)
 assert(I.Status().inside.uid=="527" and not events.PLAYER_TARGET_CHANGED,"sample an existing target on entry")
+do
+    local count=#alerts
+    zone={kind="raid"}
+    send("PLAYER_ENTERING_WORLD")
+    send("GROUP_LEFT")
+    local _,_,visitState=I.DB()
+    assert(not visitState.departed and #alerts==count and not events.UNIT_SPELLCAST_START)
+    assert(I.Status().nextAt==clock+3600 and not I.Status().inside,"raid map still loading closes the dungeon")
+    local oldRaid=IsInRaid
+    IsInRaid=function()return true end
+    zone=brd
+    send("PLAYER_ENTERING_WORLD")
+    IsInRaid=oldRaid
+    assert(I.Status().inside.kind=="party","instance type, not group size, determines the limit")
+end
 send("CHAT_MSG_SYSTEM",fakeSecret)
 send("UI_ERROR_MESSAGE",0,fakeSecret)
 zone=outside
@@ -518,7 +555,7 @@ send("UPDATE_INSTANCE_INFO")
 assert(I.Raids()[1].owner=="晨星 白昼" and I.Status().used==0)
 zone={kind="raid",name="海加尔峰",map=2981,difficulty=242}
 send("PLAYER_ENTERING_WORLD"); advance()
-assert(I.Status().used==1 and I.Status().inside.kind=="raid","raid entry counts, cached progress alone does not")
+assert(I.Status().used==0 and not I.Status().inside and not events.PLAYER_TARGET_CHANGED,"raid has no entry or copy watcher")
 local before=requests
 combat=true
 send("ENCOUNTER_END",1,"首领",242,40,0)
@@ -533,14 +570,14 @@ assert(requests==before+1,"defer raid refresh until out of combat")
 local secondRaid={"深穴",39,7200,243,true,false,0,true,40,"",8,8}
 lockouts={raid(12),secondRaid}
 send("UPDATE_INSTANCE_INFO")
-assert(I.Status().used==1 and I.Status().daily==1,"boss and extra saved raids do not consume additional slots")
+assert(I.Status().used==0 and I.Status().daily==0,"boss and saved raids are progress only")
 local savedZone=zone
 zone=outside; send("PLAYER_ENTERING_WORLD"); advance()
 zone=brd; send("PLAYER_ENTERING_WORLD"); advance()
-assert(I.Status().used==2,"dungeons and raids share the hourly limit")
+assert(I.Status().used==1,"only the dungeon counts")
 zone=outside; send("PLAYER_ENTERING_WORLD"); advance()
 zone=savedZone; send("PLAYER_ENTERING_WORLD"); advance()
-assert(I.Status().used==2 and I.Status().inside.kind=="raid","return to the same raid lockout after a dungeon")
+assert(I.Status().used==1 and not I.Status().inside,"return to a raid after a dungeon")
 lockouts={raid(13)}
 send("PLAYER_LOGOUT")
 assert(#I.Raids()==2 and I.Raids()[1].done==13,"keep the other raid even if the logout cache is partial")
@@ -551,12 +588,12 @@ zone=outside
 lockouts={}
 enabled=true; I.ApplyEnabled(); advance()
 send("UPDATE_INSTANCE_INFO")
-assert(#I.Raids()==2 and I.Raids()[1].done==13 and I.Status().used==2 and not I.Status().inside)
+assert(#I.Raids()==2 and I.Raids()[1].done==13 and I.Status().used==1 and not I.Status().inside)
 lockouts={raid(3)}
 send("UPDATE_INSTANCE_INFO")
-assert(#I.Raids()==3 and I.Status().daily==2,"same first name, separate progress with shared visits")
-assert(not I.Correct(-1),"cannot undo a different character's raid")
-assert(I.Status().remaining==0 and #I.Raids()==3,"shared counts do not merge raid progress")
+assert(#I.Raids()==3 and I.Status().daily==1,"same first name, separate progress with shared visits")
+assert(not I.Correct(-1),"cannot undo a different character's dungeon")
+assert(I.Status().remaining==1 and #I.Raids()==3,"shared counts do not merge raid progress")
 lockouts={}
 send("PLAYER_LOGOUT")
 assert(#I.Raids()==3,"empty logout cache cannot erase valid lockouts")

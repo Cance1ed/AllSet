@@ -36,6 +36,69 @@ local function survey() return P.Survey(true) end
 local p=survey()
 assert(p.might.due==2 and p.might.unit=="party1" and p.might.spell==25291)
 assert(p.wisdom.due==1 and p.wisdom.unit=="party3","other paladin's Might cannot satisfy Wisdom")
+do
+    -- A lone mage in a five-player party still benefits from a Greater Blessing.
+    known[1225503]=true
+    local action=survey().wisdom
+    assert(action.spell==25918 and action.unit=="party3" and action.targets==1,
+        "one member due must not force normal Wisdom")
+    local button=P.Actions(survey())[2]
+    assert(button.isGreater and button.iconSpell==25918 and button.count==1)
+    local bound={}
+    B.Bind({SetAttribute=function(_,key,value) bound[key]=value end},button)
+    assert(bound.spell1==25918 and bound.unit=="party3" and P.Valid(button))
+    local count=GetNumGroupMembers
+    units.party4={guid="m2",class="MAGE",aura=25918,expires=now+7200}
+    GetNumGroupMembers=function() return 5 end
+    local partial=survey().wisdom
+    assert(partial.spell==25918 and partial.unit=="party3" and partial.due==1 and partial.targets==2,
+        "one mage already covered must not force single-target Wisdom on the other")
+    units.party4.far=true
+    assert(survey().wisdom.spell==25918,"a covered teammate out of range must not downgrade the cast")
+    units.party4.far=nil
+    P.Assign("m2","skip",true)
+    assert(not P.Valid(button) and survey().wisdom.spell==25290,"honor a late individual exception")
+    P.Assign("m2",nil,true)
+    units.party3.aura,units.party3.expires=25290,now+3500
+    local mixed=survey()
+    assert(mixed.wisdom.due==1 and mixed.wisdom.covered==3 and mixed.wisdom.ready==2,
+        "ordinary Wisdom needs an upgrade even when every member is covered")
+    local nextWisdom=P.Actions(mixed)[2]
+    assert(nextWisdom.unit=="party3" and nextWisdom.spell==25918 and nextWisdom.upgrade)
+    assert(mixed.members[4].status=="upgrade" and mixed.members[5].status=="ready")
+    assert(P.Valid(nextWisdom))
+    P.Config().preferGreater=false
+    assert(not survey().wisdom.unit and not P.Valid(nextWisdom),"never replace a healthy blessing with another normal cast")
+    P.Config().preferGreater=true
+    known[1225503]=false
+    assert(not survey().wisdom.unit and not P.Valid(nextWisdom))
+    known[1225503]=true
+    P.Assign("m2","kings",true)
+    assert(not survey().wisdom.unit,"personal exceptions block the upgrade for the whole class")
+    P.Assign("m2",nil,true)
+    units.party3.aura,units.party3.expires=25918,now+7200
+    local complete=survey()
+    assert(complete.wisdom.due==0 and not complete.wisdom.unit and not P.Valid(nextWisdom))
+    assert(B.Time(P.Coverage(complete,"wisdom").byClass.MAGE.remaining)=="120m")
+    units.party3.expires=now+3600
+    assert(B.Time(P.Coverage(survey(),"wisdom").byClass.MAGE.remaining)=="60m","duration comes from the client")
+    local readAura=C_UnitAuras.GetAuraDataByIndex
+    C_UnitAuras.GetAuraDataByIndex=function(unit,index)
+        if unit=="party3" and index==2 then return {spellId=25290,expirationTime=now+3700} end
+        return readAura(unit,index)
+    end
+    assert(not survey().wisdom.unit,"a longer normal aura must not hide a concurrent Greater Wisdom")
+    C_UnitAuras.GetAuraDataByIndex=readAura
+    units.party3.aura=nil
+    known[25918],known[25894]=false,true
+    assert(survey().wisdom.spell==25894,"select the highest learned greater rank")
+    known[25918],known[25894]=true,nil
+    units.party3.aura,units.party3.expires=25291,nil
+    units.party4=nil
+    GetNumGroupMembers=count
+    known[1225503]=false
+    assert(not P.Valid(button) and survey().wisdom.spell==25290)
+end
 units.party1.aura=25782
 assert(survey().might.unit=="party2","skip another paladin's equivalent greater blessing")
 units.party2.aura=19740
@@ -63,14 +126,15 @@ known[1225503]=true
 assert(survey().kings.spell==25898,"reagent economy")
 units.party1.far=true
 p=survey()
-assert(p.kings.unit=="party2" and p.kings.spell==20217 and p.members[2].status=="far")
+assert(p.kings.unit=="party2" and p.kings.spell==25898 and p.members[2].status=="far")
 units.party2.dead=true
 assert(not survey().kings.unit)
 units.party1.far,units.party2.dead=nil,nil
 units.party1.aura,units.party1.expires=20217,now+37
 assert(survey().kings.unit=="party2","missing comes before expiring")
 units.party2.aura=25898
-assert(survey().kings.unit=="party1" and survey().kings.spell==20217)
+assert(survey().kings.unit=="party1" and survey().kings.spell==25898)
+units.party1.aura=25898
 units.party1.expires=now+2000
 assert(not survey().kings.unit)
 units.party2.offline=true
@@ -103,12 +167,12 @@ assert(P.Valid(first))
 symbols=0
 assert(not P.Valid(first),"do not cast stale greater after losing the last Symbol")
 symbols=1
-units.party1.aura=25291
+units.party1.aura=25916
 assert(not P.Valid(first))
 local nextRow=P.Actions(survey())[1]
-assert(nextRow.unit=="party2" and nextRow.spell==25291 and nextRow.count==1)
+assert(nextRow.unit=="party2" and nextRow.spell==25916 and nextRow.count==1)
 B.Bind(button,nextRow)
-assert(attrs.unit=="party2" and attrs.spell1==25291)
+assert(attrs.unit=="party2" and attrs.spell1==25916)
 locked=true
 assert(not P.Valid(nextRow) and not B.Bind(button,first))
 locked=false
@@ -165,9 +229,9 @@ assert(p.might.spell==25916 and p.wisdom.spell==25918)
 P.Config().preferGreater=false
 assert(survey().might.spell==25291)
 P.Config().preferGreater=true
-units.raid2.aura=19740
+units.raid2.aura=25916
 p=survey()
-assert(p.might.due==18 and p.might.spell==25291 and p.might.unit=="raid3")
+assert(p.might.due==18 and p.might.spell==25916 and p.might.unit=="raid3")
 C_Secrets={ShouldAurasBeSecret=function() return true end}
 p=survey()
 assert(p.might.due==0 and not p.might.unit and p.members[1].status=="unknown")

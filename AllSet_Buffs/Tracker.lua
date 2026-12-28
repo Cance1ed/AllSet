@@ -50,9 +50,13 @@ function B.BagThreshold()
     return B.Options().bagThreshold or 15*60
 end
 
-function B.Warning(row,normal)
+function B.Warning(row,normal,options)
+    options=options or B.Options()
     if row.key=="sleepingBag" then return B.BagThreshold() end
-    if row.group.short then return math.min(B.Options().shortSeconds or 20,normal) end
+    if row.group.short then return math.min(options.shortSeconds or 20,normal) end
+    local overrides=options.warnByKind
+    local seconds=type(overrides)=="table" and overrides[row.group.warnKind]
+    if type(seconds)=="number" and seconds>=0 then return seconds end
     return normal
 end
 
@@ -473,6 +477,26 @@ local function accessible(v)
     return type(v)~="table" or not canaccesstable or canaccesstable(v)
 end
 
+-- Filter only ordinary supplies. Class items (including poisons), custom
+-- reminders and leveling progress remain independent of these switches.
+function B.IsConsumable(r)
+    local g=r.group
+    return g and not g.class and not r.progressEnd and r.key~="sleepingBag" and r.key~="tent"
+        and (g.quick or g.category=="消耗品" or g.category=="武器") or false
+end
+
+function B.SuppressConsumables()
+    local cfg=B.Options()
+    if cfg.scope=="raid" or cfg.scope=="instances" then
+        local zone=B.Zone()
+        if zone~="raid" and (cfg.scope=="raid" or zone~="party") then return true end
+    end
+    local mounted=cfg.hideMounted and IsMounted and IsMounted()
+    if accessible(mounted) and mounted then return true end
+    local resting=cfg.hideResting and IsResting and IsResting()
+    return accessible(resting) and (resting==true or resting==1)
+end
+
 -- Boosted Rest is normally a debuff on CN. Do not mix other debuffs into
 -- the helpful aura map, or infer eligibility from a restricted scan.
 local function tentLockout(scan)
@@ -730,7 +754,7 @@ end
 
 local function checkExpiration(r,ids,scan,now)
     local t=expires(ids,scan,now)
-    if t or not scan.unknown then return t,false end
+    if t or not (scan.unknown or scan.truncated) then return t,false end
     if not scan.checked or not ids or r.group.quick then return nil,true end
     local uncertain=false
     for _,id in ipairs(ids) do
@@ -740,6 +764,19 @@ local function checkExpiration(r,ids,scan,now)
 end
 
 local function playerExpiration(r,scan,now)
+    local desired=r.key=="flask" and r.manual and r.enabled~=false and B.flaskAuras[r.item]
+    if desired then
+        local t,unknown=checkExpiration(r,r.group.auras,scan,now)
+        if not t then return nil,unknown end
+        local selected=scan[desired]
+        if selected and (selected==0 or selected>now) then return selected end
+        for _,id in ipairs(r.group.auras) do
+            if scan[id]==t then
+                r.conflict,r.infoOnly=id,true
+                return t
+            end
+        end
+    end
     if not r.checks or #r.checks<2 then return checkExpiration(r,B.AuraIDs(r),scan,now) end
     local earliest=0
     for _,ids in ipairs(r.checks) do
@@ -847,7 +884,8 @@ local function mealProgress(rows,food,scan,now)
 end
 
 function B.Evaluate(plan, auras, enchants, now)
-    local rows, threshold, food = {}, B.Threshold()
+    local options=B.Options()
+    local rows, threshold, food = {}, B.Threshold(options)
     for _,entry in ipairs(plan) do
         local row = {}
         for k,v in pairs(entry) do row[k] = v end
@@ -855,6 +893,7 @@ function B.Evaluate(plan, auras, enchants, now)
         local selected=row.manual and B.selectedEffects[row.spell]
         if row.slot then
             local hand=enchants[row.slot] or {}
+            uncertain=hand.unknown or (hand.unknownKinds and hand.unknownKinds[row.group.enchantKind])
             untilTime=expires(selected or B.coatingIDs[row.item] or row.group.enchant,hand,now)
             if row.key=="infuse" and not untilTime then untilTime=hand.imbue end
             if not untilTime and row.requested and row.requested~=row.item then
@@ -865,10 +904,10 @@ function B.Evaluate(plan, auras, enchants, now)
         end
         row.expires=untilTime
         row.remaining=untilTime and untilTime>0 and (untilTime-now) or nil
-        row.warn=B.Warning(row,threshold)
+        row.warn=B.Warning(row,threshold,options)
         row.state=not untilTime and "missing" or (row.remaining and row.remaining<=row.warn and "soon" or "active")
-        if not untilTime and ((row.slot and enchants[row.slot] and enchants[row.slot].unknown)
-            or uncertain) then row.state="unknown" end
+        if row.conflict then row.state="conflict" end
+        if not untilTime and uncertain then row.state="unknown" end
         if row.group.quick then row.state="quick" end
         if row.support then B.CheckSupport(row,auras,enchants,now) end
         if row.teamSpell and row.enabled and row.state~="unknown" then B.TeamReminder(row) end
@@ -887,6 +926,7 @@ end
 
 function B.Visible(rows, combat, dead, watched)
     local c, visible=B.Options(),{}
+    local suppress=B.SuppressConsumables()
     local making
     if not combat and not dead and select(2,UnitClass("player"))=="WARLOCK" then
         for _,r in ipairs(rows) do
@@ -896,7 +936,7 @@ function B.Visible(rows, combat, dead, watched)
     for _,r in ipairs(rows) do
         -- Track the pre-pull list plus any effects seen during combat.
         local tracked=watched and watched[r.key]
-        local show = r.state=="soon" or (r.state=="missing" and
+        local show = r.state=="conflict" or r.state=="soon" or (r.state=="missing" and
             (not combat or dead or B.CombatBuff(r) or tracked))
         if c.always and r.state=="active" and not combat and not dead then show=true end
         if r.key=="sleepingBag" then
@@ -907,6 +947,7 @@ function B.Visible(rows, combat, dead, watched)
         local outOfStock=c.stockOnly and r.item and r.count==0
         if r.support and (combat or dead) then show=false end
         if making and r.key=="imbue" and r.count==0 then show=false end
+        if suppress and B.IsConsumable(r) then show=false end
         if (r.progressEnd and not dead) or (show and not outOfStock) then
             visible[#visible+1]=r
         end
@@ -942,6 +983,7 @@ function B.ReadAuras(unit)
             if not accessible(name) then found.unknown=true; break end
             if not name then break end
         else found.unknown=true; break end
+        if i==128 then found.truncated=true end
         if accessible(id) and type(id)=="number" then
             -- The ID itself confirms presence even if its timer is private.
             rememberAura(found,id,expiration,stacks,instance,duration,icon,source,mine)
@@ -996,9 +1038,43 @@ local function trackSleep(scan,now)
     if sleep.ends>now then scan.sleepEnd=sleep.ends end
 end
 
-local function storeEnchant(hand,active,id,ms,now)
-    if not accessible(active) or not accessible(id) or not accessible(ms) then hand.unknown=true; return end
-    if active and id then hand[id]=ms and ms>0 and now+ms/1000 or 0 end
+local function unknownEnchant(hand,kind)
+    if not kind then hand.unknown=true;return end
+    hand.unknownKinds=hand.unknownKinds or {}
+    hand.unknownKinds[kind]=true
+end
+
+local function storeEnchant(hand,active,id,ms,now,kind)
+    if not accessible(active) then return unknownEnchant(hand,kind) end
+    if not active then return end
+    if not accessible(id) or type(id)~="number" or id<=0 then return unknownEnchant(hand,kind) end
+    local expected=B.enchantKinds[id]
+    local t=accessible(ms) and type(ms)=="number" and ms>0 and now+ms/1000 or 0
+    -- A new mage infusion ID can be recognized by its slot alone. Poison,
+    -- weapon stone and oil selections still require the correct family.
+    if kind=="imbue" and (not expected or expected==kind) then hand.imbue=t end
+    if not expected or (kind and kind~=expected) then return unknownEnchant(hand,kind) end
+    hand[id]=t
+    return expected
+end
+
+local function legacyEnchant(hand,active,id,ms,now)
+    -- This API can expose only one record per hand. If present, it says
+    -- nothing about the other effect that can coexist with it on Forever.
+    local kind=storeEnchant(hand,active,id,ms,now)
+    if kind then unknownEnchant(hand,kind=="imbue" and "temporary" or "imbue") end
+end
+
+local function readEnchant(hand,e,now)
+    if not accessible(e) or type(e)~="table" then hand.unknown=true;return end
+    local types=Enum.ItemEnchantType
+    local kind
+    if types and accessible(e.enchantType) and e.enchantType~=nil then
+        if e.enchantType==types.Imbue then kind="imbue"
+        elseif e.enchantType==types.Temporary then kind="temporary"
+        elseif types.Imbue~=nil and types.Temporary~=nil then return end
+    end
+    storeEnchant(hand,e.hasEnchant,e.enchantID,e.timeLeft,now,kind)
 end
 
 function B.Snapshot(now)
@@ -1007,23 +1083,17 @@ function B.Snapshot(now)
     if C_Item and C_Item.GetWeaponEnchantInfo and slots then
         for hand=16,17 do
             local ok,records=pcall(C_Item.GetWeaponEnchantInfo,hand==16 and slots.MainHand or slots.OffHand)
-            if not ok or not accessible(records) then hands[hand].unknown=true
-            elseif type(records)=="table" then
-                for _,e in pairs(records) do
-                    if accessible(e) and type(e)=="table" then
-                        storeEnchant(hands[hand],e.hasEnchant,e.enchantID,e.timeLeft,now)
-                        if Enum.ItemEnchantType and Enum.ItemEnchantType.Imbue~=nil and accessible(e.enchantType)
-                            and e.enchantType==Enum.ItemEnchantType.Imbue then
-                            storeEnchant(hands[hand],e.hasEnchant,"imbue",e.timeLeft,now)
-                        end
-                    else hands[hand].unknown=true end
-                end
+            if not ok or not accessible(records) or type(records)~="table" then hands[hand].unknown=true
+            else
+                for _,e in pairs(records) do readEnchant(hands[hand],e,now) end
             end
         end
     elseif GetWeaponEnchantInfo then
-        local m,mt,_,mi,o,ot,_,oi=GetWeaponEnchantInfo()
-        storeEnchant(hands[16],m,mi,mt,now)
-        storeEnchant(hands[17],o,oi,ot,now)
+        local ok,m,mt,_,mi,o,ot,_,oi=pcall(GetWeaponEnchantInfo)
+        if ok then
+            legacyEnchant(hands[16],m,mi,mt,now)
+            legacyEnchant(hands[17],o,oi,ot,now)
+        else hands[16].unknown=true;hands[17].unknown=true end
     else hands[16].unknown=true; hands[17].unknown=true end
     local scan=B.ReadAuras("player")
     trackSleep(scan,now)

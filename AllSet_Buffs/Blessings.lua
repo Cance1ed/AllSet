@@ -14,11 +14,10 @@ P.classes={"WARRIOR","ROGUE","HUNTER","PALADIN","PRIEST","MAGE","WARLOCK","SHAMA
 P.names={WARRIOR="战士",ROGUE="潜行者",HUNTER="猎人",PALADIN="圣骑士",PRIEST="牧师",
     MAGE="法师",WARLOCK="术士",SHAMAN="萨满",DRUID="德鲁伊"}
 local physical={WARRIOR=true,ROGUE=true,HUNTER=true}
-local family={}
+local family,greaterRank={},{}
 for key,def in pairs(P.spells) do
-    for _,list in ipairs({def.normal,def.greater}) do
-        for _,id in ipairs(list) do family[id]=key end
-    end
+    for _,id in ipairs(def.normal) do family[id]=key end
+    for _,id in ipairs(def.greater) do family[id],greaterRank[id]=key,true end
 end
 function P.IsPaladin() return select(2,UnitClass("player"))=="PALADIN" end
 
@@ -46,8 +45,8 @@ function P.Default(class,plan)
     if override then return override end
     local preferred=physical[class] and "might" or "wisdom"
     local function has(key)
-        if plan then return plan[key].normal end
-        return learned(P.spells[key].normal)
+        if plan then return plan[key].normal or plan[key].greater end
+        return learned(P.spells[key].normal) or learned(P.spells[key].greater)
     end
     if has(preferred) then return preferred end
     if has("kings") then return "kings" end
@@ -102,17 +101,18 @@ local function scanMember(unit,plan)
     local cached=cache[unit]
     if not cached or cached.guid~=guid or plan.now-cached.at>=10 then
         local auras=B.ReadAuras(unit)
-        local covered,spells={},{}
+        local covered,spells,strong={},{},{}
         for id,t in pairs(auras) do
             local k=family[id]
             if k then
                 local finish=t==0 and math.huge or t
+                if greaterRank[id] and (not strong[k] or finish>strong[k]) then strong[k]=finish end
                 if not covered[k] or finish>covered[k] then
                     covered[k],spells[k]=finish,id
                 end
             end
         end
-        cached={at=plan.now,guid=guid,covered=covered,spells=spells,unknown=auras.unknown}
+        cached={at=plan.now,guid=guid,covered=covered,spells=spells,strong=strong,unknown=auras.unknown}
         cache[unit]=cached
     end
     member.observed=cached
@@ -127,39 +127,58 @@ local function scanMember(unit,plan)
         end
     end
     if not action then member.status="skip";return end
-    if left and left>plan.threshold then
-        if left<math.huge then member.remaining=left end
-        member.status="ready"
-        action.ready=action.ready+1
-        return
-    end
-    if cached.unknown then member.status="unknown";return end
-    member.left=left or 0
-    action.due=action.due+1
-    if not action.normal then member.status="unlearned";return end
-    if not inRange(action.normal,unit) then member.status="far";return end
-    member.status=member.left>0 and "soon" or "missing"
-    if not action.unit or member.left<action.left then
-        action.unit,action.guid,action.left,action.name=unit,guid,member.left,member.name
-        action.spell,action.class,action.targets=action.normal,class,1
-    end
+    member.hasGreater=(cached.strong[key] or 0)>plan.now
+    member.left=left
+    if left>plan.threshold then member.status="ready"
+    elseif cached.unknown then member.status="unknown"
+    else member.status=left>0 and "soon" or "missing" end
 end
 
--- A greater blessing also hits people who aren't the direct target.
--- Never let it override a player exception, an existing healthy buff,
--- or an unreadable assignment. A mixed class stays single-target.
-local function upgrade(plan,action)
-    if plan.config.preferGreater==false or plan.incomplete or not action.unit or not action.greater or not plan.canGreater then return end
-    local group=plan.groups[action.class]
+-- Decide once per class, before picking a target. Class size and the
+-- number still needing a blessing are independent.
+local function classCast(plan,group)
+    local action=plan[group[1].key]
+    if not action then return nil,"同职业分配不同" end
+    if plan.config.preferGreater==false then return nil,"已关闭优先强效" end
+    if not action.greater then return nil,"未学强效" end
+    if not plan.canGreater then return nil,"缺王者印记" end
+    if plan.incomplete then return nil,"队伍名单不全" end
     local targets=0
     for _,member in ipairs(group) do
-        if member.key~=action.key then return end
-        if member.status=="missing" or member.status=="soon" then
-            if not inRange(action.greater,member.unit) then return end
+        if member.key~=action.key then return nil,"同职业分配不同" end
+        if member.status~="dead" and member.status~="offline" and member.status~="far" then
+            if member.status=="unknown" or member.observed.unknown then return nil,"队员状态不明" end
             targets=targets+1
-        elseif member.status~="dead" and member.status~="offline" then return end
+        end
     end
-    if targets>=2 then action.spell,action.targets=action.greater,targets end
+    if targets>0 then return targets end
+end
+
+local function planMember(plan,member)
+    local group=plan.groups[member.class]
+    if member==group[1] then group.targets,group.reason=classCast(plan,group) end
+    if not member.left or member.status=="unknown" then return end
+    local action=plan[member.key]
+    if member.status=="ready" then
+        if not group.targets or member.hasGreater then
+            if member.left<math.huge then member.remaining=member.left end
+            action.ready=action.ready+1
+            return
+        end
+        member.status="upgrade"
+    end
+    action.due=action.due+1
+    local spell=group.targets and action.greater or action.normal
+    if not spell then member.status="unlearned";return end
+    -- Check the actual cast and its direct target. A distant classmate
+    -- must not force a short blessing on someone standing beside us.
+    if not inRange(spell,member.unit) then member.status="far";return end
+    -- Missing first, then expiring, then healthy normal blessings to upgrade.
+    if not action.unit or member.left<action.left then
+        action.unit,action.guid,action.left,action.name=member.unit,member.guid,member.left,member.name
+        action.spell,action.class,action.targets=spell,member.class,group.targets or 1
+        action.singleReason,action.upgrade=group.reason,member.status=="upgrade"
+    end
 end
 
 function P.Survey(fresh)
@@ -180,7 +199,7 @@ function P.Survey(fresh)
     local count=GetNumGroupMembers and GetNumGroupMembers() or 0
     for i=1,(prefix=="raid" and count or count-1) do scanMember(prefix..i,plan) end
     if #plan.members<count then plan.incomplete=true end
-    for _,key in ipairs(P.order) do upgrade(plan,plan[key]) end
+    for _,member in ipairs(plan.members) do planMember(plan,member) end
     return plan
 end
 
@@ -236,10 +255,11 @@ function P.Actions(plan)
         local a=plan[key]
         if a.due>0 then any=true end
         rows[i]={key="bless:"..key,bless=key,label=a.label,spell=a.spell,
-            iconSpell=a.normal or P.spells[key].normal[1],unit=a.unit,guid=a.guid,
+            iconSpell=a.spell or a.normal or P.spells[key].normal[1],unit=a.unit,guid=a.guid,
+            isGreater=a.spell~=nil and a.spell==a.greater,singleReason=a.singleReason,upgrade=a.upgrade,
             name=a.name,class=a.class,count=a.due,targets=a.targets,ready=a.ready,total=a.total,covered=a.covered,
-            learned=a.normal,free=plan.free,symbols=plan.symbols,
-            state=a.unit and (a.left>0 and "soon" or "missing") or "active"}
+            learned=a.normal or a.greater,free=plan.free,symbols=plan.symbols,
+            state=a.upgrade and "upgrade" or a.unit and (a.left>0 and "soon" or "missing") or "active"}
     end
     if any or plan.config.pinned or B.Options().always then return rows end
     return {}

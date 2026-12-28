@@ -1,3 +1,27 @@
+# All Set 2.5.30
+
+## 中文
+
+- 修复增益提示初始化失败时反复创建界面框架的问题，减少长时间运行的开销。输入 `/prep buffdiag` 可查看本次登录的框架数和错误信息。
+- 增益管理新增「团队检查」和「重要技能」。准备确认时可查看合剂、药剂、饱食和团队增益，支持筛选缺失、临期和未确认的成员。技能冷却支持本机施法观测、队友同步和独立悬浮条。
+- 个人增益可按类别展开背包补给，调整顺序和提前提醒时间。改进武器强化、合剂冲突和圣骑士强效祝福判断，减少重复扫描。
+- 「回城补给」放在打本补给内，只跟随团本和练级实际勾选的物品与数量。可优先取用银行和邮件库存，保留进城提醒。输入 `/prep town` 展开。
+- 防爆本只统计小队本。旧团本记录不占次数，团本进度仍按角色同步。
+- 修复拍卖配装悬停时物品提示卡在「正在获取物品信息」的问题。通用设置可分别关闭「猜你想买」和小地图图标。
+
+适用于魔兽世界无限服 1.60.1。
+
+## English
+
+- Fixed repeated frame creation when buff indicators failed to initialize. Use `/prep buffdiag` to check frame counts and errors since the last UI reload.
+- Added raid checks and cooldown tracking. Review flasks, elixirs, food and group buffs during ready checks. Filter missing, expiring or unconfirmed effects. Track key cooldowns from observed casts or teammate reports, with an optional floating bar.
+- Group consumables by category and adjust their order and warning times. Improved weapon enhancements, flask conflict checks and Greater Blessings. Reduced repeated buff scans.
+- Town restocking now uses only checked raid and leveling supplies and their quantities. Keep city reminders and optionally account for bank and mail stock. Open it in Supplies or with `/prep town`.
+- Only dungeons count towards the instance limit. Older raid visits no longer count. Raid lockouts still sync separately for each character.
+- Fixed auction gear tooltips getting stuck while loading item information. Auction suggestions and the minimap button can now be toggled separately in General Settings.
+
+For WoW Forever 1.60.1.
+
 # All Set 2.5.29
 
 ## 中文

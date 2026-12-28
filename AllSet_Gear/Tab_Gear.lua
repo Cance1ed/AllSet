@@ -663,6 +663,7 @@ function M.Refresh()
                 end
 
                 r.icon:SetItem(it.id, it.link, G.ItemTexture(it), it.quality, false)
+                if G.WarmGearItem and C_Item and C_Item.IsItemDataCachedByID then G.WarmGearItem(it.id) end
                 local isRec = (G.chosen and G.chosen[c.slotIndex] == it)
                 local worn = G.equipped and G.equipped[c.slotIndex]
                 local same = choosing and worn and it.id and worn.id == it.id and worn.name == it.name

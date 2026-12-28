@@ -2,7 +2,7 @@ local _,B=...
 local G,UI,P=AllSetCore,AllSetCore.UI,B.Blessings
 local labels={might="力量",wisdom="智慧",kings="王者",skip="跳过"}
 local order={"might","wisdom","kings","skip"}
-local status={missing="|cffffab58缺失|r",soon="|cffffce5a临期|r",ready="|cff68e3b5已覆盖|r",
+local status={missing="|cffffab58缺失|r",soon="|cffffce5a临期|r",ready="|cff68e3b5已覆盖|r",upgrade="|cffffd968可升强效|r",
     skip="跳过",unknown="无法读取",dead="已死亡",offline="离线",far="距离过远",unlearned="尚未学会"}
 local limit=8
 
@@ -116,8 +116,12 @@ function P.RefreshCoverage()
     end
     local info
     if r.unit then
-        info=("下一位  %s · %s · %s"):format(r.name,P.names[r.class] or r.class,
-            r.targets>1 and ("强效 ×"..r.targets) or "单体")
+        local class=P.names[r.class] or r.class
+        if r.isGreater then
+            info=("%s强效%s祝福 · 全体%s · %s"):format(r.upgrade and "升级为" or "",r.label,class,r.name)
+        else
+            info=("单体 · %s · %s · %s"):format(r.singleReason or r.label,class,r.name)
+        end
     elseif r.total==0 then info="右键可调整本机分配"
     elseif not r.learned then info="尚未学会该祝福"
     elseif r.count>0 then info="当前没有可施放的目标"
@@ -191,7 +195,7 @@ function P.BuildSettings(parent,label,button,protect)
             end))
         end
     end
-    label(left,14,392,11,"同职业至少两人待补且分配一致时才考虑强效。",true)
+    label(left,14,392,11,"优先强效时，同职业分配一致即可升级普通祝福。",true)
 
     local right=UI.MakeGlassCard(f)
     right:SetPoint("TOPLEFT",left,"TOPRIGHT",10,0);right:SetPoint("BOTTOMRIGHT")
@@ -249,7 +253,7 @@ function P.BuildSettings(parent,label,button,protect)
     local foot=UI.MakeLabel(right,11,.68,.77,.87)
     foot:SetPoint("BOTTOMLEFT",16,17);foot:SetPoint("BOTTOMRIGHT",-142,17)
     foot:SetJustifyH("LEFT");foot:SetWordWrap(false)
-    foot:SetText("悬停看各职业覆盖和时间，数字为你待补的人数。")
+    foot:SetText("「强」表示整职业施放，数字含待升级人数。")
 end
 
 function P.RefreshSettings()

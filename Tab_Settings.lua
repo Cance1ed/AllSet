@@ -13,7 +13,7 @@ local wardrobeOption = {
     description = "试穿外观、收藏玩家穿搭，切换种族和性别。",
 }
 local guardOption = {
-    module = "guard", name = "防爆本（全账号）", description = "共享进本次数和恢复时间，团本进度分角色记录。",
+    module = "guard", name = "防爆本（全账号）", description = "共享小队本次数和恢复时间，团本只记录各角色进度。",
 }
 local threatOption = {
     module = "threat", name = "屏幕中央仇恨提示",

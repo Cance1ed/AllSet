@@ -14,6 +14,13 @@ B.tent={key="tent",label="帐篷",name="资深冒险者的探险帐篷",category
     id=288185,icon=4624631,spell=1325145,lockout=1229451,nearby=1283391,
     resting={1229739,1289723},noCombatAction=true}
 local function register(g)
+    if g.slot then g.warnKind="weapon"
+    elseif g.category=="消耗品" and not g.class then
+        if g.key=="food" or g.key=="drink" then g.warnKind="food"
+        elseif g.key=="flask" then g.warnKind="flask"
+        elseif g.key:match("^scroll%d+$") then g.warnKind="scroll"
+        else g.warnKind="elixir" end
+    end
     B.groups[#B.groups+1] = g
     B.byKey[g.key] = g
     for _,id in ipairs(g.items or {}) do B.items[id] = g end
@@ -27,8 +34,12 @@ end
 buff("food","饱食",{250068,250081,21023,286152,250071,250070,20452,250069,250072,13933,13935,249870,
     13934,13928,13932,13931,249876,250067,250075,250066,18254,267341},
     {18125}) -- Instant Blessed Sunfruit. Timed effects are added below.
-buff("flask","合剂",{13510,13511,13512,13513,274273,274274,274275,274276},
-    {17626,17627,17628,17629,1293740,1293741,1293742,1293743})
+-- Compare effects, not item names. Two items can grant the same aura.
+B.flaskAuras={[13510]=17626,[13511]=17627,[13512]=17628,[13513]=17629,
+    [274273]=1293740,[274274]=1293741,[274275]=1293742,[274276]=1293743}
+local flasks,flaskEffects={13510,13511,13512,13513,274273,274274,274275,274276},{}
+for _,item in ipairs(flasks) do flaskEffects[#flaskEffects+1]=B.flaskAuras[item] end
+buff("flask","合剂",flasks,flaskEffects)
 buff("drink","酒类",{21151,18284,18269,21114,227286,287972,17048,20709},{25804,22790,22789,25722,20875,25037,460332})
 buff("agi","敏捷",{13452,9187,250328},{17538,11334,1250918,1250985})
 buff("str","力量",{250351,9206,13453,250350,12451},{1250986,11405,17537,1250985,16323})
@@ -53,7 +64,7 @@ buff("chili","红椒",{12217},{15852})
 buff("ember","火抗",{12455},{16326})
 buff("chill","冰抗",{12457},{16325})
 buff("familiar","魔宠",{277493,277483,275069},{1302303,1302285,1296202})
-B.byKey.familiar.class="MAGE"
+B.byKey.familiar.class,B.byKey.familiar.warnKind="MAGE",nil
 -- Forever scroll ranks, highest first: item, required level, aura, bonus.
 -- Keep the existing keys and the original rank IV raid list.
 local scrolls={
@@ -138,7 +149,7 @@ B.variants={[2862]=287978,[20746]=287979,[18262]=287980}
 B.extraDefs[287978]={id=287978,name="劣质磨刀石",cat="stone",tag="sharp",estLv=1}
 B.extraDefs[287979]={id=287979,name="次级巫师之油",cat="oil",tag="wiz_oil",estLv=1}
 B.extraDefs[287980]={id=287980,name="元素磨刀石",cat="stone",tag="any",estLv=1}
-local oils={2623,2624,2625,2626,2627,2628,2629,25,26,1643,1703,2506,13,14,19,20,21,40,483}
+local oils={2623,2624,2625,2626,2627,2628,2629,25,26,1643,1703,2506,13,14,19,20,21,40,483,484,2684,2685}
 -- Reminder-only alternatives never become new shopping list entries.
 local function family(label,kind,ids,levels)
     local suffix={""," II"," III"," IV"," V"," VI"}
@@ -160,7 +171,7 @@ local poisons={}
 for _,list in ipairs({instant,deadly,wound,slow,numb}) do
     for _,id in ipairs(list) do poisons[#poisons+1]=id end
 end
-local toxins={323,324,325,623,624,625,626,627,2630,603,643,706,703,704,705,22,23,35}
+local toxins={323,324,325,623,624,625,7,8,626,627,2630,603,643,706,703,704,705,22,23,35}
 -- Match the effect on the requested hand. Lower ranks of the same poison
 -- or oil count, but unrelated coatings on that hand must not mask a gap.
 B.coatingIDs={}
@@ -254,6 +265,16 @@ spell("shield","护盾","SHAMAN",{408510,10432,10431,8134,945,905,325,324})
 register{key="shaman",label="武器灌注",class="SHAMAN",category="职业",slot=16,
     ranks={16362,10486,8235,8232,16342,16341,16339,8030,8027,8024,16316,16315,16314,10399,8019,8018,8017,16356,16355,10456,8038,8033},
     enchant={1,2,3,4,5,6,12,29,283,284,503,523,524,525,683,1663,1664,1665,1666,1667,1668,1669,7566,7567,7568,7569}}
+
+-- On Forever the same hand can carry one effect of each kind. Older
+-- clients report IDs without a kind, so keep this index version-independent.
+B.enchantKinds={}
+for _,g in ipairs(B.groups) do
+    if g.slot then
+        g.enchantKind=g.class and "imbue" or "temporary"
+        for _,id in ipairs(g.enchant) do B.enchantKinds[id]=g.enchantKind end
+    end
+end
 
 B.selectedEffects={}
 local function ranks(spells,effects)
@@ -440,10 +461,6 @@ function B.LevelGroups()
                 if def.cat=="stone" then add("coat17",def.id) end
             end
         end
-    end
-    for _,k in ipairs({"coat16","coat17"}) do
-        local list=groups[k].enchant
-        list[#list+1]=484
     end
     if alchemy then
         for _,row in ipairs({

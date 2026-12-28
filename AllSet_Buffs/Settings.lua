@@ -3,6 +3,9 @@ local G,UI=AllSetCore,AllSetCore.UI
 local P=B.Blessings
 local D=B.Debuffs
 local V=B.WorldVoice
+-- A client still using the previous TOC can keep the existing tabs usable
+-- until it picks up the newly installed raid files.
+local R=B.Raid and B.Raid.Apply and B.Raid or {audit={},cd={}}
 local panel,c,tab,page
 local tabs={"已追踪","消耗品","武器","职业","团队","战斗","自定义","更多"}
 local pageSize=7
@@ -371,7 +374,13 @@ end
 
 function B.SelectSection(key)
     if not panel or (key=="blessings" and not P.IsPaladin()) then return false end
-    local section=key=="debuffs" and D or key=="blessings" and P or key=="voice" and V or nil
+    if (key=="audit" or key=="raidcd") and not R.Apply then
+        G.Toast("团队模块尚未加载，请重启游戏后再试。","warn")
+        return false
+    end
+    if B.CloseReminderOptions then B.CloseReminderOptions() end
+    local section=key=="debuffs" and D or key=="blessings" and P or key=="voice" and V
+        or key=="audit" and R.audit or key=="raidcd" and R.cd or nil
     UI.HideDropdown()
     c.spell:ClearFocus()
     c.item:ClearFocus()
@@ -379,8 +388,11 @@ function B.SelectSection(key)
     if P.panel then P.panel:SetShown(section==P) end
     if D.panel then D.panel:SetShown(section==D) end
     if V.panel then V.panel:SetShown(section==V) end
+    if R.audit.panel then R.audit.panel:SetShown(section==R.audit) end
+    if R.cd.panel then R.cd.panel:SetShown(section==R.cd) end
     c.left:SetShown(not section)
     c.right:SetShown(not section)
+    if section==R.audit or section==R.cd then R.UpdateTeam() end
     B.RefreshSettings()
     return true
 end
@@ -401,9 +413,9 @@ function B.BuildPage(parent)
     bar:SetPoint("TOPLEFT",0,0)
     bar:SetPoint("TOPRIGHT",0,0)
     bar:SetHeight(39)
-    for i,entry in ipairs({{"personal","个人增益"},{"debuffs","目标减益"},{"voice","练级语音"},{"blessings","祝福分配"}}) do
+    for i,entry in ipairs({{"personal","个人增益"},{"debuffs","目标减益"},{"audit","团队检查"},{"raidcd","重要技能"},{"voice","练级语音"},{"blessings","祝福分配"}}) do
         local key=entry[1]
-        c[key]=button(bar,8+(i-1)*96,7,92,entry[2],function() B.SelectSection(key) end)
+        c[key]=button(bar,8+(i-1)*76,7,72,entry[2],function() B.SelectSection(key) end)
     end
     c.modes={}
     for i,option in ipairs({{"auto","自动"},{"level","练级"},{"raid","团本"}}) do
@@ -424,6 +436,7 @@ function B.BuildPage(parent)
     end)
     c.enabled:SetPoint("TOPRIGHT",-8,-13)
     local head=UI.MakeLabel(bar,13)
+    c.head=head
     head:SetPoint("RIGHT",c.enabled,"LEFT",-9,0)
     head:SetText("启用增益管理")
     local left=UI.MakeGlassCard(panel)
@@ -431,6 +444,9 @@ function B.BuildPage(parent)
     left:SetPoint("BOTTOMLEFT",0,0)
     left:SetWidth(314)
     UI.MakeSectionTitle(left,16,-14,"点击条与提醒")
+    c.options=button(left,174,7,123,"分类与提醒",protect(function()
+        if B.OpenReminderOptions then B.OpenReminderOptions() else G.Toast("请重启游戏以加载新设置。","warn") end
+    end))
     c.preview=CreateFrame("Frame",nil,left)
     c.preview:SetPoint("TOPLEFT",10,-37)
     c.preview:SetPoint("TOPRIGHT",-10,-37)
@@ -478,6 +494,7 @@ end
 function B.RefreshSettings()
     if not panel then return end
     local cfg=B.DB()
+    if B.RefreshReminderOptions then B.RefreshReminderOptions() end
     local levelMode=B.Mode()=="level"
     local rules,muted=B.Options(),B.Mutes()
     local paladin=P.IsPaladin()
@@ -485,7 +502,11 @@ function B.RefreshSettings()
     local debuffs=D.panel and D.panel:IsShown()
     local assignments=P.panel and P.panel:IsShown()
     local voice=V.panel and V.panel:IsShown()
-    c.personal:SetKind((not assignments and not debuffs and not voice) and "primary" or "subtle")
+    local audit=R.audit.panel and R.audit.panel:IsShown()
+    local raidcd=R.cd.panel and R.cd.panel:IsShown()
+    c.audit:SetKind(audit and "primary" or "subtle")
+    c.raidcd:SetKind(raidcd and "primary" or "subtle")
+    c.personal:SetKind((not assignments and not debuffs and not voice and not audit and not raidcd) and "primary" or "subtle")
     c.voice:SetKind(voice and "primary" or "subtle")
     c.debuffs:SetKind(debuffs and "primary" or "subtle")
     c.blessings:SetKind(assignments and "primary" or "subtle")
@@ -493,12 +514,20 @@ function B.RefreshSettings()
     c.modes.auto:SetPoint("TOPLEFT",last,"TOPRIGHT",14,0)
     c.modes.level:SetPoint("TOPLEFT",c.modes.auto,"TOPRIGHT",4,0)
     c.modes.raid:SetPoint("TOPLEFT",c.modes.level,"TOPRIGHT",4,0)
-    c.note:SetPoint("TOPLEFT",(debuffs or voice) and last or c.modes.raid,"TOPRIGHT",12,-7)
+    local hideModes=debuffs or voice or audit or raidcd
+    c.note:SetShown(hideModes or not paladin)
+    c.note:SetPoint("TOPLEFT",hideModes and last or c.modes.raid,"TOPRIGHT",12,-7)
     for key,b in pairs(c.modes) do
-        b:SetShown(not debuffs and not voice)
+        b:SetShown(not hideModes)
         b:SetKind((cfg.mode or "auto")==key and "primary" or "subtle")
     end
     c.enabled:SetChecked(G.IsModuleEnabled("buffs"),false)
+    if audit or raidcd then
+        c.note:SetText(not G.IsModuleEnabled("buffs") and "预览模式 · 右侧开启后生效"
+            or audit and "按队伍职业检查 · 悬停看缺失名单" or "本机观测 · 队内同步 · 受限时暂停")
+        R.Refresh()
+        return
+    end
     if voice then
         c.note:SetText(not G.IsModuleEnabled("buffs") and "可试听 · 右侧开启增益管理后生效"
             or not V.Selected() and "播报已关闭 · 可试听"
@@ -545,7 +574,7 @@ function B.RefreshSettings()
     for _,r in ipairs(rows) do
         if r.enabled and not (r.group.team and rules.team==false) and not muted[r.key] then
             chosen=chosen+1
-            if r.state=="missing" or r.state=="soon" or r.state=="partial" then missing=missing+1 end
+            if r.state=="missing" or r.state=="soon" or r.state=="partial" or r.conflict then missing=missing+1 end
         end
         if (tab=="已追踪" and r.enabled) or tab==r.group.category then filtered[#filtered+1]=r end
     end
@@ -581,7 +610,9 @@ function B.RefreshSettings()
             row.icon:SetDesaturated(not r.enabled)
             row.name:SetText(B.Name(r))
             local detail=r.item and (" · 背包 "..r.count) or ""
-            if r.state=="eating" then
+            if r.conflict then
+                detail=" · 已有其他合剂，避免覆盖"
+            elseif r.state=="eating" then
                 detail=" · 正在进食"
             elseif r.key=="tent" and r.restedPercent then
                 detail=(" · 休息经验 %d%% / 20%%"):format(r.restedPercent)
@@ -597,7 +628,7 @@ function B.RefreshSettings()
             else
                 row.desc:SetText((r.custom and ("增益 #"..r.custom) or r.label)..detail..(r.manual and " · 自选" or ""))
             end
-            row.state:SetText(status(r))
+            row.state:SetText(r.conflict and "|cffffb353合剂不同|r" or status(r))
             row.change:SetShown(not r.support)
             row.change.label:SetText(r.custom and "删除" or (r.key=="sleepingBag" or r.key=="tent") and "设置" or "换选")
             row.toggle:SetChecked(r.enabled,false)

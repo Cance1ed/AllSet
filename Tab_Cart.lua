@@ -127,7 +127,7 @@ local function BuildSelectedSourceItems()
     table.sort(cartTmp, function(a, b) return a.name < b.name end)
     for _, c in ipairs(cartTmp) do
         local cKey = c.name
-        local isSup = (c.meta.kind == "supply") or (c.meta.slot and c.meta.slot > 20) or (c.meta.id and G.supplyByID and G.supplyByID[c.meta.id])
+        local isSup = G.IsSupplyCartEntry(c.meta)
         local isMog = (c.meta.kind == "wardrobe")
         out[#out + 1] = {
             kind = c.meta.tradeEnchant and "reagent" or isMog and "wardrobe" or (isSup and "supply" or "gear"),
@@ -406,7 +406,7 @@ function M.Build(page)
                 GameTooltip:AddLine(" ")
                 GameTooltip:AddDoubleLine(
                     ("总需 ×%d  ·  背包 %d%s"):format(d.totalQty or 1, d.bagCount or 0, (d.bankCount or 0) > 0 and (" · 银 " .. d.bankCount) or ""),
-                    d.bop and "|cffffb857拾绑自备|r" or (d.needQty > 0 and ("需买 ×" .. d.needQty) or "|cff57e094库存充足|r"),
+                    d.bop and "|cffffb857拾绑自备|r" or (d.needQty > 0 and ((d.vendor and "商人购买 ×" or "需买 ×") .. d.needQty) or "|cff57e094库存充足|r"),
                     0.76, 0.84, 0.92, 1, 1, 1
                 )
                 if d.sources and #d.sources > 0 then
@@ -431,13 +431,13 @@ function M.Build(page)
                 ChatEdit_InsertLink(d.link)
                 return
             end
-            if btn == "RightButton" and not d.bop and d.needQty > 0 then
+            if btn == "RightButton" and not d.bop and not d.vendor and d.needQty > 0 then
                 G.SearchSingleItem(d, (d.kind ~= "gear" or d.needQty > 1) and d.needQty or nil)
             end
         end)
         r.buyBtn:SetScript("OnClick", function()
             local d = r._row
-            if d and not d.bop and d.needQty > 0 then
+            if d and not d.bop and not d.vendor and d.needQty > 0 then
                 G.SearchSingleItem(d, ((d.kind ~= "gear" and d.kind ~= "wardrobe") or d.needQty > 1) and d.needQty or nil)
             end
         end)
@@ -462,11 +462,15 @@ function M.Refresh()
     ui.swBank:SetChecked(db.prepIncludeBank, false)
     ui.clearAllBtn:SetEnabled(#plan.rows > 0 or plan.enchantCount > 0 or plan.raidCount > 0 or plan.gearCount > 0)
 
-    ui.topSummary:SetText(("已勾 |c%s%d|r 附魔 · |c%s%d|r 补给 · |c%s%d|r 装备   →   合并需购 |c%s%d|r 项 · %s"):format(
+    local vendors = #(plan.vendors or {})
+    local purchase = ("拍卖行 |c%s%d|r 项 · %s"):format(UI.HEX.gold, #plan.buyable, UI.ShoppingAmount(plan.buyable, plan.totalCost))
+    if vendors > 0 then
+        purchase = ("商人 |c%s%d|r 项"):format(UI.HEX.gold, vendors) .. (#plan.buyable > 0 and (" · " .. purchase) or "")
+    end
+    ui.topSummary:SetText(("已勾 |c%s%d|r 附魔 · |c%s%d|r 补给 · |c%s%d|r 装备   →   %s"):format(
         UI.AccentHex(0.24), plan.enchantCount,
-        UI.HEX.gold, plan.raidCount,
-        UI.HEX.up, plan.gearCount,
-        UI.HEX.gold, #plan.buyable, UI.ShoppingAmount(plan.buyable, plan.totalCost)))
+        UI.HEX.gold, plan.supplyCount or plan.raidCount,
+        UI.HEX.up, plan.gearCount, purchase))
 
     -- Left Card: Selected Sources
     local srcs = BuildSelectedSourceItems()
@@ -510,10 +514,10 @@ function M.Refresh()
 
     -- Right Card: Merged Shopping Rows
     local rows = plan.rows or {}
-    ui.mainSub:SetText(("需从拍卖行买 |c%s%d|r 项（%s） · |c%s库存已齐 %d|r · |c%s拾绑自备 %d|r"):format(
+    ui.mainSub:SetText(("拍卖行 |c%s%d|r 项（%s） · |c%s库存已齐 %d|r · |c%s拾绑自备 %d|r · 商人 %d"):format(
         UI.HEX.gold, #plan.buyable, UI.ShoppingAmount(plan.buyable, plan.totalCost),
         UI.HEX.up, #(plan.satisfied or {}),
-        UI.HEX.warn, #(plan.bop or {})))
+        UI.HEX.warn, #(plan.bop or {}), #(plan.vendors or {})))
 
     local visMain = VisibleMainRows()
     local maxMainOff = math.max(0, #rows - visMain)
@@ -540,7 +544,14 @@ function M.Refresh()
                 r.line1:SetText(("%s  %s"):format(UI.ColoredItemName(d), KindTag(d.kind)))
                 r.line2:SetText(FormatSourcesLine(d))
 
-                if d.bop then
+                if d.vendor and d.needQty>0 then
+                    r.qtyTop:SetText(("|c%s商人 ×%d|r"):format(UI.HEX.gold,d.needQty))
+                    r.qtyBot:SetText(("补至 %d · 已有 %d"):format(d.totalQty,d.effOwned))
+                    r.price:SetText("—")
+                    r.unit:SetText("")
+                    r.buyBtn:SetEnabled(false)
+                    r.buyBtn.label:SetText("商人")
+                elseif d.bop then
                     r.qtyTop:SetText(("|c%s拾绑自备 ×%d|r"):format(UI.HEX.warn, d.totalQty or 1))
                     r.qtyBot:SetText(("已有 %d（不搜AH）"):format(d.effOwned or 0))
                     r.price:SetText(("|c%s—|r"):format(UI.HEX.dim))

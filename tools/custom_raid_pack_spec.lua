@@ -60,6 +60,17 @@ G.SetRaidPlanQty(row(item), 2)
 local a = assert(G.CreateCustomRaidPack("常规", true))
 assertQty(2)
 assert(AllSetGlobalDB.customRaidPacks[1].qty[item] == 2)
+do
+    local B={}
+    assert(loadfile("AllSet_Supplies/Town.lua"))("AllSet_Supplies",B)
+    local original=G.DetectPrepSpecKey
+    G.DetectPrepSpecKey=function()return "ROGUE:subtlety" end
+    B.Town.Config().profiles={["ROGUE:subtlety/raid"]={[item]={target=99,custom=true}}}
+    local stock=B.Town.Snapshot()
+    assert(stock.byID[item].target==2 and stock.key==a,"track the selected custom pack, not the player's spec")
+    assert(AllSetGlobalDB.customRaidPacks[1].qty[item]==2)
+    G.DetectPrepSpecKey=original
+end
 G.SetRaidPlanQty(row(item), 10)
 G.SetRaidItemChecked(extra, true)
 G.SetRaidItemQty(extra, 3)
@@ -72,13 +83,16 @@ assert(AllSetDB.raidPlanQty.raid[item] == 2, "custom edits changed built-in quan
 selectPack(a)
 assertQty(2, refreshedPlan)
 assert(not shopping(extra, refreshedPlan), "B's shopping item leaked into A")
+assert(not G.Town.Snapshot().byID[extra] and G.Town.Snapshot().byID[item].target==2)
 selectPack(b)
 assertQty(10, refreshedPlan)
 assert(shopping(extra, refreshedPlan).totalQty == 3)
+assert(G.Town.Snapshot().byID[extra].target==3 and G.Town.Snapshot().byID[item].target==10)
 
 -- Unsaved adjustments are not written into a different plan or saved on switch.
 G.StepRaidPlanQty(row(item), 1)
 assertQty(11)
+assert(G.Town.Snapshot().byID[item].target==11)
 selectPack(a)
 assertQty(2)
 selectPack(b)
@@ -134,6 +148,8 @@ for _, oil in ipairs({3824, 3829}) do
         AllSetDB.raidPlanStrategy = strategy
         selectPack(saved.key)
         assert(shopping(oil).totalQty == 7 and shopping(12217).totalQty == 11)
+        local stock=G.Town.Snapshot()
+        assert(stock.byID[oil].target==7 and stock.byID[12217].target==11)
         local pack = G.ResolveRaidPack(saved.key)
         assert(pack.totalCount == 2 and pack.itemSet[oil] and pack.itemSet[12217])
         selectPack(defaultKey)
