@@ -139,6 +139,10 @@ function B.HideBars() shown={} end
 G.ApplyBuffMinutes=function() end
 G.prepActivePack.itemSet={[13452]=true}
 loadBuffs("Events")
+-- Later frames are independent of the reminder event listener.
+function CreateFrame()
+    return {RegisterEvent=function() end,UnregisterAllEvents=function() end,SetScript=function() end}
+end
 B.ApplyEnabled()
 assert(events.UNIT_AURA and not events.MODIFIER_STATE_CHANGED and row(shown,"mageArmor") and row(shown,"agi"))
 do

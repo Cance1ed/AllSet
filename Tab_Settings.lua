@@ -29,13 +29,15 @@ local sections = {
         { module = "gear", description = "从拍卖行扫描结果中推荐装备。" },
         threatOption,
     } },
-    { title = "随身工坊", right = true, y = 48, height = 226, launcher = "workshop", options = {
+    { title = "随身工坊", right = true, y = 48, height = 150, launcher = "workshop", options = {
         { module = "professions", description = "交易附魔、缺料清单和装备分解。" },
         { module = "classes", description = "盗贼开锁制毒、法师读卷发水、术士发糖、交易放箱。" },
     } },
-    { title = "通用设置", right = true, y = 284, height = 226, options = {
+    { title = "通用设置", right = true, y = 208, height = 302, options = {
         { key = "showPlayerModels", name = "3D 人物预览", description = "在附魔、配装和幻化试衣镜中显示角色模型。" },
         { key = "auctionSearchEnabled", name = "拍卖行扫描与搜索", description = "支持游戏原生全量扫描，快扫和采购搜索需要 Auctionator。" },
+        { key = "auctionSuggestionsEnabled", name = "猜你想买", description = "在拍卖行旁边推荐清单缺口、补给和附魔材料。" },
+        { key = "showMinimapButton", name = "小地图图标", description = "隐藏后可用 /prep 或角色面板按钮打开。" },
         { key = "compactItemStats", name = "装备绿字简写", description = "仅简写已识别的简体中文常驻属性。" },
         { key = "versionNotices", name = "新版本提醒", description = "与公会和队友交换版本号，发现新版时仅提醒自己。" },
     } },
@@ -65,6 +67,7 @@ local function SetOption(option, value)
     end
     if key == "showPlayerModels" then UI.ApplyPlayerModelSetting() end
     if key == "versionNotices" then G.ApplyVersionNotices() end
+    if key == "showMinimapButton" then G.ApplyMinimapButton() end
     if not value and (key == "wardrobeBeta" or key == "showPlayerModels") then
         local studio = G.Tabs.wardrobe
         if studio and studio.ReleasePreview then studio.ReleasePreview() end

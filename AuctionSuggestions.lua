@@ -218,6 +218,7 @@ local function create()
     toggle._tooltipFn=function(tt)
         tt:SetText("猜你想买",1,1,1)
         tt:AddLine(panel.body:IsShown() and "点击收起推荐列表" or "点击查看清单缺口、补给和附魔材料",.80,.86,.94,true)
+        tt:AddLine("可在「设置 → 通用设置」中关闭",.56,.64,.74,true)
     end
     toggle:SetScript("OnClick",function()
         GameTooltip:Hide()
@@ -391,7 +392,7 @@ function A.Hide()
 end
 
 function A.Update(ah,button,window,force)
-    if not ah or not AllSetDB then A.Hide();return end
+    if not ah or not AllSetDB or AllSetDB.auctionSuggestionsEnabled==false then A.Hide();return end
     local mainShown=window and window:IsShown() or false
     if host==ah and panel and mainShown==panel.mainShown and not force then
         A.Refresh()
