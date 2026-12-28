@@ -313,3 +313,49 @@ assert(not show("tracking"))
 C_Minimap.GetTrackingInfo=function()return {spellID=2383,active=false} end
 assert(show("tracking") and attrs(show("tracking")).spell1==2383)
 print("profession and tracking")
+
+-- Teammates are only reread when their auras change.
+local watcher
+function CreateFrame()
+    watcher={events={}}
+    function watcher:SetScript(_,fn) self.fire=fn end
+    function watcher:RegisterEvent(e) self.events[e]=true end
+    function watcher:UnregisterAllEvents() self.events={} end
+    return watcher
+end
+C_Spell={IsSpellInRange=function() return true end}
+setup("DRUID:balance",60)
+learn[9885]=true
+units.player[1]={spellId=9885,expirationTime=now+3000}
+units.party1={class="ROGUE",guid="first",{spellId=9885,expirationTime=now+3000}}
+units.party2={class="WARRIOR",guid="second",{spellId=9885,expirationTime=now+3000}}
+local scans,readAura={},C_UnitAuras.GetAuraDataByIndex
+C_UnitAuras.GetAuraDataByIndex=function(u,i,f)
+    if i==1 then scans[u]=(scans[u] or 0)+1 end
+    return readAura(u,i,f)
+end
+local function changed(u) watcher.fire(watcher,"UNIT_AURA",u) end
+local function check() now=now+4.05;scans={};return show("wild") end
+assert(not check() and scans.party1==1 and scans.party2==1 and watcher.events.UNIT_AURA)
+assert(not check() and not scans.party1 and not scans.party2,"unchanged teammates must not be reread")
+units.party2[1]=nil;changed("party2");changed("nameplate3")
+local gap=assert(check())
+assert(gap.unit=="party2" and scans.party2==1 and not scans.party1,"reread only the teammate that changed")
+units.party2[1]={spellId=9885,expirationTime=now+3000};changed("party2")
+assert(not check())
+units.party1.guid="replacement";units.party1[1]=nil
+assert(check().unit=="party1","a different player in the same slot")
+units.party1.dead=true
+assert(not check())
+units.party1.dead=false;units.party1[1]={spellId=9885,expirationTime=now+3000}
+assert(not check() and scans.party1==1,"reread after a resurrection")
+units.party1[1]=nil
+now=now+30
+assert(check().unit=="party1","a missed event is caught by the slow full pass")
+combat=true;changed("party1")
+assert(not next(watcher.events),"stop listening to the whole group in combat")
+combat=false
+assert(check() and scans.party2==1 and watcher.events.UNIT_AURA)
+B.ClearRoster()
+assert(not next(watcher.events))
+print("teammate rereads")

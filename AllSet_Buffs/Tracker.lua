@@ -1031,10 +1031,29 @@ function B.Snapshot(now)
 end
 
 -- Reuse a bounded, out-of-combat snapshot across all team reminders.
--- A roster event or a successful cast invalidates it immediately.
-local lastTeam,roster
+-- A roster event or a successful cast invalidates it immediately. Between
+-- those, only reread teammates whose auras changed, with a slow full pass
+-- in case an event was missed.
+local TEAM_MAX_AGE=30
+local lastTeam,roster,watcher
+local members={}
 function B.ClearRoster()
-    roster=nil
+    roster,members=nil,{}
+    if watcher and watcher.on then watcher:UnregisterAllEvents();watcher.on=nil end
+end
+local function watchTeam()
+    if not CreateFrame then return false end
+    if not watcher then
+        watcher=CreateFrame("Frame")
+        watcher:SetScript("OnEvent",function(_,_,unit)
+            -- Nothing reads teammates in combat, so stop listening there.
+            if InCombatLockdown() then B.ClearRoster();return end
+            local member=accessible(unit) and members[unit]
+            if member then member.stale=true end
+        end)
+    end
+    if not watcher.on then watcher:RegisterEvent("UNIT_AURA");watcher.on=true end
+    return true
 end
 local function validUnit(u)
     return UnitExists(u) and UnitIsConnected(u) and not UnitIsDeadOrGhost(u)
@@ -1054,15 +1073,23 @@ local function teammates()
     if not roster or now-lastTeam>=4 then
         roster,lastTeam={},now
         local units=B.Roster()
+        local watching=#units>0 and watchTeam()
         for _,unit in ipairs(units) do
+            local member
             if validUnit(unit) then
-                local a=B.ReadAuras(unit)
                 local guid=UnitGUID and UnitGUID(unit)
-                if not a.unknown and accessible(guid) then
-                    local _,class=UnitClass(unit)
-                    roster[#roster+1]={unit=unit,guid=guid,auras=a,name=UnitName(unit) or "?",mana=class~="WARRIOR" and class~="ROGUE"}
+                member=accessible(guid) and members[unit]
+                if not member or not watching or member.stale or member.guid~=guid or now-member.at>=TEAM_MAX_AGE then
+                    member=nil
+                    local a=B.ReadAuras(unit)
+                    if not a.unknown and accessible(guid) then
+                        local _,class=UnitClass(unit)
+                        member={unit=unit,guid=guid,auras=a,at=now,name=UnitName(unit) or "?",mana=class~="WARRIOR" and class~="ROGUE"}
+                    end
                 end
+                roster[#roster+1]=member
             end
+            members[unit]=member
         end
     end
     return roster
