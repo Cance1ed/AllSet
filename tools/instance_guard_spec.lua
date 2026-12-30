@@ -35,6 +35,96 @@ local function reset()
     AllSetDB,AllSetInstanceDB={},nil
     loadTracker()
 end
+do
+    local team={kind="party",map=230,name="黑石深渊",difficulty=1,group={A=true,B=true}}
+    local empty={kind="party",map=230,name=team.name,difficulty=1,group={}}
+    local corpse={kind="party",map=230,name=team.name,difficulty=1,group={C=true},ghost=true}
+    reset()
+    visit(team);I.ObserveInstance("100")
+    for i=1,4 do
+        visit(outside,10);visit(i%2==0 and team or empty,10)
+        I.ObserveInstance("100")
+    end
+    assert(I.Status().used==1 and I.Status().daily==1,"BRD: transient empty rosters must not duplicate a visit")
+    visit(outside,1);visit(empty,1);I.ObserveInstance("noise")
+    assert(I.Status().used==1 and I.Status().inside.uid=="100","no isolated ID split during a roster gap")
+    visit(outside,10);visit(corpse,20)
+    I.ObserveInstance("101")
+    assert(I.Status().used==1 and I.Status().inside.uid=="100","no new copy on a corpse run")
+    visit(outside,10);visit(team,20);I.ObserveInstance("100")
+    assert(I.Status().used==1,"the original roster survives a corpse run")
+    visit(outside,10)
+    local firstExit=clock
+    assert(I.Message("黑石深渊已被重置。")=="reset")
+    visit(team,20);I.ObserveInstance("200")
+    for i=1,3 do
+        visit(outside,10);visit(team,10)
+        I.ObserveInstance(tostring(200+i))
+    end
+    local state=I.Status()
+    assert(state.used==2 and state.daily==2 and #state.history==2 and state.readyAt==firstExit+3600,
+        "at capacity, repeated returns must preserve the first exit and use no additional slots")
+    visit(outside,10)
+    local secondExit=clock
+    visit(team,20);I.ObserveInstance("100")
+    state=I.Status()
+    assert(state.used==2 and state.inside.uid=="100" and state.readyAt==secondExit+3600,
+        "a known copy must reopen its own timer, not the other one")
+    visit(outside,10);visit(team,10);I.ObserveInstance("200")
+    assert(I.Status().used==2 and I.Status().inside.uid=="200")
+    loadTracker()
+    assert(visit(team,10).used==2)
+    visit(outside,10)
+    assert(I.Message("黑石深渊已被重置。")=="reset")
+    assert(visit(team,10).used==3,"real resets remain visible even with a smaller configured limit")
+
+    reset()
+    visit(team);I.ObserveInstance("100");I.DungeonKill(1001)
+    visit(outside,15)
+    local exit=clock
+    I.Correct(1)
+    visit(team,10);I.ObserveInstance("101")
+    assert(I.Status().used==2)
+    assert(I.DungeonKill(1001) and I.Status().inside.uid=="101" and I.Status().used==3,
+        "a fresh kill can confirm a change previously deferred at the cap")
+    assert(I.Status().history[3].left==exit)
+
+    reset()
+    visit(team); I.ObserveInstance("700")
+    visit(outside,10);visit(team,10);I.ObserveInstance("701")
+    assert(I.Status().used==2,"a changed copy under the limit is still detected")
+    reset()
+    local other={kind="party",map=2994,name="奥卡兹监狱",difficulty=1,group=team.group}
+    visit(team);I.ObserveInstance("700")
+    visit(outside,10);visit(other,10);I.ObserveInstance("800")
+    visit(outside,10);visit(team,10);I.ObserveInstance("700")
+    assert(I.Status().daily==2 and I.Status().inside.uid=="700","return to an earlier instance")
+end
+print("PASS: Blackrock Depths reentry, missing rosters, alternating known copies and limit recovery")
+do
+    reset()
+    local ledger,rule,cursor=I.DB()
+    local function oldRun(id,uid,reason,player)
+        return {id=id,uid=uid,name=brd.name,kind="party",map=230,owner=I.Character(),
+            player=player or I.PlayerName(),reason=reason,entered=clock-100+id*10,left=clock-96+id*10}
+    end
+    ledger.runs={oldRun(1,"A","进入副本"),oldRun(2,"B","新实例"),oldRun(3,"A","新实例"),
+        oldRun(4,"B","新实例"),oldRun(5,"A","队伍变化")}
+    ledger.runs[5].left=nil
+    ledger.nextID,cursor.lastID=6,5
+    loadTracker()
+    local state=I.Status()
+    assert(state.used==2 and state.daily==2 and state.inside.uid=="A" and #state.history==2)
+    assert(state.readyAt==ledger.runs[4].left+3600 and state.inside.entered==clock-90)
+    rule.fromEnter=true
+    assert(I.Status().readyAt==clock-90+3600)
+    loadTracker()
+    assert(I.Status().used==2,"reloading the same corrected history is idempotent")
+    ledger.runs[6]=oldRun(6,"B","重置后进入")
+    ledger.runs[7]=oldRun(7,"B","队伍变化","另一角色")
+    loadTracker()
+    assert(I.Status().daily==4,"no merges across resets or characters")
+end
 reset()
 local hyjal={kind="raid",map=2981,name="海加尔峰",difficulty=242,group={A=true}}
 local depths={kind="raid",map=3052,name="深穴",difficulty=243,group={B=true}}
@@ -152,6 +242,7 @@ I.Message("厄运之槌已被重置。")
 loadTracker()
 s=visit(west,10)
 assert(s.used==3 and s.readyAt==s.history[2].left+3600,"one confirmed reset; over-limit wait")
+select(2,I.DB()).limit=5 -- exercise distinct copies below the configured cap
 I.ObserveInstance("525")
 visit(outside,3)
 assert(visit(west,8).used==3)
@@ -159,6 +250,7 @@ assert(I.ObserveInstance("999"),"different instance proven by the creature ident
 assert(I.Status().used==4 and I.Status().history[2].left==clock-8)
 assert(not I.ObserveInstance("1000"),"only check once per visit")
 visit(outside,8)
+select(3,I.DB()).departed=true -- explicit GROUP_LEFT, not a transient roster gap
 assert(visit(dm,4).used==5,"solo after leaving the group")
 I.Message("你最近进入的副本太多了。")
 assert(I.Status().blocked)
@@ -493,15 +585,54 @@ send("PLAYER_ENTERING_WORLD")
 advance()
 clock=clock+10
 zone=brd
+local peerGUID=UnitGUID
+function UnitGUID(u)
+    if u=="target" then return "Creature-0-1-230-900-7850-000001" end
+    return peerGUID(u)
+end
 send("PLAYER_ENTERING_WORLD")
 advance()
-assert(I.Status().used==2)
+assert(I.Status().used==2 and I.Status().inside.uid=="900","a real leave with a different copy")
+UnitGUID=peerGUID
 clock=clock+10
 zone=outside
 send("PLAYER_ENTERING_WORLD")
 advance()
 assert(alerts[#alerts]=="wait","warn on leaving at the hourly limit")
 print("PASS: early group leave event and warning before a fresh reset")
+do
+    AllSetDB,AllSetInstanceDB={},nil
+    local saved=UnitGUID
+    local serial=10
+    function UnitGUID(u)
+        if u=="target" then return "Creature-0-1-230-"..serial.."-7850-000001" end
+        return saved(u)
+    end
+    local function enter(place)
+        clock,zone=clock+12,place
+        send("PLAYER_ENTERING_WORLD");advance()
+    end
+    dead,grouped=false,true
+    enter(brd)
+    local marks=#alerts
+    for i=1,4 do
+        dead=true
+        send("PLAYER_DEAD")
+        enter(outside)
+        dead,grouped=false,false
+        serial=serial+1
+        send("PLAYER_UNGHOST")
+        enter(brd)
+        grouped=true
+    end
+    assert(I.Status().used==1 and I.Status().daily==1 and #alerts==marks and I.Status().inside.uid=="10",
+        "revive before entry callback, temporary solo roster and noisy IDs")
+    enter(outside)
+    send("CHAT_MSG_SYSTEM","黑石深渊已被重置。")
+    enter(brd)
+    assert(I.Status().used==2 and I.Status().inside.uid=="14")
+    UnitGUID=saved
+end
 do
     AllSetDB,AllSetInstanceDB={},nil
     local oldSuccess,oldFailed=INSTANCE_RESET_SUCCESS,INSTANCE_RESET_FAILED

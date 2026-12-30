@@ -1,3 +1,21 @@
+# All Set 2.5.32
+
+## 中文
+
+- 修复防爆本在同队反复进出、跑尸或过图时队员列表暂时为空而重复计次的问题。
+- 返回已识别的副本进度时，沿用该进度的记录，其他副本的恢复倒计时保持不变。名额已满时，单次实例编号变化不会额外计次，确认重置后仍会记录新的一趟。
+- 合并能确认的历史重复记录。悬浮条显示已占用名额，进本记录保留实际计时条数，方便核对。
+
+适用于魔兽世界无限服 1.60.1。防爆本为本地估算，实际限制以游戏提示为准。
+
+## English
+
+- Fixed duplicate dungeon entries during same-party re-entry, corpse runs and loading screens with temporarily empty rosters.
+- Returning to a known instance reuses its record and preserves other recovery timers. At the configured limit, a single change in instance ID no longer counts as a new run. Confirmed resets still count.
+- Consolidated confirmed duplicates in existing records. The floating bar shows occupied slots, while the history panel retains the number of active records for review.
+
+For WoW Forever 1.60.1. Instance limits are estimated locally. In-game messages take precedence.
+
 # All Set 2.5.31
 
 ## 中文

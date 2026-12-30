@@ -31,6 +31,47 @@ function I.OwnerLabel(run)
     return run.player or (run.owner:gsub("%-$",""))
 end
 
+local function sameDungeon(a,b)
+    return a and a.map==b.map and (a.kind or "party")==b.kind
+        and (not a.difficulty or not b.difficulty or a.difficulty==b.difficulty)
+end
+
+local function sameWing(a,b)
+    return not a.wing or not b.wing or a.wing==b.wing
+end
+
+local function keepKills(to,from,since)
+    for id,at in pairs(from.kills or {}) do
+        if not since or at>=since then
+            to.kills=to.kills or {}
+            to.kills[id]=math.max(to.kills[id] or 0,at)
+            if since then from.kills[id]=nil end
+        end
+    end
+end
+
+-- Only reconcile past, positively identified duplicates. Preserve saved
+-- manual corrections, confirmed resets, different characters and old timers.
+local function reconcile(db,visit)
+    local seen={}
+    local player=I.PlayerName()
+    for _,run in ipairs(db.runs) do
+        if run.kind=="party" and run.player==player and player and run.uid and run.uid~="0"
+            and not run.ignored and not run.splitFrom then
+            local previous=seen[run.uid]
+            if previous and sameDungeon(previous,run) and sameWing(previous,run) and previous.left
+                and previous.left<=run.entered and I.Expires(previous,db.settings)>run.entered
+                and (run.reason=="队伍变化" or run.reason=="新实例" or run.reason=="进入副本") then
+                previous.ignored=true
+                run.entered=previous.entered
+                keepKills(run,previous)
+                if visit.lastID==previous.id then visit.lastID=run.id end
+            end
+            seen[run.uid]=run
+        end
+    end
+end
+
 -- Only the current visit belongs to the character. Adopt the first
 -- character's preferences once, never replace them on later logins.
 local checkedVisit
@@ -57,6 +98,7 @@ function I.DB()
     -- Detach only that obsolete cursor. Keep the account's saved lockouts.
     if checkedVisit~=visit then
         checkedVisit=visit
+        reconcile(db,visit)
         if visit.lastID then
             for _,run in ipairs(db.runs) do
                 if run.id==visit.lastID and run.kind=="raid" then
@@ -98,8 +140,7 @@ end
 -- Compare peers, not the player or party leader. Losing a single teammate or
 -- changing leader is not evidence of a different instance.
 local function changedParty(previous, current)
-    if not previous or not current then return false end
-    if not next(previous) and not next(current) then return false end
+    if not previous or not current or not next(previous) or not next(current) then return false end
     for guid in pairs(previous) do if current[guid] then return false end end
     return true
 end
@@ -118,6 +159,7 @@ local function start(db, visit, zone, now, reason)
         series=family(zone),reason=reason,wing=zone.wing})
     visit.lastID, visit.group = run.id, zone.group
     visit.reset, db.blockedUntil, visit.reentry, visit.departed = nil, nil, nil, nil
+    visit.corpse=nil
     return "new"
 end
 
@@ -125,6 +167,20 @@ function I.Suspend()
     local db,_,visit=I.DB()
     local last=lastRun(db,visit)
     if last and not last.left then last.suspended=I.Now() end
+end
+
+-- The most recently visited map is not necessarily the one we are
+-- returning to. Only reuse an unexpired copy owned by this character.
+local function priorVisit(db,zone,now,uid)
+    local owner,player=I.Character(),I.PlayerName()
+    for i=#db.runs,1,-1 do
+        local run=db.runs[i]
+        if run.left and not run.ignored and run.kind=="party" and sameDungeon(run,zone)
+            and sameWing(run,zone) and (not uid or run.uid==uid)
+            and mine(run,owner,player) and I.Expires(run,db.settings)>now then
+            return run
+        end
+    end
 end
 
 function I.Visit(zone)
@@ -138,7 +194,7 @@ function I.Visit(zone)
     end
     -- A direct transfer to a raid still closes the previous dungeon.
     local dungeon = zone.kind=="party" and zone.map and zone.map>0 and not excluded[zone.name]
-    local same=last and last.map==zone.map and (last.kind or "party")==zone.kind
+    local same=sameDungeon(last,zone)
     if last and not last.left then
         if dungeon and same then
             if last.suspended then last.suspended=nil; return "resume" end
@@ -148,26 +204,33 @@ function I.Visit(zone)
         last.left = last.suspended or now
         last.suspended = nil
         visit.reentry = nil
+        visit.corpse=zone.ghost or nil
         if not dungeon and exiting then return "exit" end
     end
     if not dungeon then return "outside" end
-    if not same or last.ignored then return start(db,visit,zone,now,"进入副本") end
-    if visit.reset then return start(db,visit,zone,now,"重置后进入") end
-    -- During corpse recovery the party roster may not have arrived yet.
-    -- Only an actual GROUP_LEFT should make that empty roster meaningful.
+    if same and visit.reset then return start(db,visit,zone,now,"重置后进入") end
+    if not same then
+        last=not visit.reset and priorVisit(db,zone,now)
+        if not last then return start(db,visit,zone,now,"进入副本") end
+        visit.lastID,visit.group,visit.departed,visit.corpse=last.id,nil,nil,nil
+    elseif last.ignored then return start(db,visit,zone,now,"进入副本") end
+    -- Resurrection can happen before the delayed load callback. A transient
+    -- solo roster during zoning must never erase the last known party.
+    local ghost=not visit.departed and (zone.ghost or visit.corpse)
     local group=zone.group
-    if zone.ghost and not visit.departed and group and not next(group) then group=nil end
-    if changedParty(visit.group,group) or (visit.departed and group and not next(group)) then
+    local incomplete=not visit.departed and visit.group and next(visit.group) and (not group or not next(group))
+    if not ghost and not sameWing(last,zone) then return start(db,visit,zone,now,"切换分区") end
+    if not ghost and I.Expires(last,cfg)<=now then return start(db,visit,zone,now,"间隔一小时") end
+    local full=I.Status().remaining==0
+    if not ghost and ((visit.departed and group and not next(group))
+        or (changedParty(visit.group,group) and (visit.departed or not full))) then
         return start(db,visit,zone,now,"队伍变化")
     end
-    if not zone.ghost and last.wing and zone.wing and last.wing ~= zone.wing then
-        return start(db,visit,zone,now,"切换分区")
-    end
-    if not zone.ghost and I.Expires(last,cfg)<=now then return start(db,visit,zone,now,"间隔一小时") end
-    visit.reentry = {left=last.left,entered=now,
-        ghost=zone.ghost,unknownCopy=not last.uid}
-    visit.group, visit.departed = group or visit.group, nil
-    last.left = nil
+    visit.reentry = {left=last.left,entered=now,waitForKill=full or incomplete,ghost=ghost,unknownCopy=not last.uid,
+        previousReturn=last.returnedAt}
+    if group and next(group) and not ghost then visit.group=group end
+    visit.departed,visit.corpse=nil,nil
+    last.left,last.returnedAt=nil,now
     return "return"
 end
 
@@ -175,18 +238,13 @@ end
 -- copy is only identified well into the second run.
 local function splitReturn(db,visit,last,uid,reason)
     local back=visit.reentry
-    last.left=back.left
+    last.left,last.returnedAt=back.left,back.previousReturn
     if back.unknownCopy then last.uid=nil end
     start(db,visit,{map=last.map,name=last.name,kind=last.kind,difficulty=last.difficulty,
         wing=last.wing,group=visit.group},back.entered,reason)
     local current=lastRun(db,visit)
     current.uid=uid
-    for id,at in pairs(last.kills or {}) do
-        if at>=back.entered then
-            current.kills=current.kills or {}
-            current.kills[id],last.kills[id]=at,nil
-        end
-    end
+    keepKills(current,last,back.entered)
     return current
 end
 
@@ -197,11 +255,35 @@ function I.ObserveInstance(uid)
     local last = lastRun(db,visit)
     if not last or last.left or last.ignored or not uid or uid=="0" then return end
     local reentry=visit.reentry
+    if reentry and reentry.ghost then
+        if not last.uid then last.uid=uid end
+        visit.reentry=nil
+        return
+    end
+    if last.uid~=uid and (reentry or not last.uid and last.reason=="队伍变化") then
+        local old=priorVisit(db,last,reentry and reentry.entered or last.entered,uid)
+        if old then
+            if reentry then
+                last.left,last.returnedAt=reentry.left,reentry.previousReturn
+                keepKills(old,last,reentry.entered)
+            else
+                -- A roster change was provisional until the copy was seen.
+                last.ignored,last.left=true,last.entered
+                keepKills(old,last)
+            end
+            old.left,old.suspended,old.returnedAt=nil,nil,reentry and reentry.entered or last.entered
+            visit.lastID,visit.reentry=old.id,nil
+            return false,true
+        end
+    end
     if reentry and reentry.unknownCopy then
         last.uid=uid
         return
     end
     if last.uid and reentry and last.uid~=uid then
+        -- A single sample at capacity or during a roster gap is not
+        -- sufficient proof. A later repeated boss kill can confirm it.
+        if reentry.waitForKill then reentry.candidate=uid;return end
         splitReturn(db,visit,last,uid,"新实例")
         return true
     end
@@ -220,7 +302,7 @@ function I.DungeonKill(id)
     local previous=run.kills and run.kills[id]
     local fresh=back and not back.ghost and previous and previous<back.entered
     if fresh then
-        run=splitReturn(db,visit,run,back.unknownCopy and run.uid or nil,"重新击败首领")
+        run=splitReturn(db,visit,run,back.candidate or back.unknownCopy and run.uid or nil,"重新击败首领")
     end
     run.kills=run.kills or {}
     run.kills[id]=I.Now()
@@ -367,6 +449,9 @@ function I.Status()
     end
     table.sort(recoveries)
     s.nextAt = recoveries[1]
+    -- The HUD describes occupied slots. Manual entries, explicit resets
+    -- and lowering the limit can produce more real records than slots.
+    s.occupied = math.min(s.used,s.limit)
     s.remaining = math.max(0, s.limit-s.used)
     if s.remaining == 0 then s.readyAt = recoveries[s.used-s.limit+1] end
     return s

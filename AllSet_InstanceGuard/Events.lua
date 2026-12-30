@@ -49,7 +49,7 @@ local function location()
     local inside,kind=IsInInstance()
     inside,kind=safe(inside),safe(kind)
     if inside==nil or not kind then return end
-    if not inside or kind~="party" then return {kind="none"} end
+    if not inside or kind~="party" then return {kind="none",ghost=read(UnitIsDeadOrGhost,"player")} end
     local name,typ,difficulty,_,_,_,_,map=GetInstanceInfo()
     name,typ,map=safe(name),safe(typ),safe(map)
     if typ~=kind or not name or name=="" or not map or map<=0 then return end
@@ -192,7 +192,9 @@ local function observe(guid)
     local kind,map,id=guid:match("^(%a+)%-%d+%-%d+%-(%d+)%-(%d+)%-")
     if not copyKinds[kind] or tonumber(map)~=observing or tonumber(id)==0 then return end
     watch(nil)
-    if I.ObserveInstance(id) then announce(); I.Refresh() end
+    local added,rejoined=I.ObserveInstance(id)
+    if added then announce() end
+    if added or rejoined then I.Refresh() end
 end
 
 local function sampleUnit(unit)
@@ -218,7 +220,7 @@ end
 local function visit(zone)
     local transition=I.Visit(zone)
     if transition=="stay" then return end
-    if transition=="new" then announce() end
+    local started=transition=="new" and select(3,I.DB()).lastID
     if transition=="exit" then
         local s=I.Status()
         if s.readyAt and not s.blocked then
@@ -228,6 +230,7 @@ local function visit(zone)
     end
     watch(zone.map)
     if observing then sampleEntry() end
+    if started and started==select(3,I.DB()).lastID then announce() end
     I.Refresh()
 end
 

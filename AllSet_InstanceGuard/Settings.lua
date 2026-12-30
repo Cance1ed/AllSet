@@ -55,7 +55,7 @@ local function report()
     local send=C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
     local suffix=s.blocked and "服务器已拒绝进本" or s.readyAt and ("预计 "..I.Duration(s.readyAt-I.Now()).." 后可再开")
         or s.remaining==0 and "等出本后开始计时" or ("还可新开 "..s.remaining.." 次")
-    local text=("[All Set] 本小时全账号小队本预估已用 %d/%d 次，%s。"):format(s.used,s.limit,suffix)
+    local text=("[All Set] 本小时全账号小队本预估已用 %d/%d 次，%s。"):format(s.occupied,s.limit,suffix)
     if not send or not pcall(send,text,channel) then G.Toast("暂时无法发送队伍消息。","warn") end
 end
 
@@ -210,9 +210,10 @@ function I.DrawPanel(s,cfg,now)
             or InCombatLockdown() and "脱战后刷新当前角色。"
             or ("当前角色  ·  "..(I.PlayerName() or "读取中")..(I.lastRaidSync and "  ·  上次同步 "..clock(I.lastRaidSync) or "")))
     else
-        c.summary:SetText(("已用 %d / %d 次    ·    近 24 小时 %d 次"):format(s.used,s.limit,s.daily))
+        c.summary:SetText(("已用 %d / %d 次    ·    近 24 小时 %d 次"):format(s.occupied,s.limit,s.daily))
         c.summary:SetTextColor(I.Color(s))
         local summary=s.blocked and "服务器已拒绝进本，请以游戏实际提示为准。"
+            or s.used>s.limit and ("计时中 %d 条，超出设定上限，请核对记录。"):format(s.used)
             or s.reset and "当前角色已重置，下次进入计为新本。"
             or s.readyAt and "预计 "..I.Duration(s.readyAt-now).." 后可再开新本"
             or s.remaining==0 and "额度已用完，出本后开始倒计时"
@@ -234,7 +235,8 @@ function I.DrawPanel(s,cfg,now)
                 local repeated=run.series and (s.series[run.series] or 0)>1
                 row.name:SetText(run.name..(repeated and "  ·  同系列 "..s.series[run.series].." 次" or ""))
                 local timing=clock(run.entered)..(run.left and " – "..clock(run.left) or run.suspended and "  暂停" or "  本内")
-                row.sub:SetText(I.OwnerLabel(run).."  ·  "..timing.."  ·  "..(run.reason or ""))
+                local reason=run==s.inside and run.returnedAt and "重进原进度，未额外计次" or run.reason
+                row.sub:SetText(I.OwnerLabel(run).."  ·  "..timing.."  ·  "..(reason or ""))
                 row.value:SetText(I.RunTime(run,cfg,now))
             end
         end

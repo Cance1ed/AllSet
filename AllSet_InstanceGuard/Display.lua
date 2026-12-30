@@ -50,7 +50,9 @@ local function tooltip(s,cfg,now)
     tip:SetOwner(I.hud,"ANCHOR_BOTTOM")
     tip:SetText("防爆本  ·  本地估算")
     tip:AddDoubleLine("全账号合计",
-        ("%d / %d 次  ·  近 24 小时 %d 次"):format(s.used,s.limit,s.daily),.8,.85,.9,I.Color(s))
+        ("%d / %d 次  ·  近 24 小时 %d 次"):format(s.occupied,s.limit,s.daily),.8,.85,.9,I.Color(s))
+    if s.inside and s.inside.returnedAt then tip:AddLine("重进原进度，未额外计次。",.45,.92,1) end
+    if s.used>s.limit then tip:AddLine(("计时中 %d 条，超出设定上限，请核对记录。"):format(s.used),1,.78,.36) end
     tip:AddLine(cfg.fromEnter and "从进本起计算 60 分钟" or "每次出本后 60 分钟恢复",.73,.8,.87)
     tip:AddLine("只统计小队本，团本进度单独记录。",.73,.8,.87)
     if s.blocked then tip:AddLine("服务器已拒绝进本，实际恢复时间以游戏为准。",1,.5,.3,true) end
@@ -126,7 +128,7 @@ local function paint(now,cfg)
     local s,bar=snapshot,I.hud
     if bar and bar:IsShown() then
         local r,g,b=I.Color(s)
-        bar.count:SetText(s.used.." / "..s.limit)
+        bar.count:SetText(s.occupied.." / "..s.limit)
         bar.count:SetTextColor(r,g,b)
         bar.time:SetText(I.Summary(s,now))
         bar.fill:SetColorTexture(r,g,b,.92)
