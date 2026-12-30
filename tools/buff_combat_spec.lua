@@ -116,7 +116,7 @@ assert(find("thorns").state=="soon")
 spellAuras[9910]=nil
 restricted[9910]=true
 trigger("UNIT_AURA","player")
-assert(not find("thorns") and find("thorns",all).state=="unknown","unavailable must not be reported missing")
+assert(find("thorns") and find("thorns").state=="soon" and find("thorns").remaining==10,"keep a confirmed countdown")
 C_Secrets.ShouldAurasBeSecret=function() return true end
 restricted[9910]=nil
 current={}
@@ -133,6 +133,52 @@ current={{spellId=9910,expirationTime=secret}}
 trigger("UNIT_AURA","player")
 assert(not find("thorns"))
 fight=false;current={};trigger("PLAYER_REGEN_ENABLED")
+
+-- Preserve only a proven personal deadline when combat hides a time or all
+-- auras. A refresh, dispel, death or loading screen invalidates that history.
+do
+    local lookup=C_UnitAuras.GetPlayerAuraBySpellID
+    C_UnitAuras.GetPlayerAuraBySpellID=nil
+    current={aura(467,now+23)}
+    trigger("UNIT_AURA","player")
+    assert(find("thorns").remaining==23)
+    now=now+1
+    fight=true
+    current={{spellId=467,expirationTime=secret}}
+    trigger("PLAYER_REGEN_DISABLED")
+    assert(find("thorns") and find("thorns").remaining==22,"ID visible, timer inaccessible")
+    now=now+2
+    current={{spellId=secret,expirationTime=secret}}
+    trigger("UNIT_AURA","player")
+    assert(find("thorns").remaining==20 and find("thorns").estimated)
+    now=now+20
+    trigger("UNIT_AURA","player")
+    assert(not find("thorns") and not find("thorns",all).remaining,"an expired estimate is not a confirmed gap")
+    current={aura(9910,now+30)}
+    trigger("UNIT_AURA","player")
+    assert(find("thorns").remaining==30)
+    current={aura(9910,now+600)}
+    trigger("UNIT_AURA","player")
+    assert(not find("thorns"))
+    current={}
+    trigger("UNIT_AURA","player")
+    assert(find("thorns").state=="missing" and not find("thorns").remaining)
+    current={{spellId=secret,expirationTime=secret}}
+    trigger("UNIT_AURA","player")
+    assert(not find("thorns",all).remaining)
+    for _,event in ipairs({"PLAYER_DEAD","PLAYER_ENTERING_WORLD","ZONE_CHANGED_NEW_AREA"}) do
+        current={aura(9910,now+25)}
+        trigger("UNIT_AURA","player")
+        current={{spellId=secret,expirationTime=secret}}
+        dead=event=="PLAYER_DEAD"
+        trigger(event)
+        dead=false
+        trigger("UNIT_AURA","player")
+        assert(not find("thorns",all).remaining,event)
+    end
+    C_UnitAuras.GetPlayerAuraBySpellID=lookup
+    fight=false;current={};trigger("PLAYER_REGEN_ENABLED")
+end
 
 
 B.DB().bar=false

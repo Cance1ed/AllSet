@@ -5,7 +5,7 @@
 ## Group: AllSet
 ## IconTexture: Interface\Icons\INV_Chest_Chain_04
 ## Notes: 个人增益、目标减益、团队检查、重要技能与祝福分配。输入 /prep buffs、/prep check 或 /prep raidcd。
-## Version: 2.5.30
+## Version: 2.5.31
 ## Dependencies: AllSet
 ## LoadOnDemand: 1
 

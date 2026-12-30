@@ -588,6 +588,7 @@ end
 -- these rows only, the native container controls the missing icon entirely
 -- by layout. Never read the dimensions or infer a hidden aura's state.
 local native={}
+local thornsClock={}
 local safeLayout="DisableUntrustedLayoutScriptsTemplate"
 local diagnostics={views=0,feeds=0,errors=0}
 local retryDelay={5,30}
@@ -614,6 +615,8 @@ function B.NativeReport()
         elseif v.retryAt==math.huge then paused=paused+1
         elseif v.retryAt then retry=retry+1 end
     end
+    if thornsClock.retryAt==math.huge then paused=paused+1
+    elseif thornsClock.retryAt then retry=retry+1 end
     local message=("原生增益提示 · 已建框架 %d · 容器 %d · 就绪 %d · 待重试 %d · 暂停 %d · 失败 %d")
         :format(diagnostics.views,diagnostics.feeds,ready,retry,paused,diagnostics.errors)
     if diagnostics.last then message=message.."\n最近记录 · "..diagnostics.last end
@@ -843,6 +846,70 @@ local function showMover(visible,choices,cfg)
     mover:Show()
 end
 
+-- One mouse-transparent clock follows the pre-bound Thorns action. When the
+-- client conceals the time, it can still draw it directly on the aura slot.
+-- The existing missing-aura indicator has no duration when a buff is present.
+local function bindThornsClock(cell)
+    local v=thornsClock
+    v.stage="Thorns:layout"
+    if not v.view then v.view=CreateFrame("Frame",nil,deck) end
+    local view=v.view
+    view:Hide()
+    view:EnableMouse(false)
+    view:ClearAllPoints()
+    view:SetAllPoints(cell)
+    view:SetFrameLevel(cell:GetFrameLevel()+2)
+    if not v.feed then
+        v.stage="Thorns:AuraContainer"
+        v.feed=CreateFrame("AuraContainer",nil,view,"CustomAuraContainerTemplate, "..safeLayout)
+        diagnostics.feeds=diagnostics.feeds+1
+    end
+    if not v.registered then
+        v.stage="Thorns:AddAuraSlot"
+        local feed=v.feed
+        feed:EnableMouse(false)
+        feed:SetAllPoints(view)
+        feed:SetUnit("player")
+        local include={}
+        for _,id in ipairs(B.byKey.thorns.auras) do include[id]=true end
+        feed:AddAuraSlot("thorns","HELPFUL",{
+            candidateFilters={includeSpellIDs=include},templateNames={safeLayout},
+            initializeFrame=function(button)
+                button:EnableMouse(false)
+                button:ClearAllPoints()
+                button:SetAllPoints(view)
+                if button.SetDurationText then
+                    button:SetDurationText(text(button,13,"CENTER",0,2),{})
+                end
+            end,
+        })
+        v.registered=true
+    end
+    v.stage="Thorns:SetEnabled"
+    if v.feed.SetEnabled then v.feed:SetEnabled(true) end
+    view:SetAlpha(0)
+    view:Show()
+    v.key,v.on,v.failures,v.retryAt=cell,false,nil,nil
+end
+
+local function prepareThornsClock()
+    local index=deck.keys.thorns
+    local cell=AuraContainerInbound and index and deck.cells[index]
+    local v=thornsClock
+    if not cell then
+        if v.key then deactivate(v) end
+    elseif cell~=v.key then
+        if not v.retryAt or (v.retryAt~=math.huge and GetTime()>=v.retryAt) then
+            local ok,err=pcall(bindThornsClock,cell)
+            if not ok then
+                failure(v,index,err,GetTime())
+                deactivate(v)
+            end
+        end
+        if v.retryAt~=math.huge then return v.retryAt end
+    end
+end
+
 -- Build the combat strip before lockdown. Keep the key of each binding:
 -- a missing reminder, a new aura or the last dose must never shift a click.
 local function prepareCombat(rows,visible,cfg,suppress)
@@ -883,6 +950,7 @@ function B.Render(rows,visible,combat,dead,watched)
     end
     local cfg=B.DB()
     local nextRetry
+    local useThornsClock=false
     local suppress=B.SuppressConsumables and B.SuppressConsumables()
     if not combat then
         nextRetry=prepareNative(rows,cfg)
@@ -896,6 +964,8 @@ function B.Render(rows,visible,combat,dead,watched)
         layout(normal,hide and {} or personal,true)
         if B.QuickBar then B.QuickBar.Sync(normal) end
         prepareCombat(rows,visible,cfg,suppress)
+        local clockRetry=prepareThornsClock()
+        if clockRetry then nextRetry=math.min(nextRetry or math.huge,clockRetry) end
         local choices=P and P.Actions(P.last) or {}
         if #choices>0 then
             if not blessings then
@@ -912,17 +982,26 @@ function B.Render(rows,visible,combat,dead,watched)
         for _,r in ipairs(rows) do
             local cell=boundCell(r)
             if cell then
+                local nativeTime=r.key=="thorns" and thornsClock.key==cell
+                    and (r.state=="unknown" or (r.hiddenTime and not r.estimated))
                 local covered=(suppress and B.IsConsumable(r)) or (r.conflict and true) or false
                 if not r.group.quick then
                     local spent=r.item and cell.row.count and r.count and r.count<cell.row.count
-                    covered=covered or r.state=="active" or r.state=="satisfied" or
+                    covered=covered or (r.state=="active" and not nativeTime) or r.state=="satisfied" or
                         (r.state=="unknown" and (cell.covered or spent)) or false
                 end
                 setCovered(cell,covered)
                 cell.row=r
-                if not covered then paint(cell,r,cfg) end
+                if not covered then
+                    paint(cell,r,cfg)
+                    if nativeTime then useThornsClock=true end
+                end
             end
         end
+    end
+    if thornsClock.key and thornsClock.on~=useThornsClock then
+        thornsClock.view:SetAlpha(useThornsClock and 1 or 0)
+        thornsClock.on=useThornsClock
     end
     if combat and B.QuickBar then B.QuickBar.Sync(normal,true) end
     if combat and P and P.HideCoverage then P.HideCoverage() end
@@ -967,6 +1046,7 @@ function B.HideBars()
     if P and P.HideCoverage then P.HideCoverage() end
     if B.QuickBar then B.QuickBar.Close() end
     for _,v in ipairs(native) do if v.key then deactivate(v) end end
+    if thornsClock.key then deactivate(thornsClock) end
     normal.lastVisible=nil
     layout(normal,{},true)
     layout(deck,{},true)

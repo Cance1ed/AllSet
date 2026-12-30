@@ -26,6 +26,10 @@ local function eligible(row,ctx,level,classID)
     local mask=data.classMask or world and world.classMask
     if classID and mask and mask>0 and math.floor(mask/2^(classID-1))%2==0 then return false end
     if (data.minLevel or world and world.minLevel or 0)>level then return false end
+    if data.metadata then
+        if data.metadata.engineering and G.IsPlayerEngineer and not G.IsPlayerEngineer() then return false end
+        return true
+    end
     if data.enchant then return true end
     local loc,kind,sub
     if C_Item and C_Item.GetItemInfoInstant then
@@ -40,9 +44,11 @@ end
 -- Pair a single ring or trinket with one real slot, and leave the actual
 -- replacement slot chosen by the planner alone. Missing items are leads for
 -- the guide only, never inputs to the equipment manager or swap plan.
-local function assignLead(leads,changes,inv,tags,row,level,classID)
+local function assignLead(leads,changes,inv,tags,row,level,classID,rewards)
     local slot=row.slot
     if row.unavailable or not S.slotIndex[slot] then return end
+    local group=row.data.metadata and row.data.metadata.rewardGroup
+    if group and rewards[group] then return end
     if slot==12 or slot==14 then slot=slot-1 end
     local last=(slot==11 or slot==13) and slot+1 or slot
     local score=S.EffectScore(row.data,inv.ctx,tags)
@@ -52,7 +58,10 @@ local function assignLead(leads,changes,inv,tags,row,level,classID)
         local gain=score-S.WornEffect(inv.worn[s],inv.ctx,tags)
         if gain>best and not changes[s] and not leads[s] then pick,best=s,gain end
     end
-    if pick and eligible(row,inv.ctx,level,classID) then leads[pick]=row end
+    if pick and eligible(row,inv.ctx,level,classID) then
+        leads[pick]=row
+        if group then rewards[group]=true end
+    end
 end
 
 local function suggestions(inv,plan,rows,focus)
@@ -63,12 +72,18 @@ local function suggestions(inv,plan,rows,focus)
     end
     local level=UnitLevel("player")
     local _,_,classID=UnitClass("player")
-    local listed,leads={},{}
+    local listed,leads,rewards={},{},{}
+    if S.Resistances and S.Resistances[focus] and S.ResistanceItems then
+        for id in pairs(inv.owned or {}) do
+            local meta=S.ResistanceItems[id]
+            if meta and meta.rewardGroup then rewards[meta.rewardGroup]=true end
+        end
+    end
     for _,r in ipairs(rows or {}) do
         if r.item then
             if r.item.guid then listed[r.item.guid]=true end
         elseif r.data and S.Matches(r.data,tags) then
-            assignLead(leads,plan.changes,inv,tags,r,level,classID)
+            assignLead(leads,plan.changes,inv,tags,r,level,classID,rewards)
         end
     end
     local changes={}
@@ -100,7 +115,7 @@ function S.PaintScenarioSlots(f,inv,plan,section,selected,focus)
     local talent=section=="talent"
     local changes,leads=plan.changes,{}
     if guide then changes,leads=suggestions(inv,plan,f.guideRows,focus) end
-    local upgrades,review=0,0
+    local upgrades,review,missing=0,0,0
     for _,b in ipairs(f.slots) do
         local slot=b._invSlot
         local swap,lead=changes[slot],leads[slot]
@@ -117,6 +132,7 @@ function S.PaintScenarioSlots(f,inv,plan,section,selected,focus)
         b.chkBadge:Hide()
         local badge=b.stBadge
         if lead then
+            missing=missing+1
             upgrades=upgrades+1
             badge.txt:SetText("升")
             badge.txt:SetTextColor(1,0.92,0.68,1)
@@ -134,7 +150,10 @@ function S.PaintScenarioSlots(f,inv,plan,section,selected,focus)
         end
         badge:SetShown(swap~=nil or lead~=nil)
     end
-    if guide then
+    if section=="resistance" then
+        f.badge:SetText(("可换%d · 缺%d"):format(upgrades-missing,missing))
+        f.legend:SetText("★ 可换   升 待获取   换 需核对")
+    elseif guide then
         f.badge:SetText(review>0 and ("需核对 %d 件"):format(review)
             or upgrades>0 and ("推荐 %d 部位"):format(upgrades) or "无升级")
         f.legend:SetText((review>0 and "换 需核对" or "★ 可替换").."   升 待获取   灰色 无提升")

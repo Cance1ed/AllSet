@@ -27,6 +27,50 @@ local function item(rows,id)
     for _,r in ipairs(rows) do if r.item==id then return r end end
 end
 
+-- Level mode checks flasks in actual bags without importing the selected
+-- shopping spec, adding anything to the cart, or requesting the raid pack.
+do
+    local saved=inventory
+    inventory={[13512]=5,[13511]=4,[13510]=1,[12820]=2,[13447]=14,[250342]=19}
+    level=57
+    B.DB().mode="level"
+    AllSetDB.prepSpecKey="DRUID:restoration"
+    local shown=visible()
+    local flask=assert(item(shown,13512),"show carried Supreme Power for a leveling balance druid")
+    assert(flask.key=="flask" and flask.count==5 and flask.state=="missing")
+    assert(not item(shown,13511) and not item(shown,13510) and not item(shown,12820))
+    assert(not item(visible({[17628]=now+121}),13512))
+    assert(item(visible({[17628]=now+120}),13512).state=="soon")
+    assert(not item(visible({[17626]=now+900}),13512),"another active flask covers the category")
+    B.SetChoice("flask",13511)
+    assert(item(visible(),13511).manual and not item(visible(),13512))
+    B.SetChoice("flask",false)
+    assert(not item(visible(),13512),"explicit opt-out")
+    B.SetChoice("flask",nil)
+    level=49
+    assert(not item(visible(),13512))
+    level=50
+    assert(item(visible(),13512))
+    spec,profile="DRUID:restoration","healer"
+    assert(item(visible(),13511) and not item(visible(),13512))
+    spec,profile="DRUID:balance","caster_dps"
+    inventory={[274276]=1}
+    B.SetChoice("flask",274276)
+    level=54
+    assert(not item(visible(),274276))
+    level=55
+    assert(item(visible(),274276))
+    B.SetChoice("flask",nil)
+    inventory={[13512]=5}
+    C_Container={GetContainerNumSlots=function()return 0 end,GetContainerItemID=function() end}
+    assert(not item(visible(),13512),"bank-only flasks never become actions")
+    C_Container=nil
+    assert(not next(AllSetDB.cart or {}) and not next(AllSetDB.prepRaidChecked or {}))
+    AllSetDB.prepSpecKey=nil
+    B.DB().mode=nil
+    inventory,level=saved,46
+end
+
 local rows=visible({[1250971]=now+900})
 local sages=assert(item(rows,13447),"balance druid carrying Elixir of the Sages should be reminded")
 assert(sages.count==20 and sages.state=="missing" and sages.key=="int" and #rows==1)

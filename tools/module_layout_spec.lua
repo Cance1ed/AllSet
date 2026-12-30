@@ -309,6 +309,7 @@ local function run(mask, coldStart)
             local cf,driver,dead,locked,alt=CreateFrame,RegisterStateDriver,UnitIsDeadOrGhost,InCombatLockdown,IsAltKeyDown
             local named,combat,pressed,writes={},false,false,0
             local oldInbound,feeds=AuraContainerInbound,{}
+            local thornsClock,clocks=nil,0
             AuraContainerInbound={}
             local auraAPI=C_UnitAuras
             C_UnitAuras={GetAuraDataByIndex=function() return nil end}
@@ -335,6 +336,17 @@ local function run(mask, coldStart)
                         if unit=="player" then feeds[#feeds+1]=self end
                     end
                     f.AddAuraSlot=function(self,key,kind,settings)
+                        if self.unit=="player" then
+                            assert(kind=="HELPFUL" and not combat)
+                            local ids=settings.candidateFilters.includeSpellIDs
+                            assert(ids[9910] and ids[467] and not ids[17628])
+                            local button=cf("Button")
+                            button.SetDurationText=function(_,text) self.durationText=text end
+                            settings.initializeFrame(button)
+                            assert(self.durationText)
+                            thornsClock,clocks=self,clocks+1
+                            return
+                        end
                         assert(self.unit=="target" and kind=="HARMFUL" and not combat)
                         settings.initializeFrame(cf("Button"))
                     end
@@ -579,8 +591,8 @@ local function run(mask, coldStart)
                 B.Render({spell,flask},{},false,false)
                 local thorn,drink
                 for _,f in ipairs(feeds) do
-                    if f.ids[9910] then thorn=f.viewport;assert(f.ids[467]) end
-                    if f.ids[17626] then drink=f.viewport end
+                    if f.ids and f.ids[9910] then thorn=f.viewport;assert(f.ids[467]) end
+                    if f.ids and f.ids[17626] then drink=f.viewport end
                 end
                 assert(thorn and drink and thorn.alpha==0 and drink.alpha==0,"prebind native buff artwork out of combat")
                 assert(gold(thorn.cells[1]),"same missing edge for native alerts")
@@ -597,19 +609,31 @@ local function run(mask, coldStart)
                 combat=false
                 spell.state,flask.state="missing","missing"
                 B.Render({spell,flask},{spell,flask},false,false)
+                assert(thornsClock and clocks==1 and thornsClock.viewport.alpha==0)
+                for i=1,24 do B.Render({spell,flask},{spell,flask},false,false) end
+                assert(clocks==1,"reuse a single duration slot")
                 before=writes
                 combat=true
                 spell.state,flask.state="unknown","unknown"
                 B.Render({spell,flask},{},true,false,{flask=true})
+                assert(thornsClock.viewport.alpha==1 and writes==before,"client renders restricted Thorns without rebinding")
                 assert(thorn.alpha==0 and drink.alpha==0 and not alerts:IsShown(),"one icon per pre-pull action even while auras are restricted")
                 assert(deck.cells[1].timer.text~="?" and deck.cells[2].timer.text~="?","keep only confirmed pre-pull reminders")
                 pressed=false;spell.state="missing"
                 B.Render({spell,flask},{spell},true,false,{})
+                assert(thornsClock.viewport.alpha==0 and deck.cells[1].timer.text=="")
                 assert(not alerts:IsShown() and thorn.alpha==0 and writes==before and gold(deck.cells[1]))
                 spell.state="soon"
+                spell.remaining=23
                 B.Render({spell,flask},{spell},true,false,{})
+                assert(deck.cells[1].timer.text=="23s" and writes==before and thornsClock.viewport.alpha==0)
                 assert(not gold(deck.cells[1]),"a reused cell must clear its missing highlight")
                 combat=false
+                flask.state="missing"
+                B.Render({flask,spell},{flask,spell},false,false)
+                assert(clocks==1 and deck.keys.thorns==2,"moving the action must reuse the native clock")
+                B.Render({flask},{flask},false,false)
+                assert(not thornsClock.viewport:IsShown())
             end
             do
                 local oc,og,oe,ok,ogr,oco,ovi,oi=UnitClass,UnitGUID,UnitExists,IsPlayerSpell,GetNumGroupMembers,UnitIsConnected,UnitIsVisible,UnitIsUnit
@@ -1774,10 +1798,50 @@ local function run(mask, coldStart)
         controls.feature.scripts.OnClick(controls.feature)
         assert(not controls.auto:IsShown() and controls.manual:IsShown() and controls.encounter:IsShown())
         assert(controls.summary:GetText():find("装备火抗") and controls.title:GetText():find("火焰抗性"))
+        do
+            local slots={}
+            for _,b in ipairs(controls.slots)do slots[b._invSlot]=b end
+            assert(#controls.pageRows>30 and controls.next:IsEnabled())
+            local allCount=#controls.pageRows
+            local function clickSlot(id)
+                slots[id].scripts.OnClick(slots[id])
+                assert(#controls.pageRows>0)
+            end
+            clickSlot(13)
+            assert(#controls.pageRows>1,"more than one fire resistance trinket")
+            for _,r in ipairs(controls.pageRows) do assert(r.slot==13 or r.slot==14) end
+            clickSlot(12)
+            assert(#controls.pageRows>1 and controls.pageRows[1].slot==11)
+            clickSlot(3)
+            assert(controls.pageRows[1].id==16980,"Flarecore Mantle for cloth users")
+            controls.overview.scripts.OnClick(controls.overview)
+            assert(#controls.pageRows==allCount)
+            local scan,after,request,cached=s.Scan,C_Timer.After,C_Item.RequestLoadItemDataByID,C_Item.IsItemDataCachedByID
+            local calls,reads,timers=0,0,{}
+            C_Timer.After=function(_,callback) timers[#timers+1]=callback end
+            C_Item.IsItemDataCachedByID=function()return false end
+            C_Item.RequestLoadItemDataByID=function(id) if id==16309 then calls=calls+1 end end
+            s.Scan=function(...)
+                local value=scan(...)
+                reads=reads+1
+                value.pendingResistanceIDs={[16309]=true}
+                return value
+            end
+            s.RefreshPanel()
+            for i=1,5 do
+                if not timers[1] then break end
+                table.remove(timers,1)()
+            end
+            assert(reads==3 and calls==1,"bounded retry for cold copies")
+            s.Scan,C_Timer.After,C_Item.RequestLoadItemDataByID,C_Item.IsItemDataCachedByID=scan,after,request,cached
+            s.RefreshPanel()
+        end
         controls.select.scripts.OnClick(controls.select)
         assert(#entries==5 and entries[1].sub:match("%d+ / %d+"))
         controls.encounter.scripts.OnClick(controls.encounter)
-        assert(#entries==16)
+        assert(#entries>=31 and entries[1].text=="通用火抗")
+        for _,e in ipairs(entries) do if e.text=="深穴" then e.onClick() end end
+        assert(entries[1].text:find("返回副本"))
         for _,e in ipairs(entries) do if e.text:find("寒嚎") then e.onClick() end end
         assert(controls.title:GetText():find("寒嚎") and controls.summary:GetText():find("冰抗"))
         assert(controls.warning.text:GetText():find("暴风雪") and not controls.empty:IsShown())

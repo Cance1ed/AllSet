@@ -88,17 +88,32 @@ local function typesMenu(self)
 end
 
 local function encountersMenu(self)
-    local entries={{text="通用"..S.Resistances[focus].short,checked=not encounter,
+    local entries={{text="通用"..S.Resistances[focus].short,sub="不指定首领",checked=not encounter,
         onClick=function() choose(focus,"resistance") end}}
+    local groups={}
     for _,key in ipairs(S.ResistOrder) do
         local tag,school=key,S.Resistances[key]
         for _,row in ipairs(school.scenes) do
-            local scene=row
-            entries[#entries+1]={text=scene[1].." · "..scene[2],sub=school.short,checked=scene==encounter,
+            local scene,zone=row,row[1]
+            local group=groups[zone]
+            if not group then
+                group={text=zone,checked=encounter and encounter[1]==zone,schools={},menu={
+                    {text="← 返回副本列表",sub=zone,onClick=function() encountersMenu(self) end}}}
+                group.onClick=function() UI.ShowDropdown(self,group.menu,349,"TOPLEFT") end
+                groups[zone]=group
+                entries[#entries+1]=group
+            end
+            if not group.schools[tag] then
+                group.schools[tag]=true
+                group.schools[#group.schools+1]=school.short
+                group.sub=table.concat(group.schools," / ").."  >"
+            end
+            group.menu[#group.menu+1]={text=scene[2].." · "..school.short,sub=scene[3],checked=scene==encounter,
                 onClick=function() choose(tag,"resistance",scene) end}
         end
     end
-    UI.ShowDropdown(self,entries,308,"TOPLEFT")
+    entries[1].sub=("%d 个副本 / 分区 · 滚轮浏览"):format(#entries-1)
+    UI.ShowDropdown(self,entries,349,"TOPLEFT")
 end
 
 local function filterMenu(self)
@@ -220,6 +235,7 @@ end
 local function pinMenu(self)
     local row=self.entry
     local item=row.item
+    if row.data and row.data.pending then return S.Notify("物品抗性尚未确认，请稍后再试。") end
     if not item or not item.guid then
         if SetItemRef then return SetItemRef("item:"..row.id,"["..row.name.."]","LeftButton") end
         return S.Notify(row.name.." · "..S.Source(row))
@@ -710,7 +726,7 @@ showList=function(delta)
             b.status:SetPoint("TOPRIGHT",talent and -86 or -13,-8)
             b.info:SetPoint("TOPRIGHT",talent and -84 or -13,-29)
             local item=r.item
-            local icon=item and item.icon or r.id and C_Item.GetItemIconByID and C_Item.GetItemIconByID(r.id)
+            local icon=item and item.icon or r.data and r.data.icon or r.id and C_Item.GetItemIconByID and C_Item.GetItemIconByID(r.id)
             if talent and not r.id then icon=G.EmptyInvSlotTexture(r.slot) end
             local quality=S.DisplayQuality(r,b)
             b.icon:SetItem(r.id,item and item.link,icon or "Interface\\Icons\\INV_Chest_Chain_04",quality)
@@ -738,7 +754,8 @@ showList=function(delta)
             S.RefreshItemTip(b,r)
         end
     end
-    local empty=slot and "该部位暂无匹配装备，点击「全部部位」返回。"
+    local empty=section=="resistance" and filter=="owned" and not comparison and "没有匹配的随身抗装，切换「全部抗装」查看获取途径。"
+        or slot and "该部位暂无匹配装备，点击「全部部位」返回。"
         or section=="talent" and "可导入已有方案，或逐件换选并保存。"
         or section=="saved" and "点击「保存穿戴」创建方案，也可从骑速或特攻页保存。"
         or comparison and "当前没有需要替换的装备。"
@@ -772,13 +789,13 @@ render=function()
     f.select:SetShown(section=="special" or resistance)
     f.select.label:SetText(resistance and school.name or focus and S.Tags[focus] or "跟随场景")
     f.encounter:SetShown(resistance)
-    f.encounter.label:SetText(encounter and encounter[2] or "选择首领 · 通用")
+    f.encounter.label:SetText(encounter and encounter[2] or "选择副本 / 首领")
     f.manual:SetShown(school~=nil)
     f.savedMenu:SetShown(saved)
     f.savedMenu.label:SetText(current and (current.label or current.name or "天赋穿戴") or "选择已存方案")
     f.floor:SetShown(not talent and not plan.mount and section~="mount")
     f.sync:SetShown(not talent)
-    f.floor.label:SetText(("命中下限 %g%%"):format(ctx.floor))
+    f.floor.label:SetText(resistance and ctx.floor==0 and "不设命中下限" or ("命中下限 %g%%"):format(ctx.floor))
     f.auto:SetChecked(db.auto==true,false)
     f.defense:SetShown(section=="mount")
     f.defenseText:SetShown(section=="mount")
@@ -879,7 +896,7 @@ render=function()
             or plan.count>0 and "穿戴与方案不同 · 保存更新方案，或穿回已保存的装备。"
             or "已启用 · 切换到这栏天赋时自动换装。")
         or alerts[warning] or plan.risk and "有风险更高的方案，可查看损失。"
-        or school and (encounter and table.concat(encounter," · ") or "仅统计装备抗性，不含临时增益和套装加成。手动换上后可还原。")
+        or school and (encounter and table.concat(encounter," · ",1,3) or "「全部抗装」含待获取装备。只用随身装备换装，命中下限不筛选列表。")
         or showMode and S.Conflict(ctx)
         or saved and (pref and (current.kind=="mount" and "已设为本角色全天赋的骑速首选。" or "已设为本专精的场景首选。") or "悬停屏幕上的图标可手动切换。")
         or section=="mount" and db.activeDefense and (not db.auto and "切至自动挡后，主动防御才会生效。"
@@ -938,6 +955,37 @@ local function showSection()
     S.PaintCurrentEquipment(f)
 end
 
+-- Only retry unresolved copies on the open resistance page. A cold item may
+-- initially have neither an equip slot nor a line to attach a tooltip to.
+local attempts,retry={},nil
+local function retryInventory()
+    local ids=inv.pendingResistanceIDs
+    if section~="resistance" or not ids then
+        if retry or next(attempts) then retry,attempts=nil,{} end
+        return
+    end
+    if retry or not C_Timer or not C_Timer.After then return end
+    local delay
+    for id in pairs(ids) do
+        local n=attempts[id] or 0
+        if n<2 then
+            attempts[id]=n+1
+            delay=math.min(delay or 1.2,n==0 and .35 or 1.2)
+            if n==0 and C_Item.RequestLoadItemDataByID and C_Item.IsItemDataCachedByID
+                and not C_Item.IsItemDataCachedByID(id) then pcall(C_Item.RequestLoadItemDataByID,id) end
+        end
+    end
+    if not delay then return end
+    local token={}
+    retry=token
+    C_Timer.After(delay,function()
+        if retry~=token then return end
+        retry=nil
+        if section=="resistance" and S.FeatureEnabled(section) and f.right:IsVisible()
+            and G.GetActiveTab()=="scenarios" and not InCombatLockdown() and not S.Busy() then refresh(false) end
+    end)
+end
+
 refresh=function(load,ctx)
     if not f then return end
     if filter~="world" then S.ReleaseWorldRows() end
@@ -977,12 +1025,13 @@ refresh=function(load,ctx)
                 if count>0 and G.GetActiveTab()=="scenarios" and f.right:IsVisible() then f.coverage=nil; showList() end
             end)
         end
-        if load and not world and reason then S.Notify(reason) end
+        if load and not world and reason and section~="resistance" then S.Notify(reason) end
     end
     local fresh=buildPlan(inv)
     if consent and (consent.key~=fingerprint(fresh) or GetTime()>consent.expires) then consent=nil end
     plan=fresh
     render()
+    retryInventory()
     if consent then f.apply.label:SetText("确认风险并换装"); f.apply:SetKind("gold") end
     return inv
 end
@@ -1084,12 +1133,16 @@ function M.Build(parent)
     f.select=UI.AddChevron(button(bar,437,6,112,"跟随场景",typesMenu))
     f.savedMenu=UI.AddChevron(button(bar,346,6,203,"选择已存方案",savedMenu))
     f.floor=UI.AddChevron(button(bar,555,6,120,"命中下限",hitMenu,"subtle"))
+    f.floor._tooltipFn=function(tip)
+        tip:SetText("命中下限")
+        tip:AddLine("影响方案选择和风险提示，不会隐藏列表中的装备。",.83,.9,1,true)
+    end
     f.context=label(bar,685,11,85,12,true)
     f.encounter=UI.AddChevron(button(bar,682,6,129,"选择首领",encountersMenu))
     f.encounter._tooltipFn=function(tip)
         tip:SetText(encounter and encounter[1].." · "..encounter[2] or "按首领选择抗性")
-        if encounter then tip:AddLine(encounter[3],1,0.83,0.48,true) end
-        tip:AddLine("仅手动换装。首领技能供备装参考，具体需求请按团队安排。",0.83,0.9,1,true)
+        if encounter then tip:AddLine(encounter[3].." · 法术 #"..encounter[4],1,0.83,0.48,true) end
+        tip:AddLine("按副本选择首领，只切换抗性类型，不限定掉落副本。技能供备装参考，仅手动换装。",0.83,0.9,1,true)
     end
     f.manual=label(bar,819,11,50,12)
     f.manual:SetText("仅手动")
@@ -1102,6 +1155,11 @@ function M.Build(parent)
         if InCombatLockdown() or S.Busy() then return S.Notify("请等脱战或换装完成。") end
         refresh(true)
         if not inv then return end
+        if section=="resistance" and S.ResistanceItems then
+            local total=0
+            for _ in pairs(S.ResistanceItems) do total=total+1 end
+            return S.Notify(("已复查随身装备 · 内置五系抗装 %d 件 · 当前筛选 %d 件"):format(total,#(f.pageRows or {})))
+        end
         local n=0
         for _ in pairs(inv.world or {}) do n=n+1 end
         S.Notify(("已同步 %d 条全服装备，%d 件团本掉落。"):format(n,inv.bis and inv.bis.raidCount or 0))
@@ -1230,6 +1288,7 @@ function M.Build(parent)
     right:EnableMouseWheel(true)
     right:SetScript("OnMouseWheel",function(_,d) showList(-d) end)
     parent:HookScript("OnHide",function()
+        retry,attempts=nil,{}
         ticket=ticket+1
         consent,f.pageRows,f.guideRows=nil,nil,nil
         S.ReleaseWorldRows()

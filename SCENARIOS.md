@@ -47,11 +47,13 @@
 
 ## 元素抗性
 
-「元素抗性」提供五系筛选和 15 条首领与抗性组合。首领条目只用于备装参考，具体能否抵抗技能以及需要堆多少抗性，请按实战与团队要求判断。选择首领不会触发换装。启用抗性方案只会将它加入手动菜单。进入副本、切换目标或打开自动挡都不会自动套用抗性方案。手动穿上抗性套后，换地图也会保留。主动切到已绑定的另一栏天赋时，仍按该栏的天赋方案换装。
+「元素抗性」提供五系筛选和 72 条首领与抗性组合，按 30 个副本或分区分组。下拉菜单先选副本，再选首领和对应抗性。首领条目只用于备装参考，具体能否抵抗技能以及需要堆多少抗性，请按实战与团队要求判断。选择首领不会触发换装，也不会限定装备的掉落副本。启用抗性方案只会将它加入手动菜单。进入副本、切换目标或打开自动挡都不会自动套用抗性方案。手动穿上抗性套后，换地图也会保留。主动切到已绑定的另一栏天赋时，仍按该栏的天赋方案换装。
 
-身上和背包按物品实例计算。优先读取物品的抗性属性，缺少该属性时再读取提示中独立的单系或全抗数值。合计不含临时增益与套装奖励。优先选择保住命中和套装的搭配。更高抗性但会损失这些属性的组合需要手动确认。
+身上和背包按完整物品链接逐件核对，区分相同 ID 的随机后缀和永久附魔。读取装备属性和提示左右两栏的单系或全抗数值，去除重复来源。临时增益、触发效果和套装奖励不计入。命中下限只影响配装和风险提示，设为 0 也不会改变抗装目录。优先选择保住命中和套装的搭配。更高抗性但会损失这些属性的组合需要手动确认。
 
-没有安装额外资料插件也能查看身上、背包和内置的获取线索。可选的 Naowh Forever 副本手册提供抗性类型和来源，本机核对到 216 个带抗性类型的装备 ID。同步资料还会查看已缓存的物品提示。缺少数值时只展示线索，未获取的装备不会参与换装。
+内置目录由 `tools/build_resistance_items.py` 离线生成，含 769 个不重复的物品 ID。多抗装备可出现在多个分类。候选来自客户端 ItemSparse 属性类型、已有物品线索和[经典物品索引](https://github.com/nexus-devs/wow-classic-items)。中文名、职业和抗性数值按 [新手盒子·魔兽世界无限数据库](https://wowforever.wclbox.com/api/open/v1) 的 1.60.1.71619 物品记录逐件核对，只取当前版本的固定正抗性。例如[光芒衬肩](https://wowforever.wclbox.com/wupin/16980)和[龙人能量徽章](https://wowforever.wclbox.com/wupin/22268)。获取提示结合本地任务、专业配方、商人和掉落资料，部分物品标记「来源待核」，不保证当前阶段均可取得。二选一任务奖励分别列出，同一任务不会在两个戒指位同时标为提升。
+
+不依赖其他手册即可浏览目录。可选的副本手册和「同步资料」可补充额外线索及已缓存的物品提示。未持有的装备不会进入换装方案。实物属性缺失时只在抗性页面有限次补读，不按图鉴数值直接换装。
 
 首领技能参考包括 [奥妮克希亚](https://foreverdb.net/raids/onyxias-lair)、[深穴](https://foreverdb.net/dungeon/3052-the-barrow-deeps)、[海加尔峰迷时军团](https://mobalytics.gg/wow-forever/raids/time-lost-battalion-boss-guide)、[班达拉尔](https://mobalytics.gg/wow-forever/raids/bandalar-boss-guide)、[荆棘议会](https://mobalytics.gg/wow-forever/raids/council-of-thorns-boss-guide)、[深渊者加拉里斯](https://mobalytics.gg/wow-forever/raids/gharalis-the-abyssal-boss-guide)和[卡斯里斯](https://mobalytics.gg/wow-forever/profile/stoyven-enbj16/guides/kathris-the-haunted-boss-guide-wow-forever-hyjal-summit-20-man)。其他地下城技能参考本机副本手册与 ForeverDB。
 

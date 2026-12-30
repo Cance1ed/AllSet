@@ -47,7 +47,14 @@ function methods:Hide()self.shown=false end
 function methods:SetShown(b)self.shown=b end
 function methods:SetAttribute(k,v)assert(not combat);self[k]=v end
 function methods:SetAlpha(n)self.alpha=n end
+function methods:SetText(s)self.text=s end
 function methods:SetUnit()attempt("unit")end
+function methods:GetFrameLevel()return 1 end
+function methods:AddAuraSlot(key,kind,options)
+    assert(not combat and key=="thorns" and kind=="HELPFUL")
+    attempt("duration")
+    options.initializeFrame(object())
+end
 function methods:SetPoint(_,anchor)
     if type(anchor)=="table" and anchor.kind=="AuraContainer" then
         if strict then assert(self.template and self.template:find("DisableUntrustedLayoutScriptsTemplate",1,true),"unsafe anchor") end
@@ -170,3 +177,20 @@ B.HideBars()
 render()
 assert(stats.groups==6 and stats.roots==6 and B.NativeReport():find("就绪 6",1,true))
 print("PASS: native indicator pool growth bounded, diagnostics, staged recovery and combat actions")
+
+-- Duration support is optional. Repeated errors must never rebuild the combat
+-- button or allocate a new clock for every aura event.
+do
+    local B=make("duration",true)
+    local spell={key="thorns",label="荆棘术",group=B.byKey.thorns,spell=9910,state="soon",remaining=23}
+    local list={spell}
+    B.Render(list,list,false,false)
+    local initial=stats.frames
+    for i=1,744 do now=now+5;B.Render(list,list,false,false) end
+    assert(stats.frames==initial and stats.errors==3 and B.NativeReport():find("Thorns:AddAuraSlot",1,true))
+    local button=frames.AllSetBuffCombat.cells[1]
+    combat=true
+    spell.estimated,spell.remaining=true,22
+    B.Render(list,list,true,false)
+    assert(button.type1=="spell" and button.spell1==9910 and button.timer.text=="22s")
+end

@@ -38,10 +38,27 @@ function S.ReadConditional(lines)
     return found
 end
 
+-- A location tooltip describes the actual copy, including random suffixes
+-- and its permanent enchant. Fall back to the full link, never a bare ID.
+local function getTip(fn,...)
+    if not fn then return end
+    local ok,tip=pcall(fn,...)
+    if ok and tip and tip.lines then return tip end
+end
+local function copyTip(item)
+    local api=C_TooltipInfo
+    if not api then return end
+    local tip
+    if item.slot then tip=getTip(api.GetInventoryItem,"player",item.slot)
+    else tip=getTip(api.GetBagItem,item.bag,item.index) end
+    if tip and #tip.lines>1 then return tip end
+    return getTip(api.GetHyperlink,item.link) or tip
+end
+
 -- Never infer a set just from an item's name. A missing threshold is unknown,
 -- not evidence that it is safe to remove another piece.
 local function tooltip(item, setID)
-    local tip = C_TooltipInfo and C_TooltipInfo.GetHyperlink(item.link)
+    local tip = copyTip(item)
     local conditional=S.ReadConditional(tip and tip.lines or {})
     if conditional then
         local stat=conditional.kind=="attack" and "ATTACK_POWER" or "SPELL_POWER"
@@ -58,7 +75,7 @@ local function tooltip(item, setID)
     if setID == 0 then setID = nil end
     for _, line in ipairs(tip and tip.lines or {}) do
         local text = trimColors(line.leftText or "")
-        if S.ReadResistLine then S.ReadResistLine(item,text) end
+        if S.ReadResistLine then S.ReadResistLine(item,line) end
         lines[#lines+1] = text
         local title = text:match("^%s*(.-)%s*%(%s*%d+%s*/%s*%d+%s*%)%s*$")
         if title and title ~= "" then name = title end
@@ -88,7 +105,8 @@ local function describe(link, ctx, bag, index, slot)
     local id, _, _, invType, icon, class, sub = C_Item.GetItemInfoInstant(link)
     local loc = invType and invType:gsub("^INVTYPE_", "")
     local indices = G.locations[loc]
-    if not id or not indices then return end
+    if not id or not invType then return nil,true end
+    if not indices then return end
     local name, _, quality, level, req, _, _, _, _, _, _, _, _, bind, _, setID = C_Item.GetItemInfo(link)
     local location = slot and ItemLocation:CreateFromEquipmentSlot(slot) or ItemLocation:CreateFromBagAndSlot(bag,index)
     local guid = location and C_Item.GetItemGUID(location)
@@ -145,6 +163,13 @@ end
 function S.Scan(ctx, load, bagIDs)
     local bis = S.ReadBiS(ctx.key,ctx.class,load)
     local inv = {worn={}, bags={}, owned={}, byGuid={}, bis=bis, ctx=ctx}
+    -- Let the visible resistance page coalesce outstanding item requests.
+    -- Background swaps must never start a second bag scan or request.
+    local function pending(id)
+        if bagIDs or not S.ReadResistLine or (issecretvalue and issecretvalue(id)) or not id then return end
+        inv.pendingResistanceIDs=inv.pendingResistanceIDs or {}
+        inv.pendingResistanceIDs[id]=true
+    end
     if not S.enchants then
         S.enchants = {}
         for _, data in pairs(S.Catalog) do
@@ -152,6 +177,7 @@ function S.Scan(ctx, load, bagIDs)
         end
     end
     local function add(item)
+        if item.incomplete or item.noTip then pending(item.id) end
         if item.guid then inv.byGuid[item.guid] = item end
         inv.owned[item.id] = inv.owned[item.id] or {}
         table.insert(inv.owned[item.id],item)
@@ -161,7 +187,10 @@ function S.Scan(ctx, load, bagIDs)
         local link = GetInventoryItemLink("player",slot)
         if link then
             local item = describe(link,ctx,nil,nil,slot)
-            if item then inv.worn[slot] = item; add(item) else inv.incomplete = true end
+            if item then inv.worn[slot] = item; add(item)
+            else inv.incomplete = true;pending(tonumber(link:match("item:(%d+)"))) end
+        elseif not bagIDs and S.ReadResistLine and GetInventoryItemID then
+            pending(GetInventoryItemID("player",slot))
         end
     end
     local readID=bagIDs and C_Container.GetContainerItemID
@@ -174,13 +203,17 @@ function S.Scan(ctx, load, bagIDs)
             local info = wanted and C_Container.GetContainerItemInfo(bag,n)
             -- Keep every copy of a candidate. Exact GUID matching and lock,
             -- enchant and binding checks still run immediately before moving.
-            if info and info.hyperlink and (not bagIDs or (issecretvalue and issecretvalue(info.itemID))
+            if info and (not bagIDs or (issecretvalue and issecretvalue(info.itemID))
                 or not info.itemID or bagIDs[info.itemID]) then
-                local item = describe(info.hyperlink,ctx,bag,n)
+                local link=info.hyperlink or (C_Container.GetContainerItemLink and C_Container.GetContainerItemLink(bag,n))
+                local item,cold
+                if link then item,cold=describe(link,ctx,bag,n) end
                 if item then
                     item.locked = info.isLocked
                     inv.bags[#inv.bags+1] = item
                     add(item)
+                elseif not link or cold then
+                    pending(info.itemID or link and tonumber(link:match("item:(%d+)")))
                 end
             end
         end

@@ -1,3 +1,23 @@
+# All Set 2.5.31
+
+## 中文
+
+- 修复练级时漏提醒合剂的问题。按当前专精、等级和背包库存选择常用合剂，保留手选和关闭设置，不改动购物清单。
+- 修复荆棘术进战后倒计时消失的问题。暂时读不到时间时沿用本人最后确认的到期时间，缺少记录时尝试由游戏显示倒计时。
+- 元素抗性内置 769 件五系抗装，支持按部位和获取来源查询。首领参考扩充至 30 个副本及分区、72 组首领与抗性组合。
+- 改进随机属性装备、永久附魔和全抗的识别，区分随身可换和待获取装备。命中下限只影响方案与风险提示，抗性套仍需手动切换。
+
+适用于魔兽世界无限服 1.60.1。更新后建议重启游戏，以加载新增的抗装目录。
+
+## English
+
+- Fixed missing flask reminders while leveling. Suggestions use your current spec, level and bag contents. Manual choices, disabled reminders and shopping lists are preserved.
+- Fixed the Thorns countdown disappearing in combat. If timing data becomes unavailable, All Set keeps your last confirmed expiry or asks the game to display the timer.
+- Added 769 resistance items across five schools, searchable by slot and source. The boss selector now covers 72 boss and school combinations across 30 instances and wings.
+- Improved detection of random suffixes, permanent enchants and all-resistance bonuses. The guide distinguishes gear you can equip from gear to obtain. Hit thresholds affect plans and warnings only. Resistance swaps remain manual.
+
+For WoW Forever 1.60.1. Restart the game after updating to load the new resistance catalog.
+
 # All Set 2.5.30
 
 ## 中文

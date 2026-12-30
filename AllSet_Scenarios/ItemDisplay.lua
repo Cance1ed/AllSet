@@ -143,7 +143,7 @@ function S.ShowItemTip(owner,row)
     if not rendered and world and world.spell and C_Spell and C_Spell.GetSpellDescription then
         line(C_Spell.GetSpellDescription(world.spell),0.85,0.90,0.98)
     end
-    if row.item and not row.preview then line("点击指定替换部位",0.7,0.77,0.86) end
+    if row.item and not row.preview and not (row.data and row.data.pending) then line("点击指定替换部位",0.7,0.77,0.86) end
     tip:Show()
     if not rendered or id and C_Item and C_Item.IsItemDataCachedByID and not C_Item.IsItemDataCachedByID(id) then
         request(owner,id)

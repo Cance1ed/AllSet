@@ -160,9 +160,11 @@ local function mainSubclass()
     return G.equipped and G.equipped[15] and G.equipped[15].subClassID
 end
 
-local function eligible(g,id,main,off,subclass)
+local function eligible(g,id,main,off,subclass,levelMode)
     local def=B.ItemDef(id)
     if not def then return false end
+    -- The item cache can still be cold on login.
+    if levelMode and g.key=="flask" and B.Level()<(def.regional and 55 or 50) then return false end
     if not G.RaidClassAllowed(def,select(2,UnitClass("player"))) then return false end
     if g.key=="infuse" and subclass and B.infusionHands[id]~=subclass then return false end
     if (def.cat=="weapon" or def.cat=="stone" or def.cat=="oil") and not g.class then
@@ -170,6 +172,21 @@ local function eligible(g,id,main,off,subclass)
         if not (g.slot==16 and mh or g.slot==17 and oh) then return false end
     end
     return minLevel(def)<=B.Level()
+end
+
+-- Leveling alchemy ranks elixirs, not flasks. Use only the live spec's
+-- general-purpose flask from the catalog and the actual bag snapshot.
+-- Regional and resistance flasks remain available as explicit selections.
+local function levelingFlask(specKey,profile)
+    local preset=G.SPEC_CONSUMABLES and G.SPEC_CONSUMABLES[specKey]
+    if preset then
+        for _,id in ipairs(preset.core or {}) do
+            if B.flaskAuras[id] then return id end
+        end
+    end
+    if profile=="caster_dps" then return 13512 end
+    if profile=="healer" or profile=="ranged_agi" then return 13511 end
+    return 13510
 end
 
 local comparable = {
@@ -384,9 +401,12 @@ function B.Plan()
     local function itemRow(g)
         if (g.class and g.class~=class) or (g.slot==16 and not main) or (g.slot==17 and not off) then return end
         local want,alt,items,first=nil,nil,{},nil
+        local flask=levelMode and g.key=="flask" and levelingFlask(specKey,profile)
         for _,id in ipairs(g.items) do
-            if (not levelMode or has(id)>0 or choices[g.key]==id) and eligible(g,id,main,off,subclass) then
+            if (not levelMode or has(id)>0 or choices[g.key]==id)
+                and eligible(g,id,main,off,subclass,levelMode) then
                 items[#items+1]=id
+                if flask==id and has(id)>0 then want=id end
                 -- Instant actions have no aura to maintain. Only the player's
                 -- explicit combat shortcut selection should pin one.
                 if not g.quick and set[id] then
@@ -699,7 +719,13 @@ local function rememberAura(scan,id,t,stacks,instance,duration,icon,source,mine)
         end
         if not source and mine==false then return end
     end
-    scan[id]=accessible(t) and type(t)=="number" and t or 0
+    local timed=accessible(t) and type(t)=="number"
+    scan[id]=timed and t or 0
+    if scan.checked and not timed then
+        for _,rank in ipairs(B.byKey.thorns.auras) do
+            if id==rank then scan.thornsTimeHidden=true;break end
+        end
+    end
     if scan.checked and B.WorldVoice and B.WorldVoice.tracked[id] and scan[id]>0
         and accessible(duration) and type(duration)=="number" and duration>0 then
         scan.worldStarts=scan.worldStarts or {}
@@ -903,6 +929,7 @@ function B.Evaluate(plan, auras, enchants, now)
             untilTime,uncertain=playerExpiration(row,auras,now)
         end
         row.expires=untilTime
+        if row.key=="thorns" and untilTime==0 then row.hiddenTime=auras.thornsTimeHidden end
         row.remaining=untilTime and untilTime>0 and (untilTime-now) or nil
         row.warn=B.Warning(row,threshold,options)
         row.state=not untilTime and "missing" or (row.remaining and row.remaining<=row.warn and "soon" or "active")

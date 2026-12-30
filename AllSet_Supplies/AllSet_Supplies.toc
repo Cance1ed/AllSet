@@ -5,7 +5,7 @@
 ## Group: AllSet
 ## IconTexture: Interface\Icons\INV_Chest_Chain_04
 ## Notes: 团本备战、升级补给、自定义套餐和回城补给提醒。输入 /prep town 查看。
-## Version: 2.5.30
+## Version: 2.5.31
 ## Dependencies: AllSet
 
 LevelingAlchemy.lua

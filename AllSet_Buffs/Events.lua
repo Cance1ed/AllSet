@@ -11,6 +11,7 @@ local function cancel()
 end
 
 local enteredCombat,voiceOnly
+local thornsExpires
 local stockChanged,hasQuick,hasWeapon=false,false,false
 local talentEvents={ACTIVE_TALENT_GROUP_CHANGED=true,PLAYER_SPECIALIZATION_CHANGED=true,
     PLAYER_TALENT_UPDATE=true,TRAIT_CONFIG_UPDATED=true,TRAIT_CONFIG_CREATED=true,CHARACTER_POINTS_CHANGED=true}
@@ -41,6 +42,7 @@ local function refresh()
         B.activeMode=mode
         if mode=="raid" and not G.prepActivePack and G.RefreshRaidSupplies then G.RefreshRaidSupplies() end
         plan,B.catalog=B.Plan()
+        thornsExpires=nil
         dirty=false
         local active={}
         hasQuick,hasWeapon=false,false
@@ -85,6 +87,22 @@ local function refresh()
         end
     end
     for index,r in ipairs(all) do
+        -- Keep only the player's last observed expiration. Never start a
+        -- guessed duration from a cast, a teammate or a missing reminder.
+        if r.key=="thorns" then
+            if dead or r.recipient or r.missingCount or (r.unit and r.unit~="player") then
+                thornsExpires=nil
+            elseif r.state=="unknown" or r.hiddenTime then
+                if combat and thornsExpires and thornsExpires>now then
+                    r.expires,r.remaining,r.estimated=thornsExpires,thornsExpires-now,true
+                    r.state=r.remaining<=r.warn and "soon" or "active"
+                elseif not combat or (thornsExpires and thornsExpires<=now) then
+                    thornsExpires=nil
+                end
+            else
+                thornsExpires=r.expires and r.expires>now and r.expires or nil
+            end
+        end
         -- The combat plan keeps its order. An unavailable read must not
         -- erase a previously observed, still-running Well Rested timer.
         if combat and not dead and r.key=="sleepingBag" and r.state=="unknown" and r.count>0 then
@@ -182,6 +200,7 @@ listener:SetScript("OnEvent",function(_,event,unit,_,spell)
         if not InCombatLockdown() then B.CheckMealStock() else B.ClearMealStock() end
     end
     if event=="PLAYER_ENTERING_WORLD" or event=="ZONE_CHANGED_NEW_AREA" or event=="PLAYER_DEAD" then
+        thornsExpires=nil
         if V and event~="ZONE_CHANGED_NEW_AREA" then V.Reset() end
         B.ResetSleep()
         B.ResetMeal()
@@ -243,6 +262,7 @@ end)
 
 function B.ApplyEnabled()
     enteredCombat=nil
+    thornsExpires=nil
     if V then V.Reset() end
     G.ApplyBuffMinutes()
     local cfg=B.DB()

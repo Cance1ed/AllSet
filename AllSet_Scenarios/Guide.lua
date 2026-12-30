@@ -47,8 +47,8 @@ function S.SlotCoverage(inv,resistance)
     end
     if resistance then
         S.VisitResistances(inv,nil,function(id,data,item)
-            if classOK(inv.world and inv.world[id],inv.ctx) then
-                add(data.tags[1],data.slot,id,item and {item})
+            if not data.pending and classOK(data.metadata or inv.world and inv.world[id],inv.ctx) then
+                add(data.tags[1],data.slot,id,item and {item},data.metadata and data.metadata.rewardGroup)
             end
         end)
         return sets
@@ -219,18 +219,20 @@ function S.Guide(inv,focus,query,filter)
             for _,tag in ipairs(data.tags or {}) do if tag==focus then relevant=true end end
         end
         if filter=="match" and not relevant then return end
-        if (filter=="match" or goal or filter=="missing") and (not classOK(data,ctx) or not classOK(world,ctx)) then return end
+        if (filter=="match" or goal or filter=="missing") and (not classOK(data,ctx)
+            or not (data and data.metadata) and not classOK(world,ctx)) then return end
         local choice,choiceNote,unavailable=rewardChoice(inv,data,item)
         if unavailable and (goal or filter=="missing") then return end
         local effectScore=S.EffectScore(data,ctx,active)
         if goal and (not relevant or effectScore<=0) then return end
-        local cn=not (data and data.enchant) and S.ChineseName and S.ChineseName(id,item and item.name)
+        local cn=data and data.metadata and not item and data.name
+            or not (data and data.enchant) and S.ChineseName and S.ChineseName(id,item and item.name)
         local name=cn or item and not (data and data.enchant) and item.name
             or world and world.name and not world.name:find("^物品 #") and world.name
             or data and not data.unknownName and data.name or S.ItemName(id)
         if data and data.name and name=="#"..id then name=data.name end
         if data and data.enchant then name=data.name end
-        if world and not cn and world.name and world.name:find("中文名待核",1,true) and not (data and data.enchant) then
+        if world and not cn and world.name and world.name:find("中文名待核",1,true) and not (data and (data.enchant or data.metadata)) then
             name=world.name
         end
         local slot=item and (item.slot or G.inventorySlots[item.indices[1]]) or data and data.slot or info and info.slot
@@ -282,7 +284,14 @@ function S.Guide(inv,focus,query,filter)
         if choiceNote then note=choiceNote..(note and (" "..note) or "") end
         local priority=(relevant and 1000 or 0)+(item and 500 or 0)+(info and info.rank and 100/info.rank or 0)
         if item then priority=priority+math.min(99,S.Score(item,slot,ctx)/10) end
-        if data and data.kind=="resistance" then priority=(item and 10000 or 0)+(data.value or 0) end
+        if data and data.kind=="resistance" then
+            priority=(item and 10000 or 0)+(data.value or 0)
+            if data.pending then
+                status,note="待核实","实物资料不完整，暂不参与换装。"
+            elseif not item and not source and not (world and S.WorldSource and S.WorldSource(id)) then
+                status,unavailable,priority="来源待核",true,priority-1000
+            end
+        end
         if goal then
             priority=effectScore+(not active.mount and info and info.rank and 12/math.max(1,info.rank) or 0)
             if not active.mount then effect=("%.1f 特攻分 · "):format(effectScore)..effect end
