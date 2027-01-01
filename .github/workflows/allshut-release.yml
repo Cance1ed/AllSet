@@ -16,6 +16,11 @@ on:
         required: false
         default: false
         type: boolean
+      inspect_only:
+        description: Only print NewBeeBox addon info and versions; skip all uploads
+        required: false
+        default: false
+        type: boolean
       create_newbeebox:
         description: Create the NewBeeBox addon project if missing
         required: false
@@ -36,7 +41,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: allshut-release-${{ inputs.version }}-${{ inputs.setup_only }}
+  group: allshut-release-${{ inputs.version }}-${{ inputs.setup_only }}-${{ inputs.inspect_only }}
   cancel-in-progress: false
 
 jobs:
@@ -134,12 +139,26 @@ jobs:
             printf -- '- Page: https://www.wclbox.com/games/1/PluginItem/%s\n' "$id"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Stop after NewBeeBox setup
-        if: inputs.setup_only
-        run: echo "setup_only requested; skipping uploads."
+      - name: Inspect NewBeeBox addon
+        if: inputs.setup_only || inputs.inspect_only
+        env:
+          NCC_TOKEN: ${{ secrets.ALLSET_NEWBEEBOX_CLI_TOKEN }}
+          NBB_ID: ${{ steps.nbb.outputs.id }}
+        run: |
+          set -euo pipefail
+          export NCC_TOKEN="$(printf '%s' "$NCC_TOKEN" | tr -d '\r\n')"
+          ncc="$RUNNER_TEMP/ncc/node_modules/.bin/ncc"
+          echo "=== info ==="
+          "$ncc" -o json wow addons info "$NBB_ID" || true
+          echo "=== versions ==="
+          "$ncc" -o json wow addons versions --id "$NBB_ID" --pagesize 10 || true
+
+      - name: Stop after NewBeeBox setup or inspection
+        if: inputs.setup_only || inputs.inspect_only
+        run: echo "setup/inspect only requested; skipping uploads."
 
       - name: Verify release asset matches tag
-        if: ${{ !inputs.setup_only }}
+        if: ${{ !inputs.setup_only && !inputs.inspect_only }}
         env:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
@@ -155,7 +174,7 @@ jobs:
           echo "Release asset matches tagged source."
 
       - name: Submit exact ZIP to CurseForge
-        if: ${{ !inputs.setup_only }}
+        if: ${{ !inputs.setup_only && !inputs.inspect_only }}
         env:
           CF_TOKEN: ${{ secrets.ALLSET_CURSEFORGE_UPLOAD_TOKEN }}
           CF_PROJECT: ${{ inputs.curseforge_project }}
@@ -221,7 +240,7 @@ jobs:
           PY
 
       - name: Publish NewBeeBox version
-        if: ${{ !inputs.setup_only }}
+        if: ${{ !inputs.setup_only && !inputs.inspect_only }}
         env:
           NCC_TOKEN: ${{ secrets.ALLSET_NEWBEEBOX_CLI_TOKEN }}
           VERSION: ${{ inputs.version }}
