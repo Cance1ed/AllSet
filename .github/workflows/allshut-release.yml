@@ -1,0 +1,258 @@
+name: AllShut release
+run-name: AllShut ${{ inputs.version }} ${{ inputs.setup_only && 'setup' || 'publish' }} • ${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: AllShut version X.Y.Z (tag vX.Y.Z and release asset AllShut-X.Y.Z.zip)
+        required: true
+        type: string
+      request_id:
+        description: Correlation ID for the requesting task
+        required: true
+        type: string
+      setup_only:
+        description: Only ensure the NewBeeBox project exists; skip all uploads
+        required: false
+        default: false
+        type: boolean
+      create_newbeebox:
+        description: Create the NewBeeBox addon project if missing
+        required: false
+        default: false
+        type: boolean
+      newbeebox_id:
+        description: NewBeeBox addon ID (optional; looked up by name AllShut)
+        required: false
+        default: ""
+        type: string
+      curseforge_project:
+        description: CurseForge project ID for AllShut
+        required: false
+        default: "1926440"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: allshut-release-${{ inputs.version }}-${{ inputs.setup_only }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Cance1ed/AllSet' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout AllShut source
+        uses: actions/checkout@v4
+        with:
+          repository: Cance1ed/AllShut
+          ref: ${{ inputs.setup_only && 'main' || format('v{0}', inputs.version) }}
+          path: allshut-src
+          persist-credentials: false
+
+      - name: Validate AllShut TOC and extract release notes
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          cd allshut-src
+          test -f AllShut.toc
+          grep -qFx "## Version: $VERSION" AllShut.toc
+          node tools/package_release.js --check
+          awk -v v="$VERSION" '
+            BEGIN { p = 0 }
+            /^## / {
+              if (p) exit
+              if ($0 ~ ("^## " v "([[:space:]]|$)")) { p = 1; next }
+            }
+            p { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/changelog-body.md"
+          test -s "$RUNNER_TEMP/changelog-body.md"
+          { printf '# AllShut %s\n\n' "$VERSION"; cat "$RUNNER_TEMP/changelog-body.md"; } > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Install NewBeeBox CLI
+        run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/ncc" @newbeebox/newbeebox-creator-center-cli@0.1.29
+
+      - name: Ensure NewBeeBox addon project
+        id: nbb
+        env:
+          NCC_TOKEN: ${{ secrets.ALLSET_NEWBEEBOX_CLI_TOKEN }}
+          NBB_ID_INPUT: ${{ inputs.newbeebox_id }}
+          CREATE_NEW: ${{ inputs.create_newbeebox }}
+        run: |
+          set -euo pipefail
+          export NCC_TOKEN="$(printf '%s' "$NCC_TOKEN" | tr -d '\r\n')"
+          test -n "$NCC_TOKEN"
+          ncc="$RUNNER_TEMP/ncc/node_modules/.bin/ncc"
+          id="$NBB_ID_INPUT"
+          if [ -z "$id" ]; then
+            "$ncc" -o json wow addons list --pagesize 50 > "$RUNNER_TEMP/nbb-list.json"
+            id="$(python3 - "$RUNNER_TEMP/nbb-list.json" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          rows = data.get("list") or data.get("items") or []
+          for r in rows:
+              if str(r.get("name", "")).strip() == "AllShut":
+                  print(r.get("mod_id") or r.get("id") or "")
+                  break
+          PY
+          )"
+          fi
+          if [ -z "$id" ] && [ "$CREATE_NEW" = "true" ]; then
+            "$ncc" -o json wow addons create \
+              --name "AllShut" \
+              --description "@$GITHUB_WORKSPACE/allshut-src/docs/store-description.md" \
+              --categories 1001 \
+              --logo "$GITHUB_WORKSPACE/allshut-src/assets/logo.png" \
+              --screenshots "$GITHUB_WORKSPACE/allshut-src/assets/screenshot-1.png,$GITHUB_WORKSPACE/allshut-src/assets/screenshot-2.png" \
+              --intro "魔兽世界无限服聊天过滤器：广告分流、去重精简、默认仅主城拦截喊话气泡" \
+              --home-page "GitHub" \
+              --home-page-link "https://github.com/Cance1ed/AllShut" \
+              --origin original > "$RUNNER_TEMP/nbb-create.json"
+            echo "create response:"
+            cat "$RUNNER_TEMP/nbb-create.json"
+            id="$(python3 - "$RUNNER_TEMP/nbb-create.json" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          print(data.get("mod_id") or (data.get("data") or {}).get("mod_id") or "")
+          PY
+          )"
+          fi
+          if [ -z "$id" ] || [ "$id" = "0" ]; then
+            echo "NewBeeBox addon AllShut not found (create_newbeebox=$CREATE_NEW)." >&2
+            exit 1
+          fi
+          echo "NEWBEEBOX_ID=$id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          {
+            printf '### AllShut NewBeeBox project\n\n'
+            printf -- '- Addon ID: %s\n' "$id"
+            printf -- '- Page: https://www.wclbox.com/games/1/PluginItem/%s\n' "$id"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop after NewBeeBox setup
+        if: inputs.setup_only
+        run: echo "setup_only requested; skipping uploads."
+
+      - name: Verify release asset matches tag
+        if: ${{ !inputs.setup_only }}
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist verify
+          gh release download "v$VERSION" --repo Cance1ed/AllShut --pattern "AllShut-$VERSION.zip" --dir dist
+          test -f "dist/AllShut-$VERSION.zip"
+          unzip -q "dist/AllShut-$VERSION.zip" -d verify
+          for f in AllShut.toc AllShut_Core.lua AllShut.lua README.md CHANGELOG.md LICENSE; do
+            cmp "allshut-src/$f" "verify/AllShut/$f"
+          done
+          echo "Release asset matches tagged source."
+
+      - name: Submit exact ZIP to CurseForge
+        if: ${{ !inputs.setup_only }}
+        env:
+          CF_TOKEN: ${{ secrets.ALLSET_CURSEFORGE_UPLOAD_TOKEN }}
+          CF_PROJECT: ${{ inputs.curseforge_project }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test -n "$CF_TOKEN"
+          python3 - <<'PY'
+          import json, os, uuid
+          from pathlib import Path
+          from urllib.error import HTTPError, URLError
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          token = os.environ["CF_TOKEN"].strip()
+          project = os.environ["CF_PROJECT"].strip()
+          version = os.environ["VERSION"].strip()
+
+          def cf_request(path, method="GET", data=None, content_type=None):
+              headers = {"X-Api-Token": token}
+              if content_type:
+                  headers["Content-Type"] = content_type
+              req = Request("https://wow.curseforge.com" + path, data=data, headers=headers, method=method)
+              try:
+                  with build_opener(NoRedirect()).open(req, timeout=60) as response:
+                      return json.load(response)
+              except (HTTPError, URLError, TimeoutError, ValueError) as exc:
+                  raise SystemExit(f"CurseForge {method} result unverified ({getattr(exc, 'code', type(exc).__name__)}). Do not retry an upload without checking its receipt.") from None
+
+          versions = cf_request("/api/game/versions")
+          matches = [x["id"] for x in versions if x.get("name") == "1.60.1"]
+          if len(matches) != 1:
+              raise SystemExit("CurseForge Forever 1.60.1 mapping is absent or ambiguous.")
+          metadata = {
+              "changelog": Path(os.environ["RUNNER_TEMP"], "release-notes.md").read_text(),
+              "changelogType": "markdown",
+              "displayName": f"AllShut v{version}",
+              "gameVersions": [matches[0]],
+              "releaseType": "release",
+          }
+          filename = f"AllShut-{version}.zip"
+          boundary = uuid.uuid4().hex
+          body = (
+              f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\nContent-Type: application/json\r\n\r\n'.encode()
+              + json.dumps(metadata).encode()
+              + f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\nContent-Type: application/zip\r\n\r\n'.encode()
+              + Path("dist", filename).read_bytes()
+              + f'\r\n--{boundary}--\r\n'.encode()
+          )
+          result = cf_request(f"/api/projects/{project}/upload-file", "POST", body, f"multipart/form-data; boundary={boundary}")
+          file_id = result.get("id") or result.get("fileId")
+          if not isinstance(file_id, int):
+              raise SystemExit("No CurseForge file ID returned; check the creator portal before retrying.")
+          msg = f"CurseForge accepted project {project} file {file_id} (public availability not asserted)."
+          print(msg)
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as stream:
+                  print("- " + msg, file=stream)
+          PY
+
+      - name: Publish NewBeeBox version
+        if: ${{ !inputs.setup_only }}
+        env:
+          NCC_TOKEN: ${{ secrets.ALLSET_NEWBEEBOX_CLI_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          NBB_ID: ${{ steps.nbb.outputs.id }}
+        run: |
+          set -euo pipefail
+          export NCC_TOKEN="$(printf '%s' "$NCC_TOKEN" | tr -d '\r\n')"
+          test -n "$NCC_TOKEN"
+          test -n "$NBB_ID"
+          ncc="$RUNNER_TEMP/ncc/node_modules/.bin/ncc"
+          "$ncc" -o json wow addons versions --id "$NBB_ID" --pagesize 20 > "$RUNNER_TEMP/nbb-versions.json"
+          set +e
+          python3 - "$RUNNER_TEMP/nbb-versions.json" "$VERSION" <<'PY'
+          import json, re, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          version = sys.argv[2]
+          rows = data.get("list") or []
+          pat = re.compile(rf"(?<![\d.])v?{re.escape(version)}(?![\d.])")
+          found = [r.get("file_id") for r in rows if pat.search(str(r.get("version_name") or r.get("name") or ""))]
+          if found:
+              print("NewBeeBox already has this version; reconcile file IDs:", found)
+              sys.exit(36)
+          PY
+          rc=$?
+          set -e
+          if [ "$rc" = 36 ]; then
+            echo "::notice::NewBeeBox already lists AllShut $VERSION; skipping duplicate upload."
+            exit 0
+          fi
+          rm -rf "$RUNNER_TEMP/nbb" && mkdir -p "$RUNNER_TEMP/nbb"
+          unzip -q "dist/AllShut-$VERSION.zip" -d "$RUNNER_TEMP/nbb"
+          test -f "$RUNNER_TEMP/nbb/AllShut/AllShut.toc"
+          "$ncc" -o json wow addons push "$RUNNER_TEMP/nbb" --id "$NBB_ID" --version "AllShut v$VERSION" --game-versions 1.60.1 --changelog "@$RUNNER_TEMP/release-notes.md" --dry-run
+          "$ncc" -o json wow addons push "$RUNNER_TEMP/nbb" --id "$NBB_ID" --version "AllShut v$VERSION" --game-versions 1.60.1 --changelog "@$RUNNER_TEMP/release-notes.md"
